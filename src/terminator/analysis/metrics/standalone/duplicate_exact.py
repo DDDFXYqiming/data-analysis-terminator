@@ -14,6 +14,15 @@ from terminator.analysis.metrics.standalone.same_record_signals import literal_s
 
 
 ATTRIBUTION = "duplicate_theme_attribution"
+DIAGNOSTICS = "duplicate_exact_diagnostics"
+DIAG_SUMMARY = "exact_diagnostic_summary"
+DIAG_GROUPS = "exact_diagnostic_groups"
+DIAG_LAYERS = "exact_diagnostic_layers"
+EXCLUSIONS = "exact_exclusion_rows"
+DIAG_COUNTS = ("all_rows", "eligible_rows", "excluded_rows", "groups", "involved_rows", "leave_one_excess")
+_DIAG_FIELDS = ("province_field", "grid_field", "content_field", "record_field", "duplicate_month_field")
+_DIAG_MAX_ROWS = 250_000
+_DIAG_MAX_BYTES = 64 * 1024**2
 
 
 def scalar(value: Any) -> str:
@@ -139,7 +148,7 @@ class ExactRows:
     def add_page(self, rows):
         self.db.executemany("INSERT INTO scan VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
-    def finish(self, minimum: int, attribution=False, joint=None) -> list[ExactGroup]:
+    def finish(self, minimum: int, attribution=False, joint=None, *, diagnostics=False) -> list[ExactGroup]:
         out = []
         try:
             cursor = self.db.execute("SELECT * FROM scan ORDER BY province_key, month, grid, content, seq")
@@ -153,7 +162,7 @@ class ExactRows:
                 count, promoted = 2, second[4]
                 themes = Counter((row[9], bool(row[11])) for row in (first, second)) if attribution else None
                 periods = {first[12], second[12]} if attribution else None
-                month_counts = Counter((first[12],second[12])) if joint is not None else None
+                month_counts = Counter((first[12],second[12])) if joint is not None or diagnostics else None
                 for row in group:
                     count += 1
                     if count == minimum:
@@ -179,7 +188,126 @@ class ExactRows:
                                           month_counts, literal_signals(sample, *joint) if joint is not None else (None,None)))
         finally:
             self.close()
-        return out if attribution else sorted(out, key=lambda item: item.promoted_at)
+        return out if attribution or diagnostics else sorted(out, key=lambda item: item.promoted_at)
 
     def close(self):
         self.db.close()
+
+
+def diagnostic_fields(params, data=None):
+    """Recognize only the explicit, exact-only public diagnostic path."""
+    enabled = params.get(DIAGNOSTICS, False)
+    if type(enabled) is not bool:
+        raise ValueError("精确诊断开关须为布尔值")
+    if not enabled:
+        return None
+    from terminator.analysis.metrics.standalone import duplicate_intake, similar_review
+
+    if (params.get("scope", "default") != "default"
+            or params.get("inputs") or params.get("meaning_prompt") or params.get("reason_prompt")
+            or params.get(ATTRIBUTION) is True or duplicate_intake.enabled(params) or similar_review.enabled(params)
+            or params.get(similar_review.BUDGETED) is True):
+        raise ValueError("精确诊断只读当前授权范围单独运行，不能同时开启其它核对或模型处理")
+    fields = tuple(params.get(key) for key in _DIAG_FIELDS)
+    if (any(not isinstance(field, str) or not field.strip() or field != field.strip()
+            or len(field) > 200 or not field.isprintable() or any(x in field for x in "*?[]")
+            for field in fields) or len(set(fields)) != len(fields)):
+        raise ValueError("精确诊断须明确选择不同的分组、子键、正文、业务号和账期字段")
+    if data is not None:
+        types = data.get("field_types") or {}
+        text = {"text", "keyword", "string"}
+        if (types.get(fields[2]) not in text
+                or any(types.get(name) not in text | {"integer"} for name in (fields[0], fields[1], fields[3]))
+                or types.get(fields[4]) not in text | {"integer", "date", "datetime"}):
+            raise ValueError("精确诊断必须使用当前方案已声明的文本正文及可分组的键和账期")
+    top = params.get("top_size", 30)
+    if type(top) is not int or not 1 <= top <= 10000:
+        raise ValueError("精确诊断的展示组数须为 1–10000")
+    return fields
+
+
+def diagnostic_collector(definition, fields):
+    """Use the same on-disk equality key; publish only an anonymous count view."""
+    from terminator.analysis.metrics.standalone._record_scan import RecordCollector
+
+    policy = ExactPolicy.parse(definition.params)
+    top = definition.params.get("top_size", 30)
+    exact = ExactRows()
+    seen = Counter()
+    eligible = Counter()
+    excluded = Counter()
+    total = byte_count = 0
+    as_text = scalar if policy.raw else lambda value: str(value or "")
+
+    def consume(page):
+        nonlocal total, byte_count
+        batch = []
+        for hit in page:
+            src = hit.get("_source") or {}
+            region, grid, raw, order = (as_text(src.get(key)) for key in fields[:4])
+            if not region.strip():
+                region = ""
+            if not order.strip():
+                order = ""
+            month = calendar_month(src.get(fields[4]))
+            total += 1
+            byte_count += sum(len(item.encode("utf-8")) for item in (region, grid, raw, order))
+            if total > _DIAG_MAX_ROWS or byte_count > _DIAG_MAX_BYTES:
+                raise ValueError("精确诊断超出完整读取预算；请缩小范围，未返回部分结果")
+            layers = (("month", month), ("region", region))
+            seen.update(layers)
+            reason, key = policy.bind(raw, "".join(raw.split()), region, grid,
+                                      month if policy.window == "per_month" else "")
+            if key is None:
+                excluded[reason] += 1
+                continue
+            eligible.update(layers)
+            batch.append((*key, total, region, "", order, "", "", "", False, month))
+        exact.add_page(batch)
+
+    def finish():
+        groups = exact.finish(policy.minimum, diagnostics=True)
+        involvement = Counter()
+        group_hits = Counter()
+        excess = Counter()
+        evidence = []
+        for i, group in enumerate(groups, 1):
+            evidence.append({
+                "group_id": f"G{i:06d}", "month": group.month or None,
+                "involved_rows": group.count, "leave_one_excess": group.count - 1,
+                "distinct_orders": len(group.orders - {""}),
+                "region_count": len(group.provinces.keys() - {""}),
+                "distinct_months": len(group.month_counts.keys() - {""}),
+            })
+            for axis, partition in (("month", group.month_counts), ("region", group.provinces)):
+                for key, count in partition.items():
+                    slot = axis, key
+                    involvement[slot] += count
+                    group_hits[slot] += 1
+                    excess[slot] += count - 1
+
+        regions = {name: f"R{i:06d}" for i, name in enumerate(sorted(k for axis, k in seen if axis == "region" and k), 1)}
+        layers = [{"axis": axis, "bucket": (scope if axis == "month" else regions.get(scope)) or None,
+                   "all_rows": seen[axis, scope], "eligible_rows": eligible[axis, scope],
+                   "excluded_rows": seen[axis, scope] - eligible[axis, scope],
+                   "groups": group_hits[axis, scope], "involved_rows": involvement[axis, scope],
+                   "leave_one_excess": excess[axis, scope]}
+                  for axis, scope in sorted(seen)]
+        evidence.sort(key=lambda row: (-row["involved_rows"], row["group_id"]))
+        omitted = max(0, len(evidence) - top)
+        out = sum(excluded.values())
+        totals = {"all_rows": total, "eligible_rows": total - out, "excluded_rows": out,
+                  "groups": len(groups), "involved_rows": sum(g.count for g in groups),
+                  "leave_one_excess": sum(g.count - 1 for g in groups)}
+        return {
+            "id": definition.id, DIAGNOSTICS: True, "exact_totals": totals,
+            DIAG_SUMMARY: [{**totals, "displayed_groups": min(len(groups), top), "omitted_groups": omitted,
+                            "key_mode": policy.key, "window": policy.window, "blank_policy": policy.blanks,
+                            "minimum_repeats": policy.minimum, "min_chars": policy.min_chars, "display_limit": top}],
+            EXCLUSIONS: [{"reason": code, "count": n} for code, n in sorted(excluded.items())],
+            DIAG_GROUPS: evidence[:top], DIAG_LAYERS: layers,
+            "rowset_coverage": {DIAG_SUMMARY: "complete", EXCLUSIONS: "complete", DIAG_LAYERS: "complete",
+                                DIAG_GROUPS: "limited" if omitted else "complete"},
+        }
+
+    return RecordCollector(consume, finish, exact.close)

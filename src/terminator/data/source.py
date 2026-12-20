@@ -35,7 +35,9 @@ def requires_real(profile: dict[str, Any]) -> bool:
     data = profile.get("data") or {}
     metrics = (profile.get("metrics") or {}).get("metrics") or []
     material = any(isinstance(m, dict) and (m.get("module") == "auxiliary_evidence"
-                   or m.get("module") == "history_compare" and m.get("history_evidence_source")) for m in metrics)
+                   or m.get("module") == "history_compare" and m.get("history_evidence_source")
+                   or m.get("module") == "duplicate_groups" and m.get("duplicate_exact_diagnostics") is True)
+                   for m in metrics)
     return local(data) or bool(data.get("portable") or data.get("row_filters") or material) or has_analysis(metrics)
 
 

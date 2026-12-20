@@ -254,6 +254,21 @@ def describe(module, params=None, result=None):
             "intake_month_rows": {"month": column("string", nullable=True, group=True), "period_state": label, **measures},
             "intake_summary_rows": {**measures, **dict.fromkeys(SUMMARY_COUNTS, count), "status": label, "status_label": label},
         }
+    elif module == "duplicate_groups" and params and params.get("duplicate_exact_diagnostics") is True:
+        from .standalone.duplicate_exact import DIAG_COUNTS, DIAG_GROUPS, DIAG_LAYERS, DIAG_SUMMARY, EXCLUSIONS
+
+        counts = dict.fromkeys(DIAG_COUNTS, count)
+        scalars = {f"exact_totals.{key}": value for key, value in counts.items()}
+        rowsets = {
+            DIAG_SUMMARY: {**counts, **dict.fromkeys(("displayed_groups", "omitted_groups", "minimum_repeats",
+                                                     "min_chars", "display_limit"), count),
+                           **dict.fromkeys(("key_mode", "window", "blank_policy"), label)},
+            EXCLUSIONS: {"reason": column("string", group=True), "count": count},
+            DIAG_GROUPS: {"group_id": label, "month": column("string", nullable=True),
+                          **dict.fromkeys(("involved_rows", "leave_one_excess", "distinct_orders",
+                                           "region_count", "distinct_months"), count)},
+            DIAG_LAYERS: {"axis": column("string", group=True), "bucket": column("string", nullable=True, group=True), **counts},
+        }
     elif module == "duplicate_groups":
         scalars = {"group_count": count, "sample_size": count, "exact_reducible": count,
                    "similar_group_count": count}
