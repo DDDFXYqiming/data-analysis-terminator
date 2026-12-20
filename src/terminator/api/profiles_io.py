@@ -50,7 +50,7 @@ def profile_to_json(cfg: dict[str, Any], profile_dir: Path) -> dict[str, Any]:
 
 
 def write_profile(profile_dir: Path, body: dict[str, Any], *,
-                  before_replace: Callable[[], None] | None = None) -> list[str]:
+                  before_replace: Callable[[], None] | None = None, _atomic_part: str = "render") -> list[str]:
     """把前端提交的 JSON 写回 YAML，返回写了哪些部分。
 
     支持两种入参：
@@ -63,8 +63,8 @@ def write_profile(profile_dir: Path, body: dict[str, Any], *,
     if not isinstance(parts, dict):
         raise ValueError("缺少 parts")
 
-    if before_replace is not None and set(parts) != {"render"}:
-        raise ValueError("原子保存仅支持一次替换排版文件")
+    if before_replace is not None and (_atomic_part not in {"render", "metrics"} or set(parts) != {_atomic_part}):
+        raise ValueError("一次原子保存仅允许替换一个获准的配置文件")
     if isinstance(parts.get("render"), dict):
         from terminator.render.number_display import validate_display_config
         from terminator.render.table_rank_window import validate_rank_windows
@@ -107,3 +107,8 @@ def write_profile(profile_dir: Path, body: dict[str, Any], *,
             target.write_text(text, encoding="utf-8")
         written.append(target.name)
     return written
+
+
+def write_shared_rule_metrics(profile_dir: Path, metrics: dict, *, before_replace: Callable[[], None]) -> list[str]:
+    """The formal shared-binding operation may replace just the metrics part."""
+    return write_profile(profile_dir, {"metrics": metrics}, before_replace=before_replace, _atomic_part="metrics")

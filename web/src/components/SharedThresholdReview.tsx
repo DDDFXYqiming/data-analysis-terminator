@@ -1,4 +1,5 @@
 import {useEffect, useState} from "react";
+import { SharedBindingEditor } from "./SharedBindingEditor";
 import {Alert, Button, Space, Spin} from "antd";
 import {
   type SharedMutation, type SharedPreview, type ThresholdTest, describeThreshold, sharedConfirm,
@@ -7,6 +8,8 @@ import {
 
 export default function SharedThresholdReview({profile,onChanged}: {profile:string;onChanged:()=>void}) {
   const [open,setOpen]=useState(false);
+  const [edit,setEdit]=useState<"new" | "replace">();
+  const [bindingsRevision, refreshBindings]=useState(0);
   const [targets,setTargets]=useState<Awaited<ReturnType<typeof sharedTargets>>>();
   const [rule,setRule]=useState("");
   const [status,setStatus]=useState<Awaited<ReturnType<typeof sharedStatus>>>();
@@ -28,7 +31,7 @@ export default function SharedThresholdReview({profile,onChanged}: {profile:stri
       setRule(current=>value.rules.some(x=>x.id===current)?current:value.rules[0]?.id??"");
     }).catch(reason=>{if(!ctl.signal.aborted)setError(String(reason.message??reason));});
     return ()=>ctl.abort();
-  },[open,profile]);
+  },[open,profile,bindingsRevision]);
 
   useEffect(()=>{
     if(!rule||!open)return;
@@ -41,7 +44,7 @@ export default function SharedThresholdReview({profile,onChanged}: {profile:stri
       if(criterion){setTest(criterion);setNumber(String(criterion.value));}
     }).catch(reason=>{if(!ctl.signal.aborted)setError(String(reason.message??reason));});
     return ()=>ctl.abort();
-  },[open,profile,rule,revision,activeTarget]);
+  },[open,profile,rule,revision,activeTarget,bindingsRevision]);
 
   async function dryRun(mutation:SharedMutation) {
     if(!rule||busy)return;
@@ -71,6 +74,17 @@ export default function SharedThresholdReview({profile,onChanged}: {profile:stri
       {saved&&<p role="status">{saved}</p>}
       {!targets&&!error&&<Spin size="small"/>}
       {targets?.reason&&<p role="status">{targets.reason}</p>}
+      {targets?.candidates && Object.keys(targets.candidates).length>0 && <Space>
+        <Button size="small" disabled={busy || !!edit} onClick={()=>setEdit("new")}>新增共享规则绑定</Button>
+        {!!activeTarget && <Button size="small" disabled={busy || !!edit} onClick={()=>setEdit("replace")}>调整所选规则绑定</Button>}
+      </Space>}
+      {edit && targets?.candidates && <SharedBindingEditor key={edit+":"+rule} profile={profile}
+        prior={edit==="replace"?activeTarget:undefined} candidates={targets.candidates}
+        versions={edit==="replace"?(status?.history ?? []).filter(row=>row.enabled).map(row=>row.version):[]}
+        onClosed={()=>setEdit(undefined)} onSaved={id=>{
+          setEdit(undefined);setRule(id);setSaved("共享绑定已保存。旧批准不会扩展到新目标。");
+          refreshBindings(n=>n+1);onChanged();
+        }}/>}
       {!!targets?.rules.length&&<Space direction="vertical">
         <label>选择共享规则{" "}
           <select aria-label="选择共享规则" value={rule} disabled={busy} onChange={e=>{setRule(e.target.value);setSaved("");setError("");}}>

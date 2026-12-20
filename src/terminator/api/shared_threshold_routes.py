@@ -58,10 +58,14 @@ def shared_threshold_routes(profile_path, store: RuleStore):
     def shared_targets(name: str):
         path = profile_path(name)
         try:
-            rules = plan(read_profile(str(path)))
+            from terminator.api.shared_binding_edit import catalog
+
+            cfg = read_profile(str(path))
+            rules = plan(cfg)
+            candidates = catalog(cfg, rules)
         except (ProfileError, OSError, ValueError, RuntimeError) as exc:
             return {"rules": [], "reason": str(exc)}
-        return {"rules": [r.declaration.model_dump() for r in rules.values()],
+        return {"rules": [r.declaration.model_dump() for r in rules.values()], "candidates": candidates,
                 "reason": None if rules else "本方案尚未显式登记共享阈值与绑定"}
 
     @router.post("/{name}/shared/status")
