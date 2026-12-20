@@ -112,11 +112,12 @@ def test_actual_workbook_separate_range_typed_labels_and_receipt(tmp_path):
 def test_missing_and_exact_nested_coverage_do_not_claim_business_full():
     cfg = fixture_parts()
     first = _blocks(cfg)[0]
-    _route(first, "both", FIRST_SHEET)
+    _route(first, "both", FIRST_SHEET, unit=None)
     data = {"buckets": []}
     aud = SheetAudit(FIRST_SHEET, "first")
     assert project_cross_rows(data, first, aud)[1] == []
     assert aud.upstream == "unknown" and aud.returned == 0
+    assert project_cross_rows(data, first)[0][2] == {"key": "count", "label": "数量"}
     data["nested_bucket_coverage"] = {"sum_other_doc_count": 0, "doc_count_error_upper_bound": 0}
     aud = SheetAudit(FIRST_SHEET, "first")
     assert project_cross_rows(data, first, aud)[1] == []

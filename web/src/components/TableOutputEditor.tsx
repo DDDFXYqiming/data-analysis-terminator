@@ -70,7 +70,7 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
         {error && <div className="muted">{error}</div>}
       </Modal>
     </>}
-    <p className="ins-hint ins-table-hint">勾选后不占正文篇幅。本文有 {routed.length} 张表只进台账。</p>
+    <p className="ins-hint ins-table-hint">勾选后不占正文篇幅。本文有 {routed.filter(b => b.config.ledger_only).length} 张表只进台账。</p>
     {failed && !ledgers && <p className="ins-hint ins-table-hint" role="alert">未能读取台账，请重新选择表格后重试。</p>}
   </>;
 }

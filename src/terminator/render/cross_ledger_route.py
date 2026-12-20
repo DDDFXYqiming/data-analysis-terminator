@@ -107,7 +107,7 @@ def project_cross_rows(data: dict, block: dict, audit=None) -> tuple[list[dict],
     for key, cfg_field, default in zip(_FIELDS, _FIELD_CONFIG, _LABELS, strict=True):
         label = str(labels.get(key) or block.get(cfg_field) or default)
         column = {"key": key, "label": label.strip()}
-        if key == "count" and (unit := route.get("unit", "").strip()):
+        if key == "count" and (unit := (route.get("unit") or "").strip()):
             column.update(label=f"{label.strip()}（{unit}）", note=f"子组数量单位：{unit}")
         if key == "share":
             column.update(number_display={"kind": "percent", "digits": 2},
