@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { longSeries } from "../src/longSeries.ts";
+import { lineSeriesField, longSeries } from "../src/longSeries.ts";
 
 const split = (values, ...args) => longSeries(values.map(([x, g, n]) => ({ x, g, n })), "x", "g", "n", ...args);
 test("长表折线按周期并集自然排序；真实零、缺期与重复值分别处理", () => {
@@ -21,4 +21,13 @@ test("长表柱按完整类别排序、保留负值，不为缺失补零", () =>
   assert.deepEqual(split(values, false, 1, "desc").values, [[8], [3]]);
   assert.match(split(values, false, 1, "desc", "未知").problem, /排序系列/);
   assert.match(split(Array.from({ length: 13 }, (_, i) => ["乙", i, 1]), false, 0).problem, /12/);
+});
+
+
+test("旧折线 group 与新系列字段兼容，冲突时不落到合计线", () => {
+  assert.deepEqual(lineSeriesField(undefined, "segment"), { field: "segment", problem: "" });
+  assert.deepEqual(lineSeriesField("segment", "segment"), { field: "segment", problem: "" });
+  const conflicting = lineSeriesField("category", "segment");
+  assert.equal(conflicting.field, "");
+  assert.match(conflicting.problem, /segment.*category.*冲突/);
 });

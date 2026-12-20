@@ -1,5 +1,15 @@
 import { chartCell, chartNumber, type Row } from "./chartData.ts";
 
+export function lineSeriesField(current: unknown, legacy: unknown) {
+  if ([current, legacy].some(value => value != null && typeof value !== "string"))
+    return { field: "", problem: "折线系列字段无效，请重新选择" };
+  const newer = typeof current === "string" ? current.trim() : "";
+  const older = typeof legacy === "string" ? legacy.trim() : "";
+  if (newer && older && newer !== older)
+    return { field: "", problem: `旧分组字段「${older}」与当前系列字段「${newer}」冲突；请选择正确的系列字段` };
+  return { field: newer || older, problem: "" };
+}
+
 const name = (v: unknown) => typeof v === "string" || (typeof v === "number" && Number.isFinite(v)) ? String(v).trim() : "";
 
 function compare(a: string, b: string) {

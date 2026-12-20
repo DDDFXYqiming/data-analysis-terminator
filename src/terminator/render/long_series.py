@@ -2,7 +2,19 @@
 from __future__ import annotations
 
 import re
+from html import escape
 from math import isfinite
+
+
+def line_series_field(current, legacy) -> tuple[str, str]:
+    """Resolve the two persisted forms without guessing when they disagree."""
+    if any(value is not None and not isinstance(value, str) for value in (current, legacy)):
+        return "", "折线系列字段无效，请重新选择"
+    current, legacy = (value.strip() if value else "" for value in (current, legacy))
+    if current and legacy and current != legacy:
+        old_label, new_label = (escape(" ".join(value.split())[:100]) for value in (legacy, current))
+        return "", f"旧分组字段「{old_label}」与当前系列字段「{new_label}」冲突；请选择正确的系列字段"
+    return current or legacy, ""
 
 
 def _name(cell):
