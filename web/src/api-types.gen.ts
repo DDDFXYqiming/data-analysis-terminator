@@ -4973,6 +4973,13 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** LedgerHeaderProof */
+        LedgerHeaderProof: {
+            /** Token */
+            token: string;
+            /** Keys */
+            keys: string[];
+        };
         /** LedgerPreview */
         LedgerPreview: {
             /** Profile */
@@ -4981,6 +4988,13 @@ export interface components {
             limit: number;
             /** Sheets */
             sheets: components["schemas"]["SheetPreview"][];
+            /** Headerreviewtoken */
+            headerReviewToken?: string;
+            /**
+             * Headerreviewmode
+             * @enum {string}
+             */
+            headerReviewMode?: "snapshot" | "live" | "verify";
         };
         /** LedgerSheet */
         LedgerSheet: {
@@ -5870,6 +5884,8 @@ export interface components {
                     [key: string]: unknown;
                 };
             };
+            /** Headerreviews */
+            headerReviews?: components["schemas"]["LedgerHeaderProof"][] | null;
         };
         /** SavedLayoutAnchor */
         SavedLayoutAnchor: {

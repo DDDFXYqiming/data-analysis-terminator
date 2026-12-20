@@ -74,9 +74,16 @@ class SaveBody(RequestBase):
     savedLayout: SavedLayoutAnchor | None = None
 
 
+class LedgerHeaderProof(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: str = Field(pattern=r"^[a-f0-9]{32}$")
+    keys: list[str] = Field(min_length=1, max_length=100)
+
+
 class SaveLedgers(RequestBase):
     kind: Literal["ledgers"]
     ledgers: dict[str, dict[str, Any]]
+    headerReviews: list[LedgerHeaderProof] | None = Field(default=None, max_length=100)
 
 
 class MoveLedgerTable(RequestBase):
@@ -106,6 +113,8 @@ def _spec_digest(spec: Spec) -> str:
     body = spec.model_dump()
     if isinstance(spec, SaveBody) and spec.savedLayout is None:
         body.pop("savedLayout")
+    if isinstance(spec, SaveLedgers) and spec.headerReviews is None:
+        body.pop("headerReviews")
     if isinstance(spec, ImportRows) and not spec.appendByContent:
         body.pop("appendByContent")
     if isinstance(spec, ImportRows) and spec.mergeFields is None:

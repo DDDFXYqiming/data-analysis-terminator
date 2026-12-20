@@ -3,17 +3,20 @@ import { Button, Checkbox, Input, InputNumber, Modal, Select } from "antd";
 import type { Ledger } from "../api";
 import type { FieldChoices } from "../ledgerFieldChoices";
 import type { HeaderSource } from "../ledgerHeaderWorkbook";
+import { LedgerHeaderReviewPanel, useHeaderReview, type HeaderDeadline } from "./LedgerHeaderReview";
 import { parseHeaderMappings, planHeaderLedgers, type HeaderMapping, type HeaderSelection } from "../ledgerHeaderPlan";
 
-export default function LedgerHeaderBatch({ drafts, definitions, fields, protectedNames, stale, close, apply }: {
+export default function LedgerHeaderBatch({ drafts, definitions, fields, protectedNames, scope, toConfig, close, apply }: {
   drafts: Ledger[];
   definitions: Record<string, Record<string, unknown>>;
   fields: (metric:string)=>FieldChoices;
   protectedNames: Set<string>;
-  stale: boolean;
+  scope: HeaderDeadline;
+  toConfig: (rows:Ledger[])=>Record<string,unknown>;
   close: () => void;
-  apply: (next:Ledger[])=>void;
+  apply: (next:Ledger[], token:string)=>void;
 }) {
+  const stale = scope.disabled;
   const [book, setBook] = useState<HeaderSource>();
   const [heads, setHeads] = useState(new Map<string,HeaderSelection>());
   const [mappings, setMappings] = useState(new Map<string,HeaderMapping>());
@@ -30,6 +33,10 @@ export default function LedgerHeaderBatch({ drafts, definitions, fields, protect
   const state = plan.find(row=>row.sheet===current);
   const selected = plan.filter(row=>row.selected);
   const ready = selected.length > 0 && selected.every(row=>!!row.ledger);
+  const candidates = ready ? selected.map(row=>row.ledger!) : [];
+  const review = useHeaderReview(scope, ready ? toConfig(candidates) : undefined,
+    JSON.stringify(selected.map(row=>[row.sheet,mappings.get(row.sheet)])));
+  const token = review.visible?.headerReviewToken;
   const patch = (change:Partial<HeaderMapping>) => setMappings(prior => new Map(prior).set(current,
     {...prior.get(current), sheet:current, confirmed:false, ...change}));
   const patchColumn = (position:string, item:NonNullable<HeaderMapping["columns"]>[string]) =>
@@ -69,8 +76,8 @@ export default function LedgerHeaderBatch({ drafts, definitions, fields, protect
   };
   const quit = () => { version.current++; close(); };
   return <Modal title="从本地表头批量新建工作表" open width={1040} onCancel={quit}
-    footer={<><Button onClick={quit}>取消导入</Button><Button type="primary" disabled={stale || busy || !ready}
-      onClick={()=>apply([...drafts,...selected.map(row=>row.ledger!)])}>将已确认的 {selected.length} 张表加入草稿</Button></>}>
+    footer={<><Button onClick={quit}>取消导入</Button><Button type="primary" disabled={stale || busy || !token || review.pending}
+      onClick={()=>{ if (token) void review.run("verify",token).then(result=>{if (result) apply(candidates,token);}); }}>将已确认的 {selected.length} 张表加入草稿</Button></>}>
     <p>文件不上传。仅提取可见页的指定表头行、文字和物理列位置；忽略隐藏内容、公式、合并标题和非文本单元格。</p>
     <input type="file" aria-label="选择表头工作簿" accept=".xlsx" disabled={busy || stale}
       onChange={event=>{ const file=event.currentTarget.files?.[0]; event.currentTarget.value=""; if (file) void openFile(file); }} />
@@ -138,6 +145,7 @@ export default function LedgerHeaderBatch({ drafts, definitions, fields, protect
           : `${row.ledger?.metric} / ${row.ledger?.sheets[0].rows} · ${row.ledger?.sheets[0].columns.length} 列`}
         </li>)}</ol>
       </details>
+      {selected.length > 0 && <LedgerHeaderReviewPanel review={review} disabled={stale || busy || !ready}/>}
     </>}
   </Modal>;
 }

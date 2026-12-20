@@ -1275,6 +1275,32 @@ def create_app() -> FastAPI:
     )
 
     receipts = operations.Operations(REPO_ROOT / "data" / "operation-receipts.sqlite3")
+    from terminator.api.ledger_header_review import HeaderReviews
+
+    header_reviews = HeaderReviews()
+
+    def header_basis(target: Path, cfg: dict, revision: str):
+        from terminator.api.profile_sources import verify_saved_source
+
+        if _operation_version(target) != revision:
+            raise HTTPException(409, "正式方案有变化，请重新打开台账后再核对")
+        verify_saved_source(cfg["data"])
+        store = ResultStore(target, cfg, metric_requirements_from_profile(cfg), runtime_settings.get_settings())
+        key = store.key()
+        basis = operations.digest([revision, key.legacy]) if key else None
+        return basis, store, key
+
+    def verify_header_reviews(target: Path, revision: str, ledgers: dict, proofs: list) -> None:
+        if not proofs:
+            return
+        basis, _, _ = header_basis(target, read_profile(str(target)), revision)
+        claimed: set[str] = set()
+        for proof in proofs:
+            keys = set(proof.keys)
+            if len(keys) != len(proof.keys) or claimed.intersection(keys) or not keys <= ledgers.keys():
+                raise HTTPException(409, "待保存台账与批建预检的确认范围不同，请重新核对")
+            header_reviews.check(target, basis, {key: ledgers[key] for key in ledgers if key in keys}, proof.token)
+            claimed.update(keys)
     mutation_lock = asyncio.Lock()
 
     @app.middleware("http")
@@ -2084,6 +2110,10 @@ def create_app() -> FastAPI:
     @app.put("/api/profiles/{name}/ledgers", response_model=responses.LedgersSaved)
     def put_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:
         """只更新 render.ledgers。提交完整配置时传 replace=true。省略时按台账键和工作表位置保留未提交的旧字段。"""
+        return write_ledgers(name, body)
+
+    def write_ledgers(name: str, body: dict[str, Any], *, revision: str | None = None,
+                      header_proofs: list | None = None) -> dict[str, Any]:
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -2128,7 +2158,14 @@ def create_app() -> FastAPI:
 
             validate_compositions(render["ledgers"], configured_route_names(render))
             validate_cross_ledger_layout(cfg.get("report") or {}, render)
-            written = profiles_io.write_profile(target, {"render": render})
+
+            def still_reviewed():
+                verify_header_reviews(target, revision, raw, header_proofs)
+
+            written = profiles_io.write_profile(target, {"render": render},
+                                               before_replace=still_reviewed if header_proofs else None)
+        except HTTPException:
+            raise
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
 
@@ -2447,7 +2484,7 @@ def create_app() -> FastAPI:
                 "result_schema": modules.describe(module_name, metric, result)}
 
     @app.post("/api/profiles/{name}/ledgers/dry-run", response_model=responses.LedgerPreview)
-    def dry_run_ledgers(name: str, body: dict[str, Any]) -> dict[str, Any]:
+    def dry_run_ledgers(name: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
         """按 config 中的台账草稿取数，按 limit 返回各工作表的预览行。检查每张表的错误信息，不写入工作簿。"""
         target = PROFILES_DIR / name
         if not target.is_dir():
@@ -2456,6 +2493,19 @@ def create_app() -> FastAPI:
         config = body.get("config")
         if not isinstance(config, dict) or not config:
             raise HTTPException(400, "config 必须是非空的台账配置对象")
+
+        mode = body.get("headerReviewMode")
+        expected = body.get("profileRevision")
+        if mode is not None and (mode not in ("snapshot", "live", "verify") or not isinstance(expected, str)
+                                 or len(config) > 100 or any(not isinstance(spec, dict)
+                                 or not isinstance(spec.get("sheets"), list) or len(spec["sheets"]) != 1
+                                 or not isinstance(spec["sheets"][0], dict)
+                                 or any(option in spec["sheets"][0] for option in ("compose", "table_display", "nested", "group_by"))
+                                 for spec in config.values())):
+            raise HTTPException(400, "批建预检只接收本次明确确认的普通工作表")
+        review_key = body.get("reviewKey")
+        if mode == "live" and (not isinstance(review_key, str) or not re.fullmatch(r"[a-f0-9]{32}", review_key)):
+            raise HTTPException(400, "需先明确确认实时试跑")
 
         try:
             limit = int(body.get("limit") or 5)
@@ -2477,8 +2527,21 @@ def create_app() -> FastAPI:
             if isinstance(m, dict) and m.get("id")
         }
 
+        basis = None
+        cached: dict[str, Any] = {}
+        if mode is not None:
+            basis, store, key = header_basis(target, cfg, expected)
+            if mode == "verify":
+                token = body.get("headerReviewToken")
+                if not isinstance(token, str):
+                    raise HTTPException(409, "批建预检不存在，请重新核对")
+                header_reviews.check(target, basis, config, token)
+                return {"profile": name, "limit": 0, "sheets": [], "headerReviewMode": mode}
+            if basis:
+                cached = store.load(key) or {}
+
         snap = None
-        if local(cfg["data"]):
+        if mode != "snapshot" and local(cfg["data"]):
             try:
                 snap = dataset.current(target, cfg["data"])
             except ValueError as exc:
@@ -2486,6 +2549,8 @@ def create_app() -> FastAPI:
         sheets_out: list[dict[str, Any]] = []
         fallback_note: dict[str, str] = {}
         data_cache: dict[str, Any] = {}
+        reused: set[str] = set()
+        ran: set[str] = set()
 
         available = workbook_sources(config)
         routed = configured_route_names(cfg.get("render"))
@@ -2494,6 +2559,14 @@ def create_app() -> FastAPI:
             metric_def = metric_defs.get(metric_id)
             if not metric_def or not metric_def.get("module"):
                 return {"_error": f"找不到指标 {metric_id} 或指标没有 module 定义"}
+            if mode:
+                if isinstance(cached.get(metric_id), dict) and not cached[metric_id].get("_error"):
+                    reused.add(metric_id)
+                    return cached[metric_id]
+                if not basis:
+                    return {"_error": "无法核实当前数据修订，不能用于已确认的批建映射"}
+                if mode == "snapshot":
+                    return {"_error": "没有当前已核实快照；可明确发起一次实时试跑"}
             if metric_id not in data_cache:
                 try:
                     module_name = str(metric_def.get("module") or "")
@@ -2503,11 +2576,15 @@ def create_app() -> FastAPI:
                             "_error": f"「{metric_id}」需要调用大模型，不在试跑范围内"
                         }
                     else:
+                        ran.add(metric_id)
                         data_cache[metric_id] = modules.run_metric_preview(
-                            name, metric_def, profile_config=cfg, **({"snapshot": snap} if snap else {})
+                            name, metric_def, profile_config=cfg, **({"snapshot": snap} if snap else {}),
+                            **({"on_progress": progress} if progress else {}),
                         )
+                except PreviewCancelled:
+                    raise
                 except Exception as exc:
-                    if requires_real(cfg):
+                    if mode or requires_real(cfg):
                         data_cache[metric_id] = {"_error": _describe_failure(exc)}
                     else:
                         fallback = mock_data.metric_preview(str(metric_def.get("module") or ""), metric_def)
@@ -2515,56 +2592,70 @@ def create_app() -> FastAPI:
                         fallback_note[metric_id] = f"数据源不可达，以下为示例数据：{exc}"
             return data_cache[metric_id]
 
-        for ledger_key, spec in config.items():
-            if not isinstance(spec, dict):
-                sheets_out.append({"ledger": ledger_key, "error": "台账配置必须是对象"})
-                continue
-            metric_id = str(spec.get("metric") or "").strip()
-            data = None
-            for i, sheet_spec in enumerate(spec.get("sheets") or []):
-                if not isinstance(sheet_spec, dict):
+        with preview_progress.observe(target, review_key if mode == "live" else None, request=request) as progress:
+            for ledger_key, spec in config.items():
+                if not isinstance(spec, dict):
+                    sheets_out.append({"ledger": ledger_key, "error": "台账配置必须是对象"})
                     continue
-                is_composed = "compose" in sheet_spec
-                metric = "多表合并" if is_composed else metric_id
-                requested = str(sheet_spec.get("sheet_name") or sheet_spec.get("title") or ledger_key)
-                audit = SheetAudit(requested, metric, preview=True)
-                mock_metrics = set()
-                try:
-                    if is_composed:
-                        plan = plan_composition(sheet_spec, available, routed)
-                        header, rows = composed_rows(sheet_spec, plan, get_metric, compose_source_projection, audit)
-                        mock_metrics = {source.metric for source in plan.sources if source.metric in fallback_note}
-                    else:
-                        if data is None:
-                            data = get_metric(metric_id)
-                        if isinstance(data, dict) and "_error" in data:
-                            raise ValueError(data["_error"])
-                        header, rows = preview_sheet(data, sheet_spec, audit)
-                        if metric_id in fallback_note:
-                            mock_metrics.add(metric_id)
-                except Exception as exc:
-                    sheets_out.append({"ledger": ledger_key, "metric": metric, "sheetIndex": i,
-                                       "sheetName": requested, "error": f"取数失败: {exc}"})
-                    continue
-                sheets_out.append({
-                    "ledger": ledger_key, "metric": metric, "sheetIndex": i, "sheetName": requested,
-                    "header": header, "rows": rows[:limit], "totalRows": len(rows),
-                    "scopeNote": "；".join(filter(None, (audit.limit_note, *audit.notes))),
-                    "truncated": len(rows) > limit,
-                    **({"exportScope": {
-                        "source": audit.source, "returned": audit.returned,
-                        "filtered": audit.available if audit.returned is not None else None,
-                        "remaining": audit.remaining, "upstream": audit.upstream,
-                        "implicitLimit": audit.implicit_limit,
-                        "canExpand": audit.can_expand and not mock_metrics and not audit.column_error,
-                    }} if audit.upstream else {}),
-                    **({"columnChecks": audit.column_checks} if audit.column_checks else {}),
-                    **({"columnError": audit.column_error} if audit.column_error else {}),
-                    **({"mock": True, "mockReason": "；".join(fallback_note[mid] for mid in sorted(mock_metrics))}
-                       if mock_metrics else {}),
-                })
+                metric_id = str(spec.get("metric") or "").strip()
+                data = None
+                for i, sheet_spec in enumerate(spec.get("sheets") or []):
+                    if not isinstance(sheet_spec, dict):
+                        continue
+                    is_composed = "compose" in sheet_spec
+                    metric = "多表合并" if is_composed else metric_id
+                    requested = str(sheet_spec.get("sheet_name") or sheet_spec.get("title") or ledger_key)
+                    audit = SheetAudit(requested, metric, preview=True)
+                    mock_metrics = set()
+                    try:
+                        if is_composed:
+                            plan = plan_composition(sheet_spec, available, routed)
+                            header, rows = composed_rows(sheet_spec, plan, get_metric, compose_source_projection, audit)
+                            mock_metrics = {source.metric for source in plan.sources if source.metric in fallback_note}
+                        else:
+                            if data is None:
+                                data = get_metric(metric_id)
+                            if isinstance(data, dict) and "_error" in data:
+                                raise ValueError(data["_error"])
+                            header, rows = preview_sheet(data, sheet_spec, audit)
+                            if metric_id in fallback_note:
+                                mock_metrics.add(metric_id)
+                    except PreviewCancelled:
+                        raise
+                    except Exception as exc:
+                        sheets_out.append({"ledger": ledger_key, "metric": metric, "sheetIndex": i,
+                                           "sheetName": requested, "error": f"取数失败: {exc}"})
+                        continue
+                    sheets_out.append({
+                        "ledger": ledger_key, "metric": metric, "sheetIndex": i, "sheetName": requested,
+                        **({"header": header, "rows": rows[:limit], "truncated": len(rows) > limit} if not mode else {}),
+                        "totalRows": len(rows),
+                        "scopeNote": "；".join(filter(None, (audit.limit_note, *audit.notes))),
+                        **({"exportScope": {
+                            "source": audit.source, "returned": audit.returned,
+                            "filtered": audit.available if audit.returned is not None else None,
+                            "remaining": audit.remaining, "upstream": audit.upstream,
+                            "implicitLimit": audit.implicit_limit,
+                            "canExpand": audit.can_expand and not mock_metrics and not audit.column_error,
+                        }} if audit.upstream else {}),
+                        **({"columnChecks": audit.column_checks} if audit.column_checks else {}),
+                        **({"columnError": audit.column_error} if audit.column_error else {}),
+                        **({"mock": True, "mockReason": "；".join(fallback_note[mid] for mid in sorted(mock_metrics))}
+                           if mock_metrics else {}),
+                    })
 
-        return {"profile": name, "limit": limit, "sheets": sheets_out}
+        if not mode:
+            return {"profile": name, "limit": limit, "sheets": sheets_out}
+        reviewed = {"profile": name, "limit": 0, "sheets": sheets_out, "headerReviewMode": mode}
+        if basis and all(not (row.get("error") or row.get("columnError") or row.get("mock"))
+                         and (row.get("exportScope") or {}).get("returned") is not None for row in sheets_out):
+            current, _, _ = header_basis(target, read_profile(str(target)), expected)
+            if current != basis:
+                raise HTTPException(409, "数据在预检期间发生变化，请重新核对")
+            reviewed["headerReviewToken"] = header_reviews.issue(target, basis, config)
+        logger.info("ledger header review mode=%s sheets=%d reused_metrics=%d tried_metrics=%d verified=%s",
+                    mode, len(sheets_out), len(reused), len(ran), "headerReviewToken" in reviewed)
+        return reviewed
 
     def read_saved_chat_layout(name: str, conversation: str) -> list[dict]:
         try:
@@ -3544,6 +3635,8 @@ def create_app() -> FastAPI:
             if any(j["profile"] == spec.profile and j["status"] in ("queued", "running")
                    for j in _jobs.values()):
                 raise HTTPException(409, "当前方案正在生成报告，请先核对任务进度")
+        if isinstance(spec, operations.SaveLedgers) and spec.headerReviews:
+            verify_header_reviews(target, spec.revision, spec.ledgers, spec.headerReviews)
         if isinstance(spec, operations.ImportRows):
             from terminator.api.header_map import apply
             try:
@@ -3669,7 +3762,8 @@ def create_app() -> FastAPI:
             clear_profile_caches(keep_preview_results=True)
             return {"key": change["key"], "sheet": change["sheet"], "written": written}
         if isinstance(spec, operations.SaveLedgers):
-            report = put_ledgers(spec.profile, {"ledgers": spec.ledgers, "replace": True})
+            report = write_ledgers(spec.profile, {"ledgers": spec.ledgers, "replace": True},
+                                   revision=spec.revision, header_proofs=spec.headerReviews)
             return {"count": report["count"]}
         raise HTTPException(400, "不支持此操作")
 
