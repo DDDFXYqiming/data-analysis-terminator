@@ -22,7 +22,7 @@ import { BarChart, BoxplotChart, CustomChart, HeatmapChart, LineChart, PieChart,
 import { GridComponent, TooltipComponent, VisualMapComponent, MarkLineComponent, MarkPointComponent } from "echarts/components";
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
-import { longSeries } from "../longSeries";
+import { lineSeriesField, longSeries } from "../longSeries";
 import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey, isRow } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
 import { DetailPanel, detailSource } from "./TableDetails";
@@ -917,7 +917,9 @@ function ChartBlock({
   const order = legacy ? undefined : cfg.chart_options?.value_order;
   const ordered = order === "asc" || order === "desc";
   const shown = !ordered && limit > 0 ? rows.slice(0, limit) : rows;
-  const splitField = ["bar", "line"].includes(chartType) ? cfg.chart_options?.series_field : undefined;
+  const lineChoice = chartType === "line" ? lineSeriesField(cfg.chart_options?.series_field, cfg.group) : null;
+  if (lineChoice?.problem) return <div role="status" className="chart-unavailable">{lineChoice.problem}</div>;
+  const splitField = lineChoice?.field || (chartType === "bar" ? cfg.chart_options?.series_field : undefined);
   const series = splitField
     ? [primary, ...groupColors.filter((color) => color.toLowerCase() !== primary.toLowerCase())]
     : [primary, ...SERIES.slice(1)];

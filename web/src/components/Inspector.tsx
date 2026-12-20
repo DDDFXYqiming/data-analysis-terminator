@@ -20,7 +20,7 @@ import {
 import { Button, Input, InputNumber, Modal, Segmented, Select, Switch } from "antd";
 import { HintIcon } from "./HintIcon";
 import { chartAvailability, chartShapeOf, chartShapePatch, chartShapes } from "../chartCapabilities";
-import { seriesNames } from "../longSeries";
+import { lineSeriesField, seriesNames } from "../longSeries";
 import { kpiRowsKey, periodName } from "../kpiCard";
 import { isRow, chartNumber } from "../chartData";
 import { chartCell, chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
@@ -274,7 +274,16 @@ export default function Inspector({
   const donutTotals = isDonut && isRow(block.data)
     ? Object.entries(block.data).filter(([key, val]) => !key.startsWith("_") && chartNumber(val) !== null).map(([value]) => ({ value, label: value }))
     : [];
-  const splitField = canSplit ? String(cfg.chart_options?.series_field ?? "") : "";
+  const lineChoice = cfg.chart_type === "line" ? lineSeriesField(cfg.chart_options?.series_field, cfg.group) : null;
+  const splitField = lineChoice ? lineChoice.field : canSplit ? String(cfg.chart_options?.series_field ?? "") : "";
+  const legacyLine = cfg.chart_type === "line" && typeof cfg.group === "string" && !!cfg.group.trim();
+  const setSplitField = (field?: string) => {
+    const options = { ...cfg.chart_options };
+    delete options.sort_series;
+    if (field) options.series_field = field;
+    else delete options.series_field;
+    onUpdate({ chart_options: options, ...(cfg.chart_type === "line" ? { group: undefined } : {}) });
+  };
   const byPeriod = Boolean(splitField && cfg.chart_type === "line");
   const invalidKeys = rows.length
     ? valueKeys.filter((k) => !numericOptions.some((f) => f.key === k))
@@ -887,13 +896,14 @@ export default function Inspector({
                       value={splitField || undefined}
                       options={fieldOptions.filter((f) => f.key !== labelKey && !valueKeys.includes(f.key))
                         .map((f) => ({ value: f.key, label: fieldNames.get(f.key), title: f.key }))}
-                      onChange={(field) => {
-                        const options = { ...cfg.chart_options };
-                        delete options.sort_series;
-                        if (field) options.series_field = field;
-                        else delete options.series_field;
-                        onUpdate({ chart_options: options });
-                      }} style={{ width: "100%" }} />
+                      onChange={setSplitField} style={{ width: "100%" }} />
+                    {lineChoice?.problem && <p role="status">{lineChoice.problem}</p>}
+                    {legacyLine && !lineChoice?.problem && <p className="ins-hint">
+                      当前沿用旧分组字段「{cfg.group}」。
+                      {splitField && fieldOptions.some(f => f.key === splitField) &&
+                        splitField !== labelKey && !valueKeys.includes(splitField) && valueKeys.length === 1 &&
+                        <Button size="small" onClick={() => setSplitField(splitField)}>保存为标准系列字段</Button>}
+                    </p>}
                   </Field>
                   {splitField && <div className="ins-hint">{byPeriod
                     ? "按标签先后排列，缺期断开。上限只取最近几期。"

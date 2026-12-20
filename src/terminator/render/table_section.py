@@ -1369,7 +1369,7 @@ def _render_block_lines(
             lines.extend([f"[图表] {block.get('metric', '')}|items|key|count|share_chart|{title}||share_chart={encoded}", ""])
     elif kind == "chart":
         chart_type = block.get("chart_type", "bar")
-        standard = chart_type in ("bar", "pie", "line", "area") and not block.get("group")
+        standard = chart_type == "line" or (chart_type in ("bar", "pie", "area") and not block.get("group"))
         rows_key = block.get("rows")
         if rows_key is None:
             rows_key = next((k for k in ("items", "points", "buckets") if data.get(k)), "items") if standard else "items"
@@ -1380,9 +1380,9 @@ def _render_block_lines(
         ]
         if chart_type in ("line", "bar") and isinstance(block.get("value"), list):
             parts[3] = ",".join(str(key) for key in block["value"])
-        if block.get("group"):
+        if chart_type != "line" and block.get("group"):
             parts.append(str(block["group"]))
-        if block.get("row_key") or block.get("col_key"):
+        if chart_type != "line" and (block.get("row_key") or block.get("col_key")):
             parts.append(str(block.get("row_key", "")))
             parts.append(str(block.get("col_key", "")))
             parts.append(str(block.get("xlabel", "")))
@@ -1392,8 +1392,19 @@ def _render_block_lines(
             options["color"] = block["color"]
         if standard and block.get("rows") is not None:
             options["strict_rows"] = 1
+        line_problem = ""
+        if chart_type == "line":
+            from terminator.render.long_series import line_series_field
+
+            field, line_problem = line_series_field(options.get("series_field"), block.get("group"))
+            if field:
+                options["series_field"] = field
+            elif not line_problem:
+                options.pop("series_field", None)
         split = chart_type in ("bar", "line") and options.get("series_field")
-        if split:
+        if line_problem:
+            lines.extend([line_problem, ""])
+        elif split:
             from urllib.parse import quote
             from terminator.render.long_series import align, readable
 
@@ -1427,7 +1438,7 @@ def _render_block_lines(
         elif block.get("verify_chart_data") is True and config.get("_output_target", "markdown") == "markdown":
             # A named, visible caption anchors the published series when numbering is off.
             lines.extend(render_block_title(block, data, numbered=False))
-        if not split or (not problem and (profile_config or {}).get("_output_target", "markdown") != "markdown"):
+        if not line_problem and (not split or (not problem and config.get("_output_target", "markdown") != "markdown")):
             placement("figure", "caption", caption_above=numbered_title)
             lines.extend(["[图表] %s" % "|".join(parts), ""])
             if split and any(None in values for values in series.values()):

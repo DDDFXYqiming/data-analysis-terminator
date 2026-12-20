@@ -1116,8 +1116,17 @@ def render_metric_chart(
         name = f"kpi_{len(list(out_dir.glob('*.png')))}"
         return safe(_kpi_spark, points, out_dir, name, primary, cfg.get("mark_latest") is not False), title
     legacy = chart_type in ("stack", "heat", "line_anomaly") or (chart_type == "area" and bool(positional))
+    field = options.get("series_field")
+    if chart_type == "line":
+        from urllib.parse import unquote
+        from terminator.render.long_series import line_series_field
+
+        historical = positional[0] if len(positional) == 1 else ""
+        field, problem = line_series_field(unquote(field) if field else None, historical)
+        if problem or (field and (field in (label_key, value_key) or len(value_keys) != 1)):
+            return "", title
     rows = data[rows_key] if rows_key in data else _value(data, rows_key)
-    if not rows and (legacy or not _flag("strict_rows")):
+    if not rows and (legacy or not (_flag("strict_rows") or (chart_type == "line" and field))):
         rows = data.get("items") or data.get("buckets") or []
     if isinstance(rows, dict):
         rows = [{"key": key, "count": value} for key, value in rows.items()]
@@ -1139,12 +1148,12 @@ def render_metric_chart(
     if not legacy:
         rows = [row for row in rows if isinstance(row, dict)]
     order = options.get("value_order") if not legacy else None
-    if chart_type in ("line", "bar") and options.get("series_field"):
+    if chart_type in ("line", "bar") and field:
         from urllib.parse import unquote
         from terminator.render.long_series import align
 
         labels, aligned, problem = align(
-            rows, label_key, unquote(options["series_field"]), value_key, chart_type == "line",
+            rows, label_key, field if chart_type == "line" else unquote(field), value_key, chart_type == "line",
             limit, order, unquote(options.get("sort_series", "")),
         )
         if problem:
