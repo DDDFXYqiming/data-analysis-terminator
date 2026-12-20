@@ -25,3 +25,103 @@ metrics:
   province_field: region
   record_field: order_reference
   content_field: intake_body
+- id: geo_paths
+  title: 地理完整路径
+  module: entity_geography
+  geo_view: detail
+  geo_month_field: period
+  geo_region_field: region
+  geo_city_field: geo_admin
+  geo_city_prefix_length: 3
+  geo_county_field: county
+  geo_category_field: geo_category
+  geo_label_field: geo_label
+- id: geo_grids
+  title: 地区月活跃网格
+  module: entity_geography
+  geo_view: grids
+  geo_month_field: period
+  geo_region_field: region
+  geo_grid_field: geo_grid
+  geo_grid_total_field: geo_grid_total
+- id: geo_facts
+  title: 地区月实际行数
+  module: aggregate
+  dimensions:
+  - {key: month, field: period}
+  - {key: region, field: region}
+  measures:
+  - {key: fact_rows, op: count, unit: 条}
+- id: geo_join
+  title: 地区月事实与活跃网格
+  module: result_key_join
+  inputs: {left: geo_facts, right: geo_grids}
+  join_keys: [month, region]
+  join_left_rows: items
+  join_left_keys: [month, region]
+  join_left_columns: [fact_rows=fact_rows]
+  join_right_rows: geo_grid_rows
+  join_right_keys: [month, region]
+  join_right_columns: [observed_rows=grid_facts, active_grids=active, total_grids=authority, grid_coverage_pct=pct, missing_grid_rows=missing]
+- id: scoped_text
+  title: 账期地区分类短句和词位核对
+  module: topic_facts
+  topic_text_review: true
+  topic_review_axes: [month, region, category, subcategory, theme]
+  topic_review_month_field: period
+  province_field: region
+  category_field: geo_category
+  category_two_field: geo_label
+  theme_field: theme
+  content_field: candidate_text
+  topic_review_short_max: 4
+  topic_review_words: [设备]
+  topic_review_public_labels: [region:北, region:南, category:设施, category:其他, subcategory:设备, subcategory:通知, theme:设备, theme:其他]
+- id: review_candidates
+  title: 排序相邻原文候选
+  module: duplicate_groups
+  duplicate_key: province_grid_raw
+  duplicate_similar_summary: true
+  duplicate_similar_method: adjacent_edit_strict
+  similarity_threshold: 0.9
+  province_field: region
+  grid_field: geo_grid
+  theme_field: theme
+  object_field: geo_label
+  content_field: candidate_text
+  time_field: created_time
+  record_field: order_reference
+- id: attributed_repeat
+  title: 原文同组与逐记录主题归因
+  module: duplicate_groups
+  duplicate_key: province_grid_raw
+  duplicate_theme_attribution: true
+  duplicate_month_field: period
+  province_field: region
+  grid_field: geo_grid
+  theme_field: theme
+  object_field: geo_label
+  content_field: candidate_text
+  time_field: created_time
+  record_field: order_reference
+  fallback_labels: [其他]
+  fallback_objects: [通知]
+- id: action_priority
+  title: 候选交集与首条分流
+  module: action_plan
+  governance_assignment: first
+  governance_record_field: rid
+  governance_repeat_fields: [region, geo_grid, candidate_text]
+  governance_window_field: period
+  governance_actions:
+  - {key: route, field: flag_route, label: 路由, fraction: 0.5, priority: 1}
+  - {key: review, field: flag_review, label: 复核, fraction: 1, priority: 2}
+- id: category_facts
+  title: 月份主分类与实际主题
+  module: aggregate
+  dimensions:
+  - {key: month, field: period}
+  - {key: parent, field: geo_category}
+  - {key: child, field: theme}
+  measures:
+  - {key: occurrences, op: count, unit: 条}

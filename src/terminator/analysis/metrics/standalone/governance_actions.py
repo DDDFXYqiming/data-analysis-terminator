@@ -9,7 +9,10 @@ from itertools import combinations
 from terminator.analysis.metrics.standalone.contributions import decimal, numeric, ratio
 from terminator.analysis.portable import AnalysisSpec, Condition, Measure
 
+PRIORITY = "governance_assignment"
+PRIORITY_COUNTS = ("assigned", "assigned_window_members", "awaiting_evidence")
 PARAMS = {
+    PRIORITY: {"type": "enum", "options": ["independent", "first"], "desc": "保留独立候选或按优先级首条分流"},
     "governance_actions": {"type": "array", "desc": "定义 1–3 个布尔候选动作、情景比例和可选核实条件"},
     "governance_record_field": {"type": "string", "fieldType": "not_datetime", "desc": "唯一、非空的事实行标识"},
     "governance_repeat_fields": {"type": "array", "itemType": "string", "desc": "精确重复分组键（1–5 列）"},
@@ -51,6 +54,7 @@ class Config:
     receipt_action: str | None
     receipt_amount: str | None
     filters: list[Condition]
+    first: bool
 
 
 def configuration(params: dict) -> Config:
@@ -90,12 +94,23 @@ def configuration(params: dict) -> Config:
     filters = params.get("governance_filters", [])
     if not isinstance(filters, list) or len(filters) > 32:
         raise ValueError("动作的共同统计范围最多 32 项")
+    assignment = params.get(PRIORITY, "independent")
+    if assignment not in ("independent", "first"):
+        raise ValueError("动作分配请选择独立核对或按优先级首条")
+    if assignment == "first" and amount and len(actions) > 2:
+        raise ValueError("三动作首条分流请单独绑定版本化外部回执，不在同一事实度量中读取回执列")
     return Config(actions, identity, repeat, window, receipt_action, amount,
-                  [Condition.model_validate(c) for c in filters])
+                  [Condition.model_validate(c) for c in filters], assignment == "first")
 
 
 def _membership(config: Config, idxs: tuple[int, ...]) -> list[Condition]:
     return [Condition(field=config.actions[i].field, op="eq", value=True) for i in idxs]
+
+
+def _assigned(config, i):
+    action = config.actions[i]
+    earlier = (other for other in config.actions if (other.priority, other.key) < (action.priority, action.key))
+    return [*_membership(config, (i,)), *(Condition(field=other.field, op="eq", value=False) for other in earlier)]
 
 
 def _overlap_key(idxs: tuple[int, ...]) -> str:
@@ -111,8 +126,15 @@ def analysis(config: Config) -> AnalysisSpec:
     metrics = [Measure(key="unique_records", op="key_distinct", keys=[config.identity])]
     for i, action in enumerate(config.actions):
         conditions = _membership(config, (i,))
+        metrics.append(Measure(key=f"covered_{i}", op="count", where=conditions))
+        if config.first:
+            conditions = _assigned(config, i)
+            metrics += [
+                Measure(key=f"assigned_{i}", op="count", where=conditions),
+                Measure(key=f"window_members_{i}", op="duplicate_rows", where=conditions,
+                        keys=[*config.repeat, config.window]),
+            ]
         metrics += [
-            Measure(key=f"covered_{i}", op="count", where=conditions),
             Measure(key=f"all_extra_{i}", op="extra_rows", where=conditions, keys=config.repeat),
             Measure(key=f"window_extra_{i}", op="extra_rows", where=conditions, keys=[*config.repeat, config.window]),
         ]
@@ -121,6 +143,9 @@ def analysis(config: Config) -> AnalysisSpec:
             metrics.append(Measure(key=f"receipt_amount_{i}", op="sum", field=config.receipt_amount, where=conditions))
     metrics += [Measure(key=_overlap_key(idxs), op="count", where=_membership(config, idxs))
                 for idxs in _intersections(config)]
+    if config.first:
+        metrics.append(Measure(key="known_flags", op="count",
+                               where=[Condition(field=action.field, op="not_null") for action in config.actions]))
     if config.receipt_amount:
         metrics += [
             Measure(key="supplied_receipts", op="present", field=config.receipt_amount),
@@ -162,29 +187,43 @@ def normalize(data: dict, config: Config) -> dict:
          "covered": covered[l, r]}
         for l, r in combinations(range(size), 2)
     ]
+    complete_assignment = not config.first or values["known_flags"] == total
+    if config.first and complete_assignment and sum(values[f"assigned_{i}"] for i in range(size)) != union:
+        raise ValueError("按首条分流的事实量与联合覆盖不一致")
     receipts = [_sample(data, f"receipt_amount_{i}") for i in range(size)] if config.receipt_amount else None
     verified = sum(receipts) if receipts is not None else None
-    safe = receipts is not None and values["negative_receipts"] == 0 and values["supplied_receipts"] == verified
+    safe = (receipts is not None and complete_assignment and values["negative_receipts"] == 0
+            and values["supplied_receipts"] == verified)
     receipt_state = ("未接入" if receipts is None else "需核对归属或回执值" if not safe
                      else "仅汇总有回执的事实行" if verified else "无回执")
     rows = []
     for i, action in enumerate(config.actions):
         target = covered[i,]
+        base = values[f"assigned_{i}"] if config.first else target
         exclusive = sum((1 if len(idxs) % 2 else -1) * n for idxs, n in covered.items() if i in idxs)
         whole, within = values[f"all_extra_{i}"], values[f"window_extra_{i}"]
         full_base, window_base = (_sample(data, f"{period}_extra_{i}") for period in ("all", "window"))
         if (not 0 <= exclusive <= target <= total or not 0 <= within <= whole <= target
-                or not within <= window_base <= full_base <= target or whole > full_base):
+                or not within <= window_base <= full_base <= base or whole > full_base):
             raise ValueError("动作覆盖或重复度量不一致")
         row = dict(key=action.key, priority=action.priority, **action.text, covered=target,
                    coverage_pct=ratio(Decimal(target), Decimal(total)), exclusive=exclusive,
                    shared=target - exclusive, whole_extra=whole,
                    window_extra=within, window_difference=whole - within if window_base == full_base else None,
-                   excluded_whole_keys=target - full_base, excluded_window_keys=target - window_base,
+                   excluded_whole_keys=base - full_base, excluded_window_keys=base - window_base,
                    scenario_pct=numeric(100 * action.fraction),
                    scenario_reduction=numeric(within * action.fraction),
                    receipt_count=receipts[i] if safe else None,
                    actual_reduction=numeric(decimal(values[f"receipt_amount_{i}"])) if safe and receipts[i] else None)
+        if config.first:
+            row.update(assigned=base if complete_assignment else None,
+                       assigned_window_members=values[f"window_members_{i}"] if complete_assignment else None,
+                       awaiting_evidence=base - receipts[i] if safe else base if complete_assignment else None,
+                       assignment_state="first" if complete_assignment else "missing_flags")
+            if not complete_assignment:
+                for column in ("whole_extra", "window_extra", "window_difference", "excluded_whole_keys",
+                               "excluded_window_keys", "scenario_reduction"):
+                    row[column] = None
         rows.append(row)
     if not 0 <= shared <= union <= total:
         raise ValueError("动作的联合覆盖和重叠量不一致")

@@ -145,6 +145,104 @@ content_templates:
         - {key: month_text_excess, label: 月内同文留一}
         - {key: received_sheets, label: 实收表数}
         - {key: receipt_note, label: 回执状态}
+      - type: table
+        title: 地理路径与月内份额
+        metric: geo_paths
+        rows: geo_detail_rows
+        strict_row_source: true
+        columns: &geo_paths
+        - {key: month, label: 地理账期}
+        - {key: region, label: 父级省区}
+        - {key: city, label: 地市前缀}
+        - {key: county, label: 区县编码}
+        - {key: category, label: 主分类}
+        - {key: label, label: 主标签}
+        - {key: observed_rows, label: 路径事项}
+        - {key: region_rows, label: 地区事项}
+        - {key: month_rows, label: 月全部事项}
+        - {key: region_pct, label: 地区占比（%）}
+      - type: table
+        title: 地区月活跃网格与事实量
+        metric: geo_join
+        rows: rows
+        strict_row_source: true
+        columns: &geo_join
+        - {key: month, label: 网格账期}
+        - {key: region, label: 网格省区}
+        - {key: fact_rows, label: 独立事实行数}
+        - {key: grid_facts, label: 网格范围行数}
+        - {key: active, label: 活跃网格}
+        - {key: authority, label: 权威全量网格}
+        - {key: pct, label: 网格覆盖率（%）}
+        - {key: missing, label: 缺网格记录}
+      - type: table
+        title: 账期地区分类短句核对
+        metric: scoped_text
+        rows: text_review_group_rows
+        strict_row_source: true
+        columns: &text_scope
+        - {key: month, label: 账期}
+        - {key: region, label: 地区}
+        - {key: category, label: 主分类}
+        - {key: subcategory, label: 子分类}
+        - {key: theme, label: 主题}
+        - {key: observed, label: 观察行数}
+        - {key: valid_text, label: 有效文本}
+        - {key: short_count, label: 短文本}
+        - {key: keyword_records, label: 命中词表行}
+      - type: table
+        title: 稳定相邻相似候选
+        metric: review_candidates
+        rows: similar_review_summary
+        strict_row_source: true
+        columns: &similar_scope
+        - {key: status, label: 核对范围}
+        - {key: observed, label: 观察行数}
+        - {key: compared, label: 去重后参加比较}
+        - {key: exact_copies, label: 同组同文不重复比较}
+        - {key: short_content, label: 过短}
+        - {key: long_content, label: 过长}
+        - {key: missing_key, label: 缺分组键}
+        - {key: candidate_pairs, label: 相似候选对}
+        - {key: threshold, label: 严格超过阈值}
+      - type: table
+        title: 原文重复组的脱敏证据
+        metric: attributed_repeat
+        rows: exact_attribution_groups
+        strict_row_source: true
+        columns: &repeat_scope
+        - {key: group_id, label: 当前范围内组号}
+        - {key: province, label: 地区}
+        - {key: group_theme, label: 组主题}
+        - {key: involved_rows, label: 涉及行}
+        - {key: leave_one_excess, label: 留一余量}
+        - {key: distinct_created, label: 不同时间}
+        - {key: distinct_orders, label: 不同号}
+        - {key: distinct_months, label: 不同账期}
+      - type: table
+        title: 重复涉及行的主题归因
+        metric: attributed_repeat
+        rows: exact_attribution_rows
+        strict_row_source: true
+        columns: &attribution_scope
+        - {key: province, label: 地区}
+        - {key: theme, label: 记录自身主题}
+        - {key: state, label: 归属状态}
+        - {key: involved_rows, label: 涉及行}
+      - type: table
+        title: 候选交集与首条动作分流
+        metric: action_priority
+        rows: rows
+        strict_row_source: true
+        columns: &action_scope
+        - {key: label, label: 动作}
+        - {key: covered, label: 候选覆盖}
+        - {key: shared, label: 与其他动作交集}
+        - {key: assigned, label: 按优先级首条分配}
+        - {key: assigned_window_members, label: 分配后窗口内重复组成员}
+        - {key: scenario_reduction, label: 情景估算}
+        - {key: actual_reduction, label: 实际核减}
+        - {key: awaiting_evidence, label: 未获动作回执的分配行}
 ledgers:
   full_quality:
     metric: quality
@@ -161,5 +259,42 @@ ledgers:
     sheets:
     - {sheet_name: 入库分月勾稽, rows: intake_month_rows, columns: *intake_month}
     - {sheet_name: 入库总计, rows: intake_summary_rows, columns: *intake_total}
+  geo_path_check:
+    metric: geo_paths
+    sheets:
+    - {sheet_name: 地理全路径, rows: geo_detail_rows, columns: *geo_paths}
+  geo_grid_check:
+    metric: geo_join
+    sheets:
+    - {sheet_name: 地区月网格关联, rows: rows, columns: *geo_join}
+  geo_grid_status:
+    metric: geo_grids
+    sheets:
+    - sheet_name: 网格覆盖状态
+      rows: geo_grid_rows
+      columns:
+      - {key: month, label: 账期}
+      - {key: region, label: 地区}
+      - {key: state_label, label: 核对状态}
+      - {key: active_grids, label: 活跃网格}
+      - {key: total_grids, label: 权威全量}
+      - {key: grid_coverage_pct, label: 覆盖率（%）}
+  text_scope:
+    metric: scoped_text
+    sheets:
+    - {sheet_name: 账期地区分类短句, rows: text_review_group_rows, columns: *text_scope}
+  similar_scope:
+    metric: review_candidates
+    sheets:
+    - {sheet_name: 相邻候选, rows: similar_review_summary, columns: *similar_scope}
+  repeat_scope:
+    metric: attributed_repeat
+    sheets:
+    - {sheet_name: 脱敏重复组, rows: exact_attribution_groups, columns: *repeat_scope}
+    - {sheet_name: 逐记录主题归因, rows: exact_attribution_rows, columns: *attribution_scope}
+  action_scope:
+    metric: action_priority
+    sheets:
+    - {sheet_name: 候选动作分流, rows: rows, columns: *action_scope}
 ledger_directory: true
 ledger_filename: es-quality.xlsx

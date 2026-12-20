@@ -77,6 +77,23 @@ def describe(module, params=None, result=None):
     elif module == "date_histogram":
         rowsets = {"points": {"key": column("string", group=True), "count": count},
                    "buckets": {**buckets, "key": column("integer", "ms", group=True), "key_as_string": column("string")}}
+    elif module == "entity_geography":
+        from .standalone.entity_geography import DETAIL, DETAIL_COUNTS, GRID_COUNTS, mode
+
+        geo_key = column("string", nullable=True, group=True)
+        optional = column("integer", nullable=True)
+        if mode(params or {}) == "grids":
+            rowsets["geo_grid_rows"] = {
+                "month": geo_key, "region": geo_key, **dict.fromkeys(GRID_COUNTS, optional),
+                "grid_coverage_pct": share, "state": label, "state_label": label,
+            }
+            composable["geo_grid_rows"] = ["month", "region", *GRID_COUNTS, "grid_coverage_pct"]
+        else:
+            rowsets["geo_detail_rows"] = {
+                **dict.fromkeys(DETAIL, geo_key), **dict.fromkeys(DETAIL_COUNTS, optional),
+                "region_pct": share, "path_pct": share,
+            }
+        scalars["total"] = count
     elif module == "elapsed_duration_audit":
         measures = {key: count for key in ("total", "valid", "overdue", "within_limit", "excluded", "denominator")}
         measures["overdue_pct"] = share
@@ -225,6 +242,19 @@ def describe(module, params=None, result=None):
             "top_theme_meaning": nullable_text, "top_theme_evidence": nullable_text,
             "status": label, "status_label": label,
         }
+        from .standalone.duplicate_exact import ATTRIBUTION
+
+        if params and params.get(ATTRIBUTION) is True:
+            dims = {key: column("string", nullable=True, group=True) for key in ("province", "month", "theme", "state")}
+            rowsets["exact_attribution_rows"] = {**dims, "involved_rows": count}
+            composable["exact_attribution_rows"] = [*dims, "involved_rows"]
+            rowsets["exact_attribution_groups"] = {
+                **{key: nullable_text for key in ("group_id", "province", "month", "group_theme")},
+                **dict.fromkeys(("involved_rows", "leave_one_excess", "distinct_created", "distinct_months",
+                                 "distinct_orders"), count),
+            }
+            scalars["exact_attribution_group_omitted"] = count
+            rowsets["province_overview_rows"].update(unmatched_duplicate_rows=nullable_count, unmatched_duplicate_pct=share)
         from .standalone.similar_review import COUNTS, GROUP, MODE, SUMMARY, SUMMARY_COUNTS, SUMMARY_KEYS, enabled
 
         if params and enabled(params):
@@ -275,7 +305,7 @@ def describe(module, params=None, result=None):
     elif module == "filters":
         status = "dynamic"
     elif module == "action_plan" and params and "governance_actions" in params:
-        from .standalone.governance_actions import ACTION_COUNTS, SUMMARY_COUNTS
+        from .standalone.governance_actions import ACTION_COUNTS, PRIORITY, PRIORITY_COUNTS, SUMMARY_COUNTS
 
         optional_count = column("integer", nullable=True)
         number = column("number", nullable=True)
@@ -284,6 +314,10 @@ def describe(module, params=None, result=None):
                 "window_difference": optional_count,
                 "coverage_pct": share, "scenario_pct": share, "scenario_reduction": number,
                 "receipt_count": optional_count, "actual_reduction": number}
+        if params.get(PRIORITY) == "first":
+            rows.update(dict.fromkeys((*PRIORITY_COUNTS, "whole_extra", "window_extra",
+                                       "excluded_whole_keys", "excluded_window_keys"), optional_count))
+            rows["assignment_state"] = label
         summary = {**dict.fromkeys(SUMMARY_COUNTS, count), "coverage_pct": share, "receipt_count": optional_count,
                    "actual_reduction": number, "receipt_state": label}
         rowsets = {"rows": rows, "summaryRows": summary,
