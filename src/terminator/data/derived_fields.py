@@ -4,6 +4,8 @@ from datetime import date, datetime
 from math import isfinite
 from typing import Any
 
+from terminator.data.legacy_compact_datetime import compact_clock
+
 _TYPES = {
     "date": "keyword",
     "elapsed_hours": "number",
@@ -20,6 +22,8 @@ def _date(value: Any) -> datetime | None:
         return value.replace(tzinfo=None)
     if isinstance(value, date):
         return datetime.combine(value, datetime.min.time())
+    if (compact := compact_clock(value)) is not None:
+        return compact
     text = str(value or "").strip().removesuffix(".0").replace("T", " ", 1)
     try:
         if text.isdigit() and len(text) in (8, 14):

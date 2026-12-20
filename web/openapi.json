@@ -12632,6 +12632,13 @@
       },
       "ProfileDetail": {
         "properties": {
+          "queryFields": {
+            "items": {
+              "$ref": "#/components/schemas/QueryField"
+            },
+            "type": "array",
+            "title": "Queryfields"
+          },
           "dataset": {
             "$ref": "#/components/schemas/DatasetState"
           },
@@ -12713,6 +12720,13 @@
       },
       "ProfileEditorContext": {
         "properties": {
+          "queryFields": {
+            "items": {
+              "$ref": "#/components/schemas/QueryField"
+            },
+            "type": "array",
+            "title": "Queryfields"
+          },
           "parts": {
             "additionalProperties": {
               "additionalProperties": true,
@@ -12738,6 +12752,7 @@
         },
         "type": "object",
         "required": [
+          "queryFields",
           "parts",
           "groupFields",
           "fields"
@@ -13225,6 +13240,28 @@
           "proof"
         ],
         "title": "Rejection"
+      },
+      "QueryField": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "alias": {
+            "type": "string",
+            "title": "Alias"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "QueryField"
       },
       "ReportArtifactModel": {
         "properties": {
