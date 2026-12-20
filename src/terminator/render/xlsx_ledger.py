@@ -8,6 +8,7 @@ from typing import Any
 from terminator.report_findings import LedgerWrittenScope
 
 from terminator.logger import get_logger
+from terminator.render.cross_ledger_route import cross_route, project_cross_rows
 from terminator.render.ledger_directory import DirectoryContext, SheetAudit, inspect_columns, mark_columns, track_missing, write_directory
 from terminator.render.ledger_grouping import group_caption, group_field_label, group_titles, grouping_key, split_groups
 from terminator.render.ledger_pages import LedgerPages, data_pages, page_row_limit
@@ -150,7 +151,8 @@ def section_sheet_positions(profile_config: dict | None):
                 continue
             nested = row.get("type") == "row"
             for block in (row.get("blocks") or []) if nested else [row]:
-                if isinstance(block, dict) and block.get("ledger_only") and block.get("ledger_sheet") and block.get("metric"):
+                if (isinstance(block, dict) and (block.get("ledger_only") or cross_route(block))
+                        and block.get("ledger_sheet") and block.get("metric")):
                     yield name, index, nested, block
 
 
@@ -492,15 +494,19 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         data = _find_metric_result(data_dict, metric_id)
         columns = None
         routed = block.get("type") == "table" and block.get("ledger_append")
+        cross = cross_route(block)
         if not data:
-            if routed:
+            if routed or cross:
                 raise ValueError(f"台账表格缺少指标结果：{block['metric']}")
             if audit is not None:
                 audit.note("缺少指标结果")
             continue
         if audit is not None:
             track_missing(data, audit)
-        if routed:
+        if cross:
+            columns, visible = project_cross_rows(data, block, audit)
+            header, rows = _projected_cells(columns, visible, audit)
+        elif routed:
             source, columns, visible, _, _ = ledger_table_projection(data, block)
             if audit is not None:
                 audit.source = str(source)
@@ -528,6 +534,8 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
             continue
         title = requested[:31]
         existing = title in pages.groups
+        if cross and any(name.casefold() == title.casefold() for name in workbook.sheetnames):
+            raise ValueError(f"长交叉表目标工作表「{title}」重名；没有覆盖或追加")
         if existing and not routed:
             if audit is not None:
                 audit.note("工作表重名；沿用旧规则跳过这个数据段")
