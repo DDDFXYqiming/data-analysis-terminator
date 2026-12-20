@@ -8,7 +8,9 @@ from typing import Any
 from terminator.analysis.metrics.standalone import duplicate_intake as intake
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, scan_query
 from terminator.analysis.metrics.standalone.top_topics import _meanings
-from terminator.analysis.metrics.standalone.duplicate_exact import ATTRIBUTION, ExactPolicy, ExactRows, calendar_month, scalar, timestamp
+from terminator.analysis.metrics.standalone.duplicate_exact import (
+    ATTRIBUTION, DIAGNOSTICS, ExactPolicy, ExactRows, calendar_month, diagnostic_collector, diagnostic_fields, scalar, timestamp,
+)
 from terminator.analysis.metrics.standalone import same_record_signals as joint_signals
 from terminator.analysis.metrics.standalone.similar_review import MODE, PARAMS as SIMILAR_PARAMS, SUMMARY, Review, Rules
 from terminator.config.schema import MetricDefinition
@@ -132,6 +134,7 @@ class Module:
     module = "duplicate_groups"
     PARAM_SCHEMA = {
         **intake.PARAMS,
+        DIAGNOSTICS: {"type": "boolean", "desc": "精确分组诊断（只发布脱敏分层与计数）"},
         **SIMILAR_PARAMS,
         "content_field": {"type": "string", "desc": "正文匹配字段", "fieldType": "any"},
         "province_field": {"type": "string", "desc": "省份字段", "fieldType": "not_datetime"},
@@ -167,6 +170,7 @@ class Module:
     }
     PARAM_KEYS = (
         *intake.PARAMS,
+        DIAGNOSTICS,
         *SIMILAR_PARAMS,
         ATTRIBUTION,
         "duplicate_key",
@@ -199,19 +203,25 @@ class Module:
     )
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
-        intake.Rules.parse({**definition.params, "inputs": definition.inputs}, context.get("data_profile") or {})
+        params = {**definition.params, "inputs": definition.inputs}
+        if diagnostic_fields(params, context.get("data_profile") or {}) is not None:
+            ExactPolicy.parse(params)
+        intake.Rules.parse(params, context.get("data_profile") or {})
         query = scan_query(context, self.scan_fields(definition))
         if intake.enabled(definition.params):
             query["size"] = min(query["size"], 256)
         return query
 
     def requires_exact_scan(self, definition: MetricDefinition) -> bool:
-        return definition.params.get(SUMMARY) is True or definition.params.get(ATTRIBUTION) is True or intake.enabled(definition.params)
+        return (definition.params.get(SUMMARY) is True or definition.params.get(ATTRIBUTION) is True
+                or definition.params.get(DIAGNOSTICS) is True or intake.enabled(definition.params))
 
     def required_scan_field(self, definition: MetricDefinition) -> str:
         return definition.text_param("content_field", default="content")
 
     def scan_fields(self, definition: MetricDefinition) -> list[str]:
+        if fields := diagnostic_fields(definition.params):
+            return list(fields)
         if intake.enabled(definition.params):
             return [definition.params[key] for key in intake.INPUTS]
         fields = [
@@ -241,6 +251,9 @@ class Module:
 
     def record_collector(self, definition: MetricDefinition, context: dict[str, Any]) -> RecordCollector:
         params = definition.params
+        fields = diagnostic_fields({**params, "inputs": definition.inputs}, context.get("data_profile") or {})
+        if fields is not None:
+            return diagnostic_collector(definition, fields)
         mode = intake.Rules.parse({**params, "inputs": definition.inputs}, context.get("data_profile") or {})
         if mode is not None:
             audit = intake.Audit(mode, profile=context.get("profile_path"))
@@ -731,6 +744,8 @@ class Module:
         }
 
     def complete_preview(self, definition, result, context):
+        if result.get(DIAGNOSTICS) is True:
+            return result
         if result.get("similar_review") is not None or result.get(intake.MODE) is True:
             return result
         themes = sorted(result["all_theme_rows"], key=lambda row: (-row["count"], -row["group_count"], row["theme"]))
