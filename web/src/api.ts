@@ -1165,6 +1165,26 @@ export function saveLinkedDictionary(name:string,file:File,version:number) {
     {method:"POST",headers:{},body:form});
 }
 
+export type EvidenceInfo = {id:string;version:number;mode:string;title:string;rowCount:number;createdAt:string;completeReceipts?:boolean};
+export type EvidenceInventory = {sources:EvidenceInfo[]; schemas:Record<string,{title:string;keys:string[];required:string[];fields:Record<string,string>}>; limit:number};
+export type EvidenceFile = {sheets:string[];sheet:string;headers:string[]};
+export type EvidenceReceipt = {token:string;nextVersion:number;rowCount:number;previousRows:number;newKeys:number;missingKeys:number;duplicateRows:number;fields:string[];completeReceipts?:boolean};
+const evidencePath=(profile:string)=>"/api/profiles/"+encodeURIComponent(profile)+"/auxiliary-evidence";
+export const auxiliaryEvidence={
+  list:(profile:string)=>jsonFetch<EvidenceInventory>(evidencePath(profile)),
+  headers:(profile:string,file:File,sheet:string,header:number)=>{
+    const form=new FormData();form.set("file",file);form.set("sheet",sheet);form.set("header_row",String(header));
+    return jsonFetch<EvidenceFile>(evidencePath(profile)+"/headers",{method:"POST",headers:{},body:form});
+  },
+  rows:(profile:string,source:string,mode:string,version:number)=>
+    jsonFetch<{rows:Record<string,unknown>[];fields:string[];completeReceipts:boolean}>(evidencePath(profile)+"/version/"+encodeURIComponent(source)+"/"+version+"?mode="+encodeURIComponent(mode)),
+  version:(profile:string,selection:Record<string,unknown>,file?:File,token?:string)=>{
+    const form=new FormData();form.set("selection",JSON.stringify(selection));
+    if(file)form.set("file",file);if(token)form.set("token",token);
+    return jsonFetch<{review?:EvidenceReceipt;saved?:EvidenceInfo}>(evidencePath(profile)+"/version",{method:"POST",headers:{},body:form});
+  },
+};
+
 export type ProfileImportReview = Schemas["ProfileImportCheck"];
 
 export function profileImportRequest(files: File[], directory: boolean, name: string, sourceIndex: string): Promise<ProfileImportReview>;

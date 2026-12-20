@@ -107,6 +107,7 @@ import ImportDataModal from "./components/ImportDataModal";
 import ProfileMigrationModal from "./components/ProfileMigrationModal";
 import ProfileSourceInfo, { fetchedAtLabel } from "./components/ProfileSourceInfo";
 import { LinkedSourcesModal } from "./components/LinkedSourcesModal";
+import { AuxiliaryEvidenceModal } from "./components/AuxiliaryEvidence";
 import BlockPicker from "./components/BlockPicker";
 import MetricCreator from "./components/MetricCreator";
 import MetricScopeMigration from "./components/MetricScopeMigration";
@@ -765,6 +766,7 @@ function App() {
     route(name);
   };
   const [linkedSourcesOpen,setLinkedSourcesOpen]=useState(false);
+  const [materialOpen,setMaterialOpen]=useState(false);
   const [newProfileOpen, setNewProfileOpen] = useState(false);
   const [profileImportOpen, setProfileImportOpen] = useState(false);
   const [blankCopyProfile, setBlankCopyProfile] = useState("");
@@ -1643,6 +1645,7 @@ function App() {
                     disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty || source.sourceReadOnly,
                     onClick: () => setImportOpen(true) },
                   ...(source.dataset ? [{key:"linked",label:"数据源与辅助字典",onClick:()=>setLinkedSourcesOpen(true)}] : []),
+                  {key:"auxiliary-evidence",label:"同方案辅助资料",disabled:!profile||loading,onClick:()=>setMaterialOpen(true)},
                   { key: "refresh", label: dataAction,
                     icon: <ReloadOutlined />, title: "只更新画布数据，不生成报告文件",
                     disabled: !bodyView || !profile || loading || refreshing || editingBusy || regrouping || !refreshPreview,
@@ -2452,6 +2455,8 @@ function App() {
           onCreated={handleProfileCreated}
         />
       )}
+      {materialOpen && profile && <AuxiliaryEvidenceModal key={profile} profile={profile}
+        onClose={()=>setMaterialOpen(false)} onImported={()=>{invalidateRealPreview();setImportVersion(v=>v+1)}} />}
       {linkedSourcesOpen && profile && <LinkedSourcesModal key={profile} profile={profile}
         onClose={()=>setLinkedSourcesOpen(false)} onImported={()=>{invalidateRealPreview();setImportVersion(v=>v+1)}} />}
       {importOpen && profile && (

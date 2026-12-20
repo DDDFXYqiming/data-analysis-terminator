@@ -219,6 +219,8 @@ def _visit(value, scope: str, warn, references: dict[str, str], depth: int = 0):
                 if child:
                     warn(location, "未携带旧机器上的外部文件或脚本，请在本机重新核对")
                 continue
+            if child and canonical in {"evidence_source", "history_evidence_source"} and re.fullmatch(r"metrics\.metrics\[\d+\]", scope):
+                warn(location, "这份方案不携带原辅助资料；请在当前方案重新登记并绑定留存版本")
             if child and (
                 (scope.startswith("narrative") and canonical in _TEXT_ASSETS)
                 or (scope == "render.docx" and key == "template")

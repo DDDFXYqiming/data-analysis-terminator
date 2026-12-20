@@ -162,6 +162,24 @@ def describe(module, params=None, result=None):
         }
         scalars["source_state"] = label
         scalars["data_gap"] = label
+        if params.get("history_evidence_source"):
+            scalars["source_version"] = column("integer", nullable=True)
+            rowsets["exact_label_rows"].update(evidence_ref=column("string"), source_version=column("integer"))
+    elif module == "auxiliary_evidence":
+        from .standalone.auxiliary_evidence import declared
+
+        if fields := declared(params):
+            rowsets["rows"] = fields
+            scalars = {"source_version": column("integer", nullable=True), "note": column("string")}
+            if params.get("evidence_mode") == "personnel":
+                composable["rows"] = ["period", "region", "people"]
+            if params.get("evidence_mode") == "feedback":
+                rowsets["receipt_rows"] = {
+                    "period": column("string", group=True), "region": column("string", group=True),
+                    **dict.fromkeys(("feedback_count", "receipts", "pending"), count),
+                    "source_version": column("integer")
+                }
+                composable["receipt_rows"] = ["period", "region", "feedback_count", "receipts", "pending"]
     elif module == "expected_group_coverage":
         from .standalone.expected_group_coverage import COUNTS, KEYS
 
@@ -487,6 +505,7 @@ def check_facts(item, definitions):
 
 def validate_links(items, definitions):
     from .standalone.result_key_join import check_binding as check_join
+    from .standalone.auxiliary_evidence import binding as check_evidence
     from .standalone.result_projection import check_binding
     from .standalone.group_ranking import check_ranking_links
     from .standalone.formulas import check_formula_links
@@ -499,6 +518,8 @@ def validate_links(items, definitions):
             check_formula_links(item,definitions)
         if item["module"] == "rank_movement":
             check_ranking_links(item,definitions)
+        if item["module"] == "auxiliary_evidence":
+            check_evidence(item, definitions)
         if item["module"] == "result_key_join":
             check_join(item, definitions)
         if item["module"] == "result_projection":

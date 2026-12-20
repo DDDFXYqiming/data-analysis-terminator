@@ -81,6 +81,7 @@ import { ProjectionFields } from "./ProjectionFields";
 import { ResultKeyJoinFields, joinInputs, joinParams } from "./ResultKeyJoinFields";
 import { CalculationFields, calculationDefinition } from "./CalculationFields";
 import { HintIcon } from "./HintIcon";
+import { EvidenceBinding, evidenceInputs, evidenceParams, evidenceReady } from "./EvidenceBinding";
 
 const optionNames: Record<string, string> = {
   legacy_grid_normalized: "旧版：网格＋删除空白后的正文",
@@ -299,6 +300,7 @@ export default function MetricCreator({
   const cleaning = editId && initialModule === "source_cleaning";
   const genericEdit = !!editId && !cleaning;
   const [seed] = useState<Draft>(() => ({...(initial ? buildDraft(initial) : {}),...(existing ? seedMetric(existing) : {}),
+    ...(existing?.module==="auxiliary_evidence" ? {evidence_fact_id:(existing.inputs as Draft)?.facts} : {}),
     ...(existing?.module==="result_key_join" ? {join_left_id:(existing.inputs as Draft)?.left,join_right_id:(existing.inputs as Draft)?.right} : {})}));
   const [draft, setDraft] = useState<Draft>(seed);
   const [baseFormat,setBaseFormat] = useState(() => editId ? numberDisplay?.metrics?.[editId] : undefined);
@@ -356,6 +358,7 @@ export default function MetricCreator({
   const used = new Set([...metrics.map((m) => m.id).filter(mid=>mid!==editId), ...reserved]);
   const idError = idProblem(id, used);
   const portable = moduleName === "aggregate";
+  const versionedEvidence = moduleName === "auxiliary_evidence";
   const projection = moduleName === "result_projection";
   const keyJoin = moduleName === "result_key_join";
   const movement = moduleName === "rank_movement";
@@ -369,7 +372,7 @@ export default function MetricCreator({
   const summaryRebound = summaryEdit && JSON.stringify(summarySources) !== JSON.stringify(initialSummarySources);
   const summarySourcesReady = !summaryRebound || Object.keys(summarySources).length > 0 &&
     Object.entries(summarySources).every(([alias, metric]) => initialSummarySources[alias] === metric || !!summaryPicks[alias]?.length);
-  const inputs: Record<string, string> | undefined = keyJoin ? joinInputs(draft) : summaryRebound ? summarySources : calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
+  const inputs: Record<string, string> | undefined = versionedEvidence ? evidenceInputs(draft) : keyJoin ? joinInputs(draft) : summaryRebound ? summarySources : calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
     : movement && typeof draft.current_id === "string" && typeof draft.previous_id === "string" && draft.current_id !== draft.previous_id
       && chosenRanks.includes(draft.current_id) && chosenRanks.includes(draft.previous_id)
       ? {current:draft.current_id,previous:draft.previous_id} : undefined;
@@ -380,8 +383,9 @@ export default function MetricCreator({
     : calc ? calculationDefinition(moduleName,data).params
     : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? {
       ...cleanParams(schema, data),
+      ...(versionedEvidence || history ? evidenceParams(data, history) : {}),
       ...(projection && Array.isArray(data.projection_columns) && data.projection_columns.length ? { projection_columns: data.projection_columns } : {}),
-      ...(history && Object.prototype.hasOwnProperty.call(data, "history_items") ? { history_items: data.history_items } : {}),
+      ...(history && !data.history_evidence_source && Object.prototype.hasOwnProperty.call(data, "history_items") ? { history_items: data.history_items } : {}),
       ...(history && typeof data.history_match_mode === "string" ? { history_match_mode: data.history_match_mode } : {}),
       ...(nested ? Object.fromEntries(["sub_agg","sub2_agg"].filter(k => !!data[k]).map(k => [k, data[k]])) : {}),
     } : {};
@@ -416,12 +420,12 @@ export default function MetricCreator({
   const historySource = draft.history_items as HistorySource | null | undefined;
   const historyRows = history ? historySource?.rows : undefined;
   const historyExact = history && draft.history_match_mode === "exact_label";
-  const historyIssue = !historyRows?.length ? "" : historyExact ?
+  const historyIssue = !historyRows?.length && !draft.history_evidence_source ? "" : historyExact ?
     (!params.theme_field || !params.province_field || params.theme_field === params.province_field ?
       "已接入清单：请选择不同的明细主题和地区完整值字段" : "") :
     !params.content_field || !params.province_field ? "已接入清单：请选择明细正文和省区字段" :
-      historyRows.some(row => !!row.theme) && !params.theme_field ? "清单包含主题映射：请选择明细主题字段" :
-      historyRows.some(row => !!row.object) && !params.object_field ? "清单包含对象映射：请选择明细对象字段" : "";
+      historyRows?.some(row => !!row.theme) && !params.theme_field ? "清单包含主题映射：请选择明细主题字段" :
+      historyRows?.some(row => !!row.object) && !params.object_field ? "清单包含对象映射：请选择明细对象字段" : "";
   const nestedIssue = nested ? nestedMetricProblem(draft, seed, !!editId) : "";
   const scoreStarted = moduleName === "column_quality" && ["quality_score_field", "quality_score_topic_field", "quality_score_cutoff"]
     .some(key => draft[key] !== undefined && draft[key] !== null && draft[key] !== "");
@@ -430,7 +434,7 @@ export default function MetricCreator({
     ? "主题核对仅用于主表；请同时选择评分列、主题列和低评分阈值" : "";
   const windowIssue = windowEdit && ((params.window_anomaly_pct === undefined) !== (params.window_anomaly_delta === undefined))
     ? "异常判据需同时设置环比和变化量下限，或同时清空" : "";
-  const canTrial = !!schema && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && !windowIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement || keyJoin) || !!inputs) && (!calc || !!calc.ok);
+  const canTrial = !!schema && (!versionedEvidence || evidenceReady(draft)) && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && !windowIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement || keyJoin) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
   const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged && (!keyJoin || !!trial && !trial.mock && (trial.data as Draft|undefined)?.complete===true);
 
@@ -463,7 +467,7 @@ export default function MetricCreator({
         for (const key of Object.keys(savedAggregate(existing))) if (!(key in params)) delete input[key];
       }
       const proposed = { ...input, id: editId || availableId("_trial", used), module: moduleName, ...(inputs ? {inputs} : {}) };
-      const request = inputsOnly ? previewSummaryInputs(profile, proposed) : previewMetric(profile, proposed);
+      const request = inputsOnly ? previewSummaryInputs(profile, proposed) : previewMetric(profile, versionedEvidence ? {...proposed,evidence_model:false} : proposed);
       let result = await request;
       if (summaryEdit && result.requiresLLM) {
         const scope = result.scope;
@@ -788,7 +792,9 @@ export default function MetricCreator({
           </p>}
           {windowEdit && <p className="metric-note">仅调整判据和展示条数。已绑定上期 {String(pairedInputs?.before)}、本期 {String(pairedInputs?.after)}，不改取数口径。</p>}
           {windowIssue && <p role="alert" className="metric-error">{windowIssue}</p>}
-          {history && schema && <HistoryListFields source={historySource} legacy={!!draft.source_path}
+          {versionedEvidence && <EvidenceBinding profile={profile} draft={draft} defs={definitions} id={id} busy={!!busy} change={changeParams}/>}
+          {history && schema && !draft.source_path && <EvidenceBinding profile={profile} draft={draft} defs={definitions} id={id} busy={!!busy} change={changeParams} history/>}
+          {history && schema && !draft.history_evidence_source && <HistoryListFields source={historySource} legacy={!!draft.source_path}
             exact={historyExact} onExact={value => changeParams({...draft, history_match_mode: value ? "exact_label" : "same_scope_channels"})}
             disabled={!!busy} onChange={next => changeParams({...draft, history_items: next})} />}
           {historyIssue && <p role="alert" className="metric-error">{historyIssue}</p>}

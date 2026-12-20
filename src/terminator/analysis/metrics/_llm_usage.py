@@ -13,6 +13,8 @@ def metric_uses_llm(metric: dict[str, Any]) -> bool:
         raise ValueError("metric.module 必填")
     if getattr(metric_module(name), "REQUIRES_LLM", False):
         return True
+    if name == "auxiliary_evidence":
+        return metric.get("evidence_model") is True
     if name in ("anomaly_province", "summary_overall_analysis"):
         return as_bool(metric.get("llm_enabled", False))
     if name == "daily_two_chapter_summary":

@@ -263,6 +263,18 @@ def _profile_config_snapshot(profile_path: str) -> dict[str, tuple[str, int, int
                 auxiliary = auxiliary_current(root, data)
                 if auxiliary:
                     snapshot["auxiliary"] = (auxiliary.dataset, auxiliary.version, auxiliary.rows, auxiliary.path.name)
+    if metrics_path := _find_config_file(root, "metrics"):
+        if b"evidence_source" in metrics_path.read_bytes():
+            from terminator.config.profile import _load_config_file
+            from terminator.data import auxiliary_evidence
+
+            data_path = _find_config_file(root, "data")
+            if data_path:
+                items = _load_config_file(metrics_path).get("metrics") or []
+                evidence = auxiliary_evidence.freeze(root, _load_config_file(data_path), items)
+                if evidence:
+                    snapshot["auxiliary_evidence"] = ("auxiliary_evidence", 0, len(evidence),
+                                                       auxiliary_evidence.stamp(evidence))
     from terminator.business_rules import rule_revision
 
     if rules:=rule_revision(root):
@@ -492,7 +504,7 @@ def _append_metric(
         raise ValueError("只有通用聚合模块接受 analysis 定义")
     summary_rebind = (req.module == "chapter_summary" and req.expected_metric is not None
                       and "inputs" in req.model_fields_set)
-    if req.inputs and not summary_rebind and req.module not in {"result_projection", "rank_movement", "metric_formula", "result_key_join"}:
+    if req.inputs and not summary_rebind and req.module not in {"result_projection", "rank_movement", "metric_formula", "result_key_join", "auxiliary_evidence"}:
         raise ValueError("此表单不支持绑定上游")
     unknown = req.params.keys() - allowed
     if unknown:
@@ -627,6 +639,28 @@ def _append_metric(
             plan.require_complete()
             if plan.llm_ids:
                 raise ValueError("此组合入口仅支持可直接核对的非模型结果")
+        if req.module == "auxiliary_evidence":
+            from terminator.analysis.metrics.standalone.auxiliary_evidence import binding
+            from terminator.data import auxiliary_evidence
+
+            definition["inputs"] = inputs
+            binding(definition, {m["id"]: m for m in metrics})
+            ref = auxiliary_evidence.binding(definition)
+            auxiliary_evidence.load(target, cfg["data"], ref[0], ref[1], mode=ref[2])
+            plan = modules.preview_plan(target.name, definition, profiles_dir=target.parent, profile_config=cfg)
+            plan.require_complete()
+            if plan.llm_ids - {req.id}:
+                raise ValueError("辅助资料只接受确定性上游，不借模型建议补事实")
+        if req.module == "history_compare" and definition.get("history_evidence_source"):
+            from terminator.analysis.metrics.standalone.history_list import EXACT_LABEL, validate_fields
+            from terminator.data import auxiliary_evidence
+
+            if (definition.get("history_match_mode") != EXACT_LABEL or definition.get("history_items") is not None
+                    or definition.get("source_path") or definition.get("scope", "default") != "default"):
+                raise ValueError("版本化历史资料只用于当前方案的精确标签核对")
+            ref = auxiliary_evidence.binding(definition)
+            snap = auxiliary_evidence.load(target, cfg["data"], ref[0], ref[1], mode="history")
+            validate_fields(definition, snap.rows)
         if req.expected_metric is not None:
             from terminator.api.metric_edit import validate_metric_edit
 
@@ -1256,6 +1290,10 @@ def create_app() -> FastAPI:
     from terminator.api.history_list import router as history_list_router
 
     app.include_router(history_list_router)
+
+    from terminator.api.auxiliary_evidence_routes import router as auxiliary_evidence_router
+
+    app.include_router(auxiliary_evidence_router(PROFILES_DIR, preview_cache.clear))
     app.include_router(archive_selection_router(PROFILES_DIR, REPO_ROOT / "outputs"))
     app.include_router(es_evidence_routes(PROFILES_DIR, REPO_ROOT / "outputs", REPO_ROOT / "data"))
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
@@ -3975,6 +4013,16 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         else:
             agent = TerminatorAgent()
             agent.confirmed_rule_scope=job.get("_businessRuleScope")
+            if cfg:
+                from terminator.data import auxiliary_evidence
+
+                selections = (cfg.get("metrics") or {}).get("metrics") or []
+                materials = auxiliary_evidence.freeze(Path(profile_path), cfg["data"], selections,
+                                                      origin=auxiliary_evidence.connection_stamp(agent.settings))
+                confirmed = job.get("configStamp", {}).get("auxiliary_evidence")
+                if (confirmed[3] if confirmed else None) != (auxiliary_evidence.stamp(materials) if materials else None):
+                    raise ValueError("辅助资料版本与确认时不一致，请重新核对生成")
+                agent.confirmed_auxiliary_evidence = materials
             if pinned:
                 agent.snapshot = pinned
                 agent.aux_snapshot = pinned_aux

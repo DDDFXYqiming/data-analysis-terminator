@@ -12,6 +12,8 @@ class Module:
     PREVIEW_WITHOUT_QUERY = True
     PARAM_KEYS = (
         "history_items",
+        "history_evidence_source",
+        "history_evidence_version",
         "history_match_mode",
         "source_columns",
         "source_sheet",
@@ -28,6 +30,10 @@ class Module:
     )
 
     PARAM_SCHEMA = {
+        "history_evidence_source": {"type": "string", "desc": "同方案历史资料",
+                                    "formOmit": "由历史资料面板选择"},
+        "history_evidence_version": {"type": "integer", "desc": "固定历史资料版本",
+                                     "formOmit": "由历史资料面板选择"},
         "history_items": {"type": "object", "desc": "用户选择并映射的历史清单",
                           "formOmit": "由历史清单面板配置"},
         "history_match_mode": {"type": "enum", "options": [history_list.CHANNELS, history_list.EXACT_LABEL],
@@ -125,8 +131,26 @@ class Module:
                     counts[name] = counts.get(name, 0) + 1
         return counts
 
+    @staticmethod
+    def _evidence_definition(definition, context):
+        from terminator.data import auxiliary_evidence as evidence
+
+        params = definition.params
+        if (history_list.match_mode(params) != history_list.EXACT_LABEL or params.get("history_items") is not None
+                or params.get("source_path") or params.get("scope", "default") != "default"):
+            raise ValueError("版本化历史资料只用于当前方案的精确标签核对，不能另混用内嵌条目或旧路径")
+        snapshot = evidence.snapshot_for(definition, context)
+        rows = ([{k: v for k, v in row.items() if k != "ref" and v is not None}
+                 for row in snapshot.rows] if snapshot is not None else None)
+        bound = MetricDefinition(id=definition.id, module=definition.module, inputs=definition.inputs,
+                                 params={**params, "history_items": {"rows": rows} if rows is not None else None})
+        return bound, snapshot
+
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any] | None:
         params = definition.params
+        if params.get("history_evidence_source"):
+            pinned, _ = self._evidence_definition(definition, context)
+            return history_list.exact_query(pinned, context)
         if history_list.match_mode(params) == history_list.EXACT_LABEL:
             return history_list.exact_query(definition, context)
         if "history_items" in params:
@@ -193,6 +217,17 @@ class Module:
 
     def normalize(self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         params = definition.params
+        if params.get("history_evidence_source"):
+            pinned, snapshot = self._evidence_definition(definition, context)
+            value = history_list.exact_result(pinned, response)
+            value["source_version"] = snapshot.version if snapshot is not None else None
+            if snapshot is None:
+                value["data_gap"] = "同方案历史资料版本不可用，没有回退到别的版本或其它路径"
+            else:
+                for row, material in zip(value["exact_label_rows"], snapshot.rows, strict=True):
+                    row["evidence_ref"] = material["ref"]
+                    row["source_version"] = snapshot.version
+            return value
         if history_list.match_mode(params) == history_list.EXACT_LABEL:
             return history_list.exact_result(definition, response)
         if "history_items" in params:
