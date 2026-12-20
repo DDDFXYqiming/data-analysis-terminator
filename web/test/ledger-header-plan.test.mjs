@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { applyHeaderLedgers, headerReplacementFields, parseHeaderMappings, planHeaderLedgers } from "../src/ledgerHeaderPlan.ts";
+import { applyHeaderLedgers, headerFieldChoices, headerMatchFields, headerReplacementFields, headerSuggestion, isHeaderDirectory, parseHeaderMappings, planHeaderLedgers } from "../src/ledgerHeaderPlan.ts";
 
 const headers = new Map([["两个占比",{row:3,cells:[{position:"A",label:"占本区"},{position:"D",label:"占本区"},{position:"F",label:"外部证据"}]}]]);
 const definitions = { metric:{module:"declared"} };
@@ -75,4 +75,40 @@ test("header replacement guards a referenced table by stored ID, not the display
   const current=[target,anchor];
   const result=planHeaderLedgers(["两个占比"],headers,new Map([["两个占比",replace]]),current,new Set(),definitions,fields)[0];
   assert.match(result.errors.join(),/勾稽引用/);
+});
+
+
+test("system directory targets are blocked without hiding same-prefix business sheets",()=>{
+  assert.ok(isHeaderDirectory("目录") && isHeaderDirectory("业务目录") && isHeaderDirectory("目录1"));
+  assert.equal(isHeaderDirectory("目录说明"),false);
+  const map=new Map([["两个占比",{...item,target:"业务目录"}]]);
+  assert.match(planHeaderLedgers(["两个占比"],headers,map,[],new Set(),definitions,fields)[0].errors.join(),/保留名称/);
+});
+test("only supported labels suggest a binding, repeated headings or semantic units demand explicit choices",()=>{
+  const known=headerMatchFields(["site","reading","reading_avg","share","share_all"],
+    {dimensions:[{key:"site",label:"站点"}],measures:[
+      {key:"reading",label:"本次读数",unit:"°C"},{key:"reading_avg",label:"平均读数"},
+      {key:"share",label:"占比",unit:"%"},{key:"share_all",label:"占比",unit:"%"}]},
+    [{key:"site",label:"站点编号",options:{}}]);
+  const inspect=(label, siblings=[])=>headerSuggestion({position:"A",label},[{position:"A",label},...siblings],known);
+  assert.deepEqual(inspect("站点编号").candidates.map(x=>x.key),["site"]);
+  assert.equal(inspect("站点").reason,"unique");
+  assert.equal(inspect("站点",[{position:"D",label:"站点"}]).reason,"ambiguous");
+  assert.equal(inspect("本次读数").reason,"semantic");
+  assert.equal(inspect("平均读数").reason,"semantic");
+  assert.deepEqual(inspect("占比").candidates.map(x=>x.key),["share","share_all"]);
+  assert.equal(inspect("近义词（无证据）").reason,"none");
+});
+
+
+test("saved aggregate fields are declared without reading data or widening another module",()=>{
+  const base={groups:new Map(),origins:new Map()};
+  const def={module:"aggregate",dimensions:[{key:"station",field:"site"}],measures:[{key:"count",op:"count"}]};
+  const found=headerFieldChoices(base,def);
+  assert.deepEqual(found.groups.get("items"),["station","count"]);
+  assert.equal(found.origins.get("items"),"declared");
+  assert.equal(base.groups.size,0);
+  assert.equal(headerFieldChoices(base,{...def,module:"unknown"}),base);
+  const obs={groups:new Map([["items",["actual"]]]),origins:new Map([["items","observed"]])};
+  assert.equal(headerFieldChoices(obs,def),obs);
 });

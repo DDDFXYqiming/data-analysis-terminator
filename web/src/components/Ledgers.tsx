@@ -306,6 +306,17 @@ export default function Ledgers({
   const [batch, setBatch] = useState<{ base: Ledger[]; render: unknown; open: boolean }>();
   const [batchLoading, setBatchLoading] = useState(false);
   const [headerBatch, setHeaderBatch] = useState<{ base: Ledger[]; protectedNames: Set<string> }>();
+  const headerEntry = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
+  const restoreHeaderFocus = useRef(false);
+  useEffect(()=>{
+    if (headerBatch || !restoreHeaderFocus.current) return;
+    restoreHeaderFocus.current = false;
+    headerEntry.current?.focus();
+  },[headerBatch]);
+  const closeHeaderBatch = () => {
+    restoreHeaderFocus.current = true;
+    setHeaderBatch(undefined);
+  };
   const openHeaderBatch = async () => {
     if (!data || saving || batchLoading) return;
     const base = drafts;
@@ -873,7 +884,7 @@ export default function Ledgers({
           <HintIcon
             text={
               <>
-                这里配的是<b>怎么出表</b>，不是数据本身。真实内容要跑完报告链才生成。
+                数据和旧方案请从各自的导入入口处理；按样表只设计输出结构。已有方案日常直接预览或生成，不必再匹配表头。
               </>
             }
           />
@@ -884,8 +895,8 @@ export default function Ledgers({
           </Button>}
           {manual && <Button size="small" loading={batchLoading} disabled={saving || !drafts.some(l => l.sheets.length)}
             onClick={() => void openBatch()}>批量编排工作表</Button>}
-          {manual && <Button size="small" disabled={saving || batchLoading}
-            onClick={() => void openHeaderBatch()}>从表头批量编排</Button>}
+          {manual && <Button ref={headerEntry} size="small" disabled={saving || batchLoading}
+            onClick={() => void openHeaderBatch()}>按样表配置输出</Button>}
           {manual && <Button size="small" aria-label="合并工作表" loading={batchLoading} disabled={saving || drafts.reduce((n, l) => n + l.sheets.length, 0) < 2}
             onClick={() => void openBatch(true)}>合并工作表</Button>}
           {manual && batchUndo?.applied === drafts && <Button size="small" disabled={saving} onClick={() => {
@@ -916,13 +927,13 @@ export default function Ledgers({
       {manual && headerBatch && <LedgerHeaderBatch drafts={headerBatch.base} definitions={definitions} fields={loadFields}
         protectedNames={headerBatch.protectedNames} savedKeys={new Set(data?.ledgers.map(ledger=>ledger.key))} toConfig={ledgerConfig}
         scope={{profile,revision:data?.revision ?? "",dataVersion,disabled:headerBatch.base !== drafts || saving || refreshingData}}
-        close={()=>setHeaderBatch(undefined)} apply={(candidates,token)=>{
+        close={closeHeaderBatch} apply={(candidates,token)=>{
           if (liveDrafts.current !== headerBatch.base || saving || refreshingData) return;
           const next = applyHeaderLedgers(drafts,attachHeaderReview(candidates,token));
           setBatchUndo({previous:drafts,applied:next,dirty});
           setDrafts(next);
           setDirty(true);
-          setHeaderBatch(undefined);
+          closeHeaderBatch();
         }}/>}
       {manual && pendingHeaders.length > 0 && <div className="dry-run-note">
         <Button size="small" aria-expanded={recheckingHeaders} disabled={saving}
