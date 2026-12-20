@@ -11,6 +11,9 @@ import sqlite3
 from typing import Any
 
 
+ATTRIBUTION = "duplicate_theme_attribution"
+
+
 def scalar(value: Any) -> str:
     return "" if value is None else str(value)
 
@@ -43,6 +46,7 @@ class ExactPolicy:
     blanks: str
     minimum: int
     min_chars: int
+    attribution: bool = False
 
     @property
     def raw(self) -> bool:
@@ -70,7 +74,12 @@ class ExactPolicy:
             not isinstance(params["duplicate_month_field"], str) or not params["duplicate_month_field"].strip()
         ):
             raise ValueError("请选择可用于归月的字段")
-        return cls(key, window, blanks, minimum, max(min_chars, 1))
+        attribution = params.get(ATTRIBUTION, False)
+        if type(attribution) is not bool or (attribution and (key != "province_grid_raw"
+                or params.get("scope", "default") != "default"
+                or params.get("meaning_prompt") or params.get("reason_prompt"))):
+            raise ValueError("逐记录主题归因须按当前授权范围比较原文，不接受模型提示或范围外取数")
+        return cls(key, window, blanks, minimum, max(min_chars, 1), attribution)
 
     def bind(self, raw, normalized, province, grid, month):
         text = raw if self.raw else normalized
@@ -103,6 +112,8 @@ class ExactGroup:
     grid: str
     month: str
     promoted_at: int
+    attribution: Counter[tuple[str, bool]] | None = None
+    periods: set[str] | None = None
 
 
 class ExactRows:
@@ -116,14 +127,15 @@ class ExactRows:
             CREATE TABLE scan (
                 province_key TEXT, month TEXT, grid TEXT, content TEXT, seq INTEGER,
                 province TEXT, day TEXT, order_id TEXT, created TEXT, theme TEXT, object TEXT, fallback_object INTEGER,
+                actual_period TEXT,
                 PRIMARY KEY (province_key, month, grid, content, seq)
             ) WITHOUT ROWID
         """)
 
     def add_page(self, rows):
-        self.db.executemany("INSERT INTO scan VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
+        self.db.executemany("INSERT INTO scan VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
-    def finish(self, minimum: int) -> list[ExactGroup]:
+    def finish(self, minimum: int, attribution=False) -> list[ExactGroup]:
         out = []
         try:
             cursor = self.db.execute("SELECT * FROM scan ORDER BY province_key, month, grid, content, seq")
@@ -135,6 +147,8 @@ class ExactRows:
                 provinces = Counter((first[5], second[5]))
                 days, orders, times = ({first[i], second[i]} for i in (6, 7, 8))
                 count, promoted = 2, second[4]
+                themes = Counter((row[9], bool(row[11])) for row in (first, second)) if attribution else None
+                periods = {first[12], second[12]} if attribution else None
                 for row in group:
                     count += 1
                     if count == minimum:
@@ -143,12 +157,21 @@ class ExactRows:
                     days.add(row[6])
                     orders.add(row[7])
                     times.add(row[8])
+                    if themes is not None:
+                        themes[row[9], bool(row[11])] += 1
+                        periods.add(row[12])
                 if count >= minimum:
-                    out.append(ExactGroup(count, sample[:160], provinces, days, orders, times, second[9],
-                                          second[10], bool(second[11]), grid, month, promoted))
+                    chosen = second[9]
+                    if themes is not None:
+                        totals = Counter()
+                        for (theme, _), n in themes.items():
+                            totals[theme] += n
+                        chosen = min(totals, key=lambda key: (-totals[key], key))
+                    out.append(ExactGroup(count, sample[:160], provinces, days, orders, times, chosen,
+                                          second[10], bool(second[11]), grid, month, promoted, themes, periods))
         finally:
             self.close()
-        return sorted(out, key=lambda item: item.promoted_at)
+        return out if attribution else sorted(out, key=lambda item: item.promoted_at)
 
     def close(self):
         self.db.close()

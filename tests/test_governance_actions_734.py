@@ -165,3 +165,47 @@ def test_history_contract_keeps_the_legacy_and_explicit_fields(tmp_path):
     assert new["source_state"] == "unconnected" and new["data_gap"]
     assert output_shape("history_compare") == "dynamic"
     assert (old.keys() | new.keys()) - {"id"} <= set(get_output_fields("history_compare"))
+
+
+@pytest.mark.parametrize("missing", [False, True])
+def test_first_priority_real_duckdb_keeps_intersections_and_no_inferred_receipt(tmp_path, monkeypatch, missing):
+    facts = [dict(r) for r in FACTS]
+    if missing:
+        facts[0]["flag_a"] = None
+    profile = tmp_path / "profiles" / "priority_demo"
+    profile.mkdir(parents=True)
+    plan = {**PLAN, "governance_assignment": "first"}
+    plan.pop("governance_receipt_action_field")
+    plan.pop("governance_receipt_amount_field")
+    plan["governance_actions"] = [{**a, "priority": n} for a, n in zip(PLAN["governance_actions"], (2, 1, 3), strict=True)]
+    data = {"engine": "duckdb", "field_types": SCHEMA, "required_fields": list(SCHEMA),
+            "dataset_id": dataset.new_id(), "adapter": "field_pool"}
+    dataset.publish_rows(profile, data, SCHEMA, lambda: (len(facts), iter(facts)), replace=False, expected=0)
+    config = {
+        "data": data, "metrics": {"metrics": [plan]},
+        "report": {"title": "Priority", "chapters": [{"id": "root", "title": "Root", "sections": [
+            {"id": "report", "title": "Report", "renderer": "table_section", "metrics": ["actions"]},
+        ]}]},
+        "render": {"content_templates": {"sections": {"report": {"blocks": [
+            {"type": "table", "metric": "actions", "rows": "rows", "columns": [{"key": "assigned", "label": "Assigned"}]},
+        ]}}}},
+    }
+    for name, body in config.items():
+        (profile / f"{name}.yaml").write_text(yaml.safe_dump(body), encoding="utf-8")
+    monkeypatch.setattr(APP, "PROFILES_DIR", profile.parent)
+    monkeypatch.setattr(APP, "REPO_ROOT", tmp_path)
+    with TestClient(APP.create_app()) as client:
+        res = client.get("/api/reports/preview", params={"profile": profile.name, "refresh": True})
+    assert res.is_success, res.text
+    results = res.json()["chapters"][0]["sections"][0]["blocks"][0]["data"]
+    assert [r["key"] for r in results["rows"]] == ["b", "a", "c"]
+    assert results["overlap_rows"] == 3
+    assert all(r["actual_reduction"] is None for r in results["rows"])
+    if missing:
+        assert all((r["assigned"], r["scenario_reduction"], r["assignment_state"]) == (None, None, "missing_flags")
+                   for r in results["rows"])
+    else:
+        assert [r["assigned"] for r in results["rows"]] == [3, 2, 0]
+        assert [r["assigned_window_members"] for r in results["rows"]] == [2, 0, 0]
+        assert [r["awaiting_evidence"] for r in results["rows"]] == [3, 2, 0]
+        assert [r["covered"] for r in results["rows"]] == [3, 3, 3]

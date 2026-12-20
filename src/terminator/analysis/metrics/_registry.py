@@ -56,7 +56,7 @@ def _discover_modules() -> dict[str, Any]:
     from terminator.analysis.metrics.standalone import topic_coverage
     from terminator.analysis.metrics.standalone import issue_summary
     from terminator.analysis.metrics.standalone import trend_stats
-    from terminator.analysis.metrics.standalone import entity_scale
+    from terminator.analysis.metrics.standalone import entity_geography, entity_scale
     from terminator.analysis.metrics.standalone import region_catalog
     from terminator.analysis.metrics.standalone import classification_matrix
     from terminator.analysis.metrics.standalone import multi_level_anomaly
@@ -111,7 +111,7 @@ def _discover_modules() -> dict[str, Any]:
         topic_coverage,
         issue_summary,
         trend_stats,
-        entity_scale,
+        entity_geography, entity_scale,
         region_catalog,
         classification_matrix,
         multi_level_anomaly,

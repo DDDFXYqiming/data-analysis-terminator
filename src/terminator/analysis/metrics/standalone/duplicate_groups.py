@@ -8,8 +8,8 @@ from typing import Any
 from terminator.analysis.metrics.standalone import duplicate_intake as intake
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, scan_query
 from terminator.analysis.metrics.standalone.top_topics import _meanings
-from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy, ExactRows, calendar_month, scalar, timestamp
-from terminator.analysis.metrics.standalone.similar_review import MODE, SUMMARY, Review, Rules
+from terminator.analysis.metrics.standalone.duplicate_exact import ATTRIBUTION, ExactPolicy, ExactRows, calendar_month, scalar, timestamp
+from terminator.analysis.metrics.standalone.similar_review import MODE, PARAMS as SIMILAR_PARAMS, SUMMARY, Review, Rules
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
 from terminator.logger import get_logger
@@ -84,11 +84,13 @@ class Module:
     module = "duplicate_groups"
     PARAM_SCHEMA = {
         **intake.PARAMS,
+        **SIMILAR_PARAMS,
         "content_field": {"type": "string", "desc": "正文匹配字段", "fieldType": "any"},
         "province_field": {"type": "string", "desc": "省份字段", "fieldType": "not_datetime"},
         "time_field": {"type": "string", "desc": "创建时间字段（不同创建时刻及归月）", "fieldType": "datetime"},
         "record_field": {"type": "string", "desc": "工单编号字段", "fieldType": "not_datetime"},
         "object_field": {"type": "string", "desc": "业务对象字段", "fieldType": "not_datetime"},
+        ATTRIBUTION: {"type": "boolean", "desc": "精确原文分组采用稳定主题众数，并按逐记录发布主题计数"},
         "duplicate_key": {"type": "enum", "options": ["legacy_grid_normalized", "province_grid_raw"], "desc": "精确分组口径"},
         "duplicate_window": {"type": "enum", "options": ["combined", "per_month"], "desc": "重复分组的统计窗口"},
         "duplicate_blank_keys": {"type": "enum", "options": ["exclude", "group"], "desc": "空省份或网格"},
@@ -116,6 +118,8 @@ class Module:
     }
     PARAM_KEYS = (
         *intake.PARAMS,
+        *SIMILAR_PARAMS,
+        ATTRIBUTION,
         "duplicate_key",
         "duplicate_window",
         "duplicate_blank_keys",
@@ -150,7 +154,7 @@ class Module:
         return scan_query(context, self.scan_fields(definition))
 
     def requires_exact_scan(self, definition: MetricDefinition) -> bool:
-        return definition.params.get(SUMMARY) is True or intake.enabled(definition.params)
+        return definition.params.get(SUMMARY) is True or definition.params.get(ATTRIBUTION) is True or intake.enabled(definition.params)
 
     def required_scan_field(self, definition: MetricDefinition) -> str:
         return definition.text_param("content_field", default="content")
@@ -167,7 +171,7 @@ class Module:
             definition.text_param("time_field", default="created_at"),
             definition.text_param("record_field", default="record_id"),
         ]
-        if definition.params.get("duplicate_window") == "per_month":
+        if definition.params.get("duplicate_window") == "per_month" or definition.params.get(ATTRIBUTION) is True:
             month = definition.text_param("duplicate_month_field")
             if month and month not in fields:
                 fields.append(month)
@@ -211,6 +215,20 @@ class Module:
         time_field = definition.text_param("time_field", default="created_at")
         record_field = definition.text_param("record_field", default="record_id")
         month_field = definition.text_param("duplicate_month_field") or time_field
+        if policy.attribution:
+            bindings = ("content_field", "grid_field", "theme_field", "object_field",
+                        "province_field", "time_field", "record_field", "duplicate_month_field")
+            fields = (content_field, grid_field, theme_field, object_field, province_field,
+                      time_field, record_field, month_field)
+            types = (context.get("data_profile") or {}).get("field_types") or {}
+            if (any(not isinstance(params.get(key), str) or not params[key].strip() for key in bindings)
+                    or len(set(fields)) != len(fields)
+                    or types.get(content_field) not in {"string", "keyword", "text"}
+                    or any(types.get(f) not in {"string", "keyword", "integer", "long"}
+                           for f in (grid_field, theme_field, object_field, province_field))
+                    or any(f not in types for f in fields)):
+                exact.close()
+                raise ValueError("逐记录归因须配置互不相同的正文、脱敏分类、区域网格、记录号、创建时间和账期字段")
         province_totals: Counter[str] = Counter()
         province_eligible: Counter[str] = Counter()
         as_text = scalar if policy.raw else lambda value: str(value or "")
@@ -253,13 +271,14 @@ class Module:
                     if policy.raw:
                         province_eligible[province] += 1
                     created = timestamp(src.get(time_field)) if policy.raw else ""
-                    batch.append((*key, total, province, day, order, created, theme, obj, fallback_object))
+                    actual_period = calendar_month(src.get(month_field)) if policy.attribution else ""
+                    batch.append((*key, total, province, day, order, created, theme, obj, fallback_object, actual_period))
                 # Similar and semantic candidates remain separate from exact counts.
                 # The new policy never mixes independent province/month scopes.
                 scoped = policy.raw or policy.window == "per_month"
                 permitted = key is not None or not scoped
                 window_key = ((province if policy.raw else ""), month) if scoped else ()
-                if not review and permitted and len(content) >= min_chars and content and theme and kept < similar_budget:
+                if not (review or policy.attribution) and permitted and len(content) >= min_chars and content and theme and kept < similar_budget:
                     tkey = (*window_key, grid, theme)
                     bucket = theme_buckets.get(tkey)
                     if bucket is None:
@@ -269,7 +288,7 @@ class Module:
                     elif len(bucket) < bucket_cap:
                         bucket.append([content, province, order, obj])
                         kept += 1
-                if not review and permitted and theme and theme not in fallback_labels and obj not in fallback_objects:
+                if not review and (not policy.attribution or obj.strip()) and permitted and theme and theme not in fallback_labels and obj not in fallback_objects:
                     skey = (*window_key, grid, theme, obj)
                     bucket = semantic.get(skey)
                     if bucket is None:
@@ -277,7 +296,7 @@ class Module:
                             "count": 1,
                             "provinces": {province},
                             "dates": {day},
-                            "sample": "" if review else content[:160],
+                            "sample": "" if review or policy.attribution else content[:160],
                         }
                     else:
                         bucket["count"] += 1
@@ -287,7 +306,7 @@ class Module:
 
         def finish():
             state = {
-                "details": exact.finish(policy.minimum),
+                "details": exact.finish(policy.minimum, policy.attribution),
                 "policy": policy,
                 "exclusions": exclusions,
                 "semantic": semantic,
@@ -339,7 +358,7 @@ class Module:
                     **({"time_count": len(group.times - {""}), "province": next(iter(group.provinces))} if policy.raw else {}),
                     **({"month": group.month} if policy.window == "per_month" else {}),
                     "provinces": "、".join(clean),
-                    "sample": "" if review else group.sample,
+                    "sample": "" if review or policy.attribution else group.sample,
                 }
             )
         for key, bucket in state["semantic"].items():
@@ -432,8 +451,19 @@ class Module:
         # Keep the legacy theme counters untouched. The new lead excludes both
         # fallback labels and objects, but the province total includes them.
         eligible_themes: dict[str, Counter[str]] = defaultdict(Counter)
+        attribution_counts = Counter()
+        unmatched_by_region = Counter()
+        evidence = []
         group_sizes: dict[tuple[str, str], list[int]] = defaultdict(list)
-        for group in state["details"]:
+        for group_number, group in enumerate(state["details"], 1):
+            if policy.attribution:
+                evidence.append({
+                    "group_id": f"组-{group_number:05d}", "province": next(iter(group.provinces)),
+                    "month": group.month or None, "group_theme": group.theme or None,
+                    "involved_rows": group.count, "leave_one_excess": group.count - 1,
+                    "distinct_created": len(group.times - {""}), "distinct_months": len(group.periods - {""}),
+                    "distinct_orders": len(group.orders - {""}),
+                })
             if not group.theme and not policy.raw:
                 continue
             for province, involved in group.provinces.items():
@@ -443,8 +473,23 @@ class Module:
                     province_theme[province][group.theme] += involved
                     province_theme_reducible[province][group.theme] += group.count - 1
                     province_theme_groups[province][group.theme] += 1
-                    province_samples.setdefault((province, group.theme), "" if review else group.sample)
-                if policy.raw and group.theme.strip() and group.theme not in fallback_labels and not group.fallback_object:
+                    province_samples.setdefault((province, group.theme), "" if review or policy.attribution else group.sample)
+                if policy.attribution:
+                    matched = Counter()
+                    for (theme, fallback), n in group.attribution.items():
+                        ok = bool(theme.strip() and theme not in fallback_labels and not fallback)
+                        attribution_counts[province, group.month or "", theme, ok] += n
+                        if ok:
+                            matched[theme] += n
+                        else:
+                            unmatched_by_region[province] += n
+                    for theme, n in matched.items():
+                        eligible_themes[province][theme] += n
+                        sizes = group_sizes[province, theme]
+                        sizes.append(n)
+                        sizes.sort(reverse=True)
+                        del sizes[3:]
+                elif policy.raw and group.theme.strip() and group.theme not in fallback_labels and not group.fallback_object:
                     eligible_themes[province][group.theme] += involved
                     sizes = group_sizes[(province, group.theme)]
                     sizes.append(involved)
@@ -549,9 +594,26 @@ class Module:
                 "distinct_created_times": len(set().union(*(g.times for g in state["details"])) - {""}),
             } if policy.raw else {}),
         }
+        if policy.attribution:
+            for row in province_overview_rows:
+                amount = row["province_duplicate_rows"]
+                missed = unmatched_by_region[row["province"]] if amount is not None else None
+                row.update(unmatched_duplicate_rows=missed,
+                           unmatched_duplicate_pct=round(missed / amount * 100, 2) if amount else None)
         reviewed = review.finish(_cluster_candidates) if review else {}
         return {
             **reviewed,
+            **({
+                "exact_attribution_rows": [
+                    {"province": province, "month": month or None, "theme": theme or None,
+                     "state": "matched" if matched else "unmatched", "involved_rows": n}
+                    for (province, month, theme, matched), n in sorted(attribution_counts.items())
+                ],
+                "exact_attribution_groups": evidence[:top_size],
+                "exact_attribution_group_omitted": max(0, len(evidence) - top_size),
+                "rowset_coverage": {"exact_attribution_rows": "complete",
+                                    "exact_attribution_groups": "limited" if len(evidence) > top_size else "complete"},
+            } if policy.attribution else {}),
             "exact_rules": {"key": policy.key, "window": policy.window, "blanks": policy.blanks,
                             "minimum": policy.minimum, "min_chars": policy.min_chars,
                             "rows_limit": top_size, "province_additive": policy.raw},

@@ -11,8 +11,9 @@ from elasticsearch import Elasticsearch, helpers
 INDEX = "dat-quality-sample-794"
 PROFILE = "legacy_es_quality_794"
 FIELDS = ("rid", "dispatch_day", "period", "region", "city", "county", "theme", "opened", "closed", "status",
-          "matched", "timely", "solved", "score", "order_reference", "intake_body")
-MAPPING = {name: {"type": "date" if name == "dispatch_day" else "text" if name == "intake_body" else "keyword"} for name in FIELDS}
+          "matched", "timely", "solved", "score", "order_reference", "intake_body", "geo_admin", "geo_category", "geo_label", "geo_grid", "geo_grid_total", "candidate_text", "created_time", "flag_route", "flag_review")
+MAPPING = {name: {"type": "date" if name == "dispatch_day" else "text" if name == "intake_body"
+                   else "integer" if name == "geo_grid_total" else "boolean" if name.startswith("flag_") else "keyword"} for name in FIELDS}
 PRE = (
     ("2026-01", "北", "D01", "设备", "20260108000000", "20260108000000.0", "completed", "true", "true", "true", "1"),
     ("2026-01", "北", "D01", "设备", "20260108010000", "20260109010000", "completed", "true", "false", "true", "4.5"),
@@ -39,9 +40,49 @@ INTAKE = (
 )
 
 
+GEO = (
+    ("001001", "设施", "设备", "001", 5), ("001104", "设施", "设备", "001", 5),
+    ("004201", "其他", "通知", "001", 5), ("001999", "设施", "设备", "001", None),
+    ("00", "其他", "通知", "", 9), ("001A00", "设施", "设备", "", 9),
+    ("001Q00", "设施", "设备", "002", 0), ("", "设施", "设备", "003", 4),
+    ("001002", "设施", "设备", "001", 4), ("001003", "设施", "设备", "001", None),
+)
+
+
+# Only authored synthetic business sentences; neither text nor input identifiers appear in candidate ledgers.
+A = "合成设备异常需核对读数和最近替换时间"
+B = "合成设备异常需核对读数和最近替换时刻"
+CANDIDATES = (A, B, A, "短句", "通知", "检查", "确认网格", "独立巡检套件重新安装待复核", A, "短句")
+FLAGS = ((True, False), (True, True), (False, True), (False, False), (False, False),
+         (True, False), (False, True), (False, False), (True, True), (False, True))
+
+
 def rows(append=False):
     for i, (period, region, county, theme, *tail) in enumerate(NEXT if append else PRE, len(PRE) + 1 if append else 1):
-        yield dict(zip(FIELDS, (f"synthetic-{i:02}", period + "-08", period, region, "C01", county, theme, *tail, *INTAKE[i - 1]), strict=True))
+        yield dict(zip(FIELDS, (f"synthetic-{i:02}", period + "-08", period, region, "C01", county, theme, *tail, *INTAKE[i - 1], *GEO[i - 1], CANDIDATES[i - 1], f"{period}-08T00:{i:02d}:00", *FLAGS[i - 1]), strict=True))
+
+
+def write_evidence_fixtures(out: Path):
+    """Write only optional, authored synthetic evidence; never place it in a report or register it."""
+    out.mkdir(parents=True, exist_ok=True)
+    tables = {
+        "categories.csv": (("period", "parent", "child", "definition", "aliases"), (
+            ("2026-01", "设施", "设备", "例：设施下设备事项", "设施类设备"),
+            ("2026-01", "其他", "设备", "例：其他下设备事项", "其他类设备"),
+            ("2026-03", "设施", "设备", "例：仅适用三月设备事项", "三月设备"),
+            ("2026-03", "其他", "设备", "例：未见本期事实", "未见事项"),
+        )),
+        "receipts.csv": (("period", "region", "ref", "state", "feedback", "reply"), (
+            ("2026-02", "北", "R-02-N", "无反馈", "", ""),
+            ("2026-02", "南", "R-02-S", "待回复", "合成受理，待查", ""),
+            ("2026-03", "北", "R-03-N", "已收到", "仅供数据对照的合成记录", "已查看"),
+        )),
+    }
+    for name, (header, data) in tables.items():
+        with (out / name).open("x", encoding="utf-8-sig", newline="") as target:
+            writer = csv.writer(target)
+            writer.writerow(header)
+            writer.writerows(data)
 
 
 def seed(es):
@@ -54,8 +95,13 @@ def seed(es):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--es-url", default="http://127.0.0.1:9200")
-    parser.add_argument("--next-csv", type=Path)
+    change = parser.add_mutually_exclusive_group()
+    change.add_argument("--next-csv", type=Path)
+    change.add_argument("--evidence-dir", type=Path)
     args = parser.parse_args()
+    if args.evidence_dir:
+        write_evidence_fixtures(args.evidence_dir)
+        return
     if args.next_csv:
         with args.next_csv.open("x", encoding="utf-8-sig", newline="") as target:
             writer = csv.DictWriter(target, FIELDS)
