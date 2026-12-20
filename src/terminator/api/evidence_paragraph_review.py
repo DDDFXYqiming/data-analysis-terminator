@@ -11,7 +11,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from terminator.analysis.metrics.result_contract import composition_fields, describe
+from terminator.analysis.metrics.result_contract import composition_coverage, composition_fields, describe
 from terminator.analysis.result_store import ResultStore
 from terminator.api import operations
 from terminator.api.batch_summary import service
@@ -90,7 +90,10 @@ def _saved_paragraph(target, req):
     if not results or not key or metric not in results:
         raise HTTPException(409, "没有当前方案已核实的真实结果，请先保存并重新取数")
     data = results[metric]
-    allowed = composition_fields(describe(definition["module"], definition, data), block.get("rows"))
+    row_set = block.get("rows")
+    if composition_coverage(data, row_set) != "complete":
+        raise HTTPException(409, "该行集没有当前完整性证明；保留已返回的确定性事实，不能重试或确认模型段")
+    allowed = composition_fields(describe(definition["module"], definition, data), row_set)
     model_keys = block.get("model_fields") or []
     if not model_keys or not all(k in allowed and allowed[k].get("type") in ("integer", "number")
                                  and allowed[k].get("group") is not True for k in model_keys):

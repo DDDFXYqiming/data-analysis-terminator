@@ -5,6 +5,12 @@ import json
 
 import pytest
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from terminator.analysis.metrics.result_contract import column
+from terminator.analysis.metrics.standalone.result_projection import project_declared
+from terminator.api import evidence_paragraph_review as review_api
 from terminator.api.evidence_paragraph_review import checked_reply
 from terminator.config.fact_references import prose_metric_ids
 from terminator.render.cross_ledger_route import configured_number_refs, evidence_sheets, validate_cross_ledger_layout
@@ -124,3 +130,53 @@ def test_generated_worksheet_identity_tracks_rename_not_plain_text_and_rejects_o
     chart["delivery_mode"] = "hidden"
     with pytest.raises(ValueError, match="Excel 引用已失效"):
         validate_cross_ledger_layout(report, render)
+
+
+def test_review_endpoint_rejects_real_unknown_projection_even_with_old_confirmed_basis(tmp_path, monkeypatch):
+    columns = dict(ref=column("string", group=True), current=column("integer", "条"), delta=column("integer", "条"))
+    upstream = {"items": [row()]}
+    unknown = project_declared(upstream, "items", columns, "raw", {})
+    complete = project_declared({**upstream, "rowset_coverage": {"items": "complete"}}, "items", columns, "raw", {})
+    assert unknown["status"] == "unknown" and unknown["complete"] is None and unknown["rows"] == complete["rows"]
+
+    cfg = block(prior_field=None, base_field=None, model_scope_fields=[],
+                paragraph_text="{row.ref} 本期 {row.current}。")
+    accepted = model_basis(cfg, evaluate(cfg, complete).paragraphs[0])
+    cfg["model_reviews"] = {accepted["subject"]: {"basis": accepted["basis"], "hypothesis": "先前确认的假设"}}
+    assert review_for(cfg, evaluate(cfg, complete).paragraphs[0])[1]
+    previewed = preview(cfg, unknown, fetched=True)
+    assert previewed["paragraphs"] == ["001 本期 5。"] and not previewed["modelCandidates"]
+    assert any("没有完整性证明" in note for note in previewed["notes"])
+    assert not review_for(cfg, evaluate(cfg, unknown).paragraphs[0])[1]
+
+    profile = tmp_path / "safe"
+    profile.mkdir()
+    saved = {"data": {"engine": "duckdb"},
+             "metrics": {"metrics": [{"id": "paired", "module": "result_projection",
+                                      "projection_columns": [{"key": key, **value} for key, value in columns.items()]}]},
+             "render": {"content_templates": {"sections": {"s": {"blocks": [cfg]}}}},
+             "report": {"chapters": [{"sections": [{"id": "s", "renderer": "table_section"}]}]}}
+    monkeypatch.setattr(review_api, "read_profile", lambda _: saved)
+    monkeypatch.setattr(review_api, "metric_requirements_from_profile", lambda _: None)
+
+    class SavedResults:
+        def __init__(self, *args):
+            pass
+        def key(self):
+            return "current"
+        def load(self, key):
+            return {"paired": unknown}
+
+    def no_model():
+        pytest.fail("unknown projection must not reach the model client")
+
+    monkeypatch.setattr(review_api, "ResultStore", SavedResults)
+    monkeypatch.setattr(review_api, "service", no_model)
+    app = FastAPI()
+    app.include_router(review_api.router(lambda: tmp_path, lambda _: "same", lambda: None))
+    for action in ("retry", "confirm"):
+        response = TestClient(app).post("/api/profiles/safe/evidence-paragraph-review",
+            json={"section": "s", "index": 0, "subject": accepted["subject"], "basis": accepted["basis"],
+                  "action": action, "proposal": "unused-confirmation"})
+        assert response.status_code == 409, response.text
+        assert "完整性证明" in response.json()["detail"]

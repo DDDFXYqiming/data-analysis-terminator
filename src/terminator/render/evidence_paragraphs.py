@@ -11,6 +11,7 @@ from math import isfinite
 import re
 from typing import Any
 
+from terminator.analysis.metrics.result_contract import composition_coverage
 from terminator.config.fact_references import FINDING_FIELDS, parts
 from terminator.render.cross_ledger_route import SHEET_REF
 from terminator.render.finding_references import numbered_references, resolve_fact_fields
@@ -278,7 +279,8 @@ def object_phase(block, row, human):
 
 
 def model_basis(block, paragraph):
-    if not paragraph.subject or paragraph.phase != "ready" or not block.get("model_fields"):
+    if (not paragraph.subject or paragraph.phase != "ready" or not block.get("model_fields")
+            or paragraph.data.get("_model_evidence_complete") is not True):
         return None
     row = paragraph.data["row"]
     facts = []
@@ -416,7 +418,10 @@ def evaluate(block, data, *, fetched=True, auxiliary=None):
     if not visible:
         return Result("empty", notes=tuple(notices))
     counts["shown"] = len(visible)
-    context = {"layout": counts, "source": scalar_source}
+    complete = composition_coverage(data, source) == "complete"
+    if not complete and block.get("model_fields"):
+        notices.append("该行集没有完整性证明，不能重试或展示已确认的模型假设；仍保留已返回的确定性段。")
+    context = {"layout": counts, "source": scalar_source, "_model_evidence_complete": complete}
     paragraphs = []
     if block.get("lead_text"):
         paragraphs.append(Paragraph("evidence:lead", block["lead_text"].strip(), context))

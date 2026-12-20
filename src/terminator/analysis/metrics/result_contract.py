@@ -315,6 +315,16 @@ def describe(module, params=None, result=None):
     elif module == "metric_formula":
         scalars["value"] = column("number",nullable=True)
         rowsets["rows"] = {"expression":column("string"),"shown":column("scalar",nullable=True),"state":column("string")}
+    elif module == "row_formula" and params and "formula_result_rows" in params:
+        from .standalone.formulas import FORMULA_STATE, FORMULA_VALUE, saved_formula
+
+        try:
+            _, grain, unit, _, _ = saved_formula(params)
+        except ValueError:
+            return {"status": "unknown", "scalars": {}, "rowSets": {}}
+        rowsets["rows"] = {**{key: column("scalar", nullable=True, group=True) for key in grain},
+                           FORMULA_VALUE: column("number", unit, nullable=True), FORMULA_STATE: column("string")}
+        composable["rows"] = [*grain, FORMULA_VALUE]
     elif module in {"row_formula", "case_calculation"}:
         value = column("string" if module=="case_calculation" and (params or {}).get("case_kind","text")=="text" else "number",nullable=True)
         scalars = {"total":column("number",nullable=True),"valid":count,"excluded":count}
@@ -507,15 +517,19 @@ def validate_links(items, definitions):
     from .standalone.result_key_join import check_binding as check_join
     from .standalone.auxiliary_evidence import binding as check_evidence
     from .standalone.result_projection import check_binding
-    from .standalone.group_ranking import check_ranking_links
-    from .standalone.formulas import check_formula_links
+    from .standalone.group_ranking import check_ranking_links, check_result_rank_binding
+    from .standalone.formulas import check_formula_links, check_saved_formula_binding
     from .standalone.contribution_windows import check_bindings as check_window_bindings
 
     for item in items:
         if item["module"] == "directional_contribution":
             check_window_bindings(item, definitions)
+        if item["module"] == "row_formula":
+            check_saved_formula_binding(item, definitions)
         if item["module"] == "metric_formula":
             check_formula_links(item,definitions)
+        if item["module"] == "within_group_rank":
+            check_result_rank_binding(item, definitions)
         if item["module"] == "rank_movement":
             check_ranking_links(item,definitions)
         if item["module"] == "auxiliary_evidence":

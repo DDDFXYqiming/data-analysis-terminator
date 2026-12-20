@@ -82,6 +82,8 @@ def extension_result(definition, context, inputs, facts, full_schema, calculate,
 
     module = metric_module(definition.module)
     name = definition.module
+    if definition.inputs and name in {"row_formula", "within_group_rank"}:
+        return None  # A complete saved-result input must come from the actual scheme.
     if name == "duplicate_groups":
         from terminator.analysis.metrics.standalone.duplicate_intake import enabled as intake_enabled
         from terminator.analysis.metrics.standalone.similar_review import enabled

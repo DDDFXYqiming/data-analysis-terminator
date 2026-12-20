@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from decimal import Decimal, localcontext
+from math import isfinite
 
 from terminator.analysis.metrics.standalone.contributions import decimal, docs, numeric
 from terminator.analysis.portable import AnalysisSpec, Dimension, Measure
@@ -119,6 +120,103 @@ ROW_PARAMS={
 }
 
 
+SAVED_FORMULA = {
+    "formula_result_rows": docs("string", "已保存上游的公开行集", formOmit="使用公式来源选择器"),
+    "formula_result_grain": docs("array", "上游完整粒度键", itemType="string", formOmit="使用公式来源选择器"),
+    "formula_result_unit": docs("string", "显式标注公式结果单位", formOmit="使用公式来源选择器"),
+}
+FORMULA_VALUE = "formula_value"
+FORMULA_STATE = "formula_state"
+
+
+def saved_formula(params):
+    row_set = params.get("formula_result_rows")
+    keys = params.get("formula_result_grain")
+    unit = params.get("formula_result_unit", "")
+    def field(raw):
+        return (isinstance(raw, str) and 0 < len(raw) <= 160 and raw.strip() == raw
+                and raw.isprintable() and not raw.startswith("_") and not any(c in raw for c in ".[]")
+                and raw not in {"constructor", "prototype", FORMULA_VALUE, FORMULA_STATE})
+    if not field(row_set) or not isinstance(keys, list) or not 1 <= len(keys) <= 32 or not all(map(field, keys)):
+        raise ValueError("逐行公式请选择公开行集并保留全部粒度键")
+    if len(set(keys)) != len(keys):
+        raise ValueError("公式粒度键不能重复")
+    if not isinstance(unit, str) or len(unit) > 32 or unit and (unit.strip() != unit or not unit.isprintable()):
+        raise ValueError("请填写长度不超过 32 的明确结果单位")
+    if any(k in params for k in ("formula_group_field", "formula_row_field")):
+        raise ValueError("已保存结果的公式不会重新分组或读取原记录")
+    refs = bindings(params.get("formula_bindings"))
+    if not refs or not all(map(field, refs.values())):
+        raise ValueError("至少引用一列公开数值")
+    return row_set, keys, unit, refs, compile_expression(params.get("formula_expression"), refs)
+
+
+def check_saved_formula_binding(item, definitions):
+    from ..result_contract import composition_fields, describe
+
+    inputs = item.get("inputs") or {}
+    if not inputs and not SAVED_FORMULA.keys() & item.keys():
+        return
+    source = inputs.get("source")
+    if set(inputs) != {"source"} or source == item.get("id") or source not in definitions:
+        raise ValueError("请给逐行公式指定一个已保存的上游指标，不能引用自己")
+    rows, keys, _, refs, _ = saved_formula(item)
+    definition = definitions[source]
+    shape = describe(definition["module"], definition)
+    fields = composition_fields(shape, rows)
+    if not fields or any(fields.get(name, {}).get("type") not in {"integer", "number"} or
+                         fields[name].get("group") for name in refs.values()):
+        raise ValueError("逐行公式只能引用同一上游公开的数值度量")
+    grain = {k for k, col in shape["rowSets"][rows].items() if col.get("group")}
+    if set(keys) != grain or any(k not in fields for k in keys):
+        raise ValueError("公式必须保留上游全部粒度键，不能裁键聚并")
+
+
+def saved_formula_result(params, source):
+    from ..result_contract import composition_coverage
+
+    row_set, keys, unit, refs, fn = saved_formula(params)
+    base = dict(scopeSeries=True, labels={FORMULA_VALUE: label(params.get("formula_label")), FORMULA_STATE: "公式状态"},
+                units={FORMULA_VALUE: unit} if unit else {})
+    def failed(reason):
+        return dict(base, rows=[], status="incomplete", complete=False, scope=reason,
+                    rowset_coverage={"rows": "unavailable"})
+    if composition_coverage(source, row_set) != "complete" or not isinstance(source.get(row_set), list):
+        return failed("公式上游不完整，未用部分行计算")
+    output, seen = [], set()
+    for pos, row in enumerate(source[row_set], 1):
+        if not isinstance(row, dict) or any(k not in row for k in [*keys, *refs.values()]):
+            return failed(f"上游第 {pos} 行缺少已绑定键或度量")
+        group = tuple(row[k] for k in keys)
+        if any(type(v) not in (str, bool, int, float, type(None)) or type(v) is float and not isfinite(v) for v in group):
+            return failed(f"上游第 {pos} 行的业务键与标量契约不符")
+        identity = tuple((type(v), v) for v in group)
+        if identity in seen:
+            return failed(f"上游第 {pos} 行的完整业务键重复，未计算")
+        seen.add(identity)
+        values = {alias: row[name] for alias, name in refs.items()}
+        if any(v is not None and (type(v) not in (int, float) or type(v) is float and not isfinite(v))
+               for v in values.values()):
+            return failed(f"上游第 {pos} 行所选度量不是声明的数值")
+        value = None
+        reason = "可算"
+        if any(v is None for v in values.values()):
+            reason = "公式引用缺值"
+        else:
+            numbers = {k: decimal(v) for k, v in values.items()}
+            if any(v is None for v in numbers.values()):
+                reason = "公式引用超出数值范围"
+            else:
+                try:
+                    value = numeric(evaluate(fn, numbers))
+                except ExpressionError as exc:
+                    reason = str(exc)
+        output.append({**dict(zip(keys, group, strict=True)), FORMULA_VALUE: value, FORMULA_STATE: reason})
+    return dict(base, rows=output, status="ok" if output else "empty", complete=True,
+                rowset_coverage={"rows": "complete"},
+                scope="每个上游业务键单独计算；不重新取数或汇总。上游缺值与除数为零均留空。")
+
+
 class RowCalculation:
     EXACT_RESULT_VALUES=True
     ANALYSIS_NEEDS_CONTEXT=True
@@ -128,6 +226,7 @@ class RowCalculation:
         self.PARAM_SCHEMA=dict(ROW_PARAMS)
         if module=="row_formula":
             self.PARAM_SCHEMA["formula_expression"]=docs("string","用同一行的字段编写四则公式",True)
+            self.PARAM_SCHEMA.update(SAVED_FORMULA)
         else:
             self.PARAM_SCHEMA.update(
                 case_conditions=docs("array","逐条判定条件，首条命中即停止",True,itemType="string"),
@@ -138,7 +237,12 @@ class RowCalculation:
 
     def build_analysis(self,definition,context=None):
         if definition.inputs:
+            if self.module == "row_formula" and set(definition.inputs) == {"source"}:
+                saved_formula(definition.params)
+                return None
             raise ValueError("逐行计算只能读取同一份数据集，不能把不同来源按行配对")
+        if self.module == "row_formula" and SAVED_FORMULA.keys() & definition.params.keys():
+            raise ValueError("已保存结果公式缺少上游指标")
         environment=context if context is not None else {}
         p=definition.params
         cfg=prepare(self.module,p,environment)
@@ -151,6 +255,8 @@ class RowCalculation:
     def normalize(self,definition,response,context):
         with localcontext() as ctx:
             ctx.prec=54
+            if self.module == "row_formula" and definition.inputs:
+                return saved_formula_result(definition.params, (context.get("metric_inputs") or {}).get("source") or {})
             return row_results(self.module,definition.params,response,context)
 
 
