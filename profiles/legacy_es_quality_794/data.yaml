@@ -2,7 +2,7 @@ adapter: field_pool
 es_index: dat-quality-sample-794
 date_field: dispatch_day
 month_field: period
-required_fields: [rid, dispatch_day, period, region, city, county, theme, opened, closed, status, matched, timely, solved, score]
+required_fields: [rid, dispatch_day, period, region, city, county, theme, opened, closed, status, matched, timely, solved, score, order_reference, intake_body]
 identity_fields: [rid]
 no_empty_fields: [rid, dispatch_day, period]
 field_types:
@@ -20,3 +20,5 @@ field_types:
   timely: keyword
   solved: keyword
   score: keyword
+  order_reference: keyword
+  intake_body: text

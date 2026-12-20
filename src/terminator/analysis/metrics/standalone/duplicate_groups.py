@@ -5,6 +5,7 @@ import re
 from collections import Counter, defaultdict
 from typing import Any
 
+from terminator.analysis.metrics.standalone import duplicate_intake as intake
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, label_map, scan_query
 from terminator.analysis.metrics.standalone.top_topics import _meanings
 from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy, ExactRows, calendar_month, scalar, timestamp
@@ -82,6 +83,7 @@ logger = get_logger()
 class Module:
     module = "duplicate_groups"
     PARAM_SCHEMA = {
+        **intake.PARAMS,
         "content_field": {"type": "string", "desc": "正文匹配字段", "fieldType": "any"},
         "province_field": {"type": "string", "desc": "省份字段", "fieldType": "not_datetime"},
         "time_field": {"type": "string", "desc": "创建时间字段（不同创建时刻及归月）", "fieldType": "datetime"},
@@ -113,6 +115,7 @@ class Module:
         "top_size": {"type": "integer", "desc": "重复明细展示条数"},
     }
     PARAM_KEYS = (
+        *intake.PARAMS,
         "duplicate_key",
         "duplicate_window",
         "duplicate_blank_keys",
@@ -143,15 +146,18 @@ class Module:
     )
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any]:
+        intake.Rules.parse({**definition.params, "inputs": definition.inputs}, context.get("data_profile") or {})
         return scan_query(context, self.scan_fields(definition))
 
     def requires_exact_scan(self, definition: MetricDefinition) -> bool:
-        return definition.params.get(SUMMARY) is True
+        return definition.params.get(SUMMARY) is True or intake.enabled(definition.params)
 
     def required_scan_field(self, definition: MetricDefinition) -> str:
         return definition.text_param("content_field", default="content")
 
     def scan_fields(self, definition: MetricDefinition) -> list[str]:
+        if intake.enabled(definition.params):
+            return [definition.params[key] for key in intake.INPUTS]
         fields = [
             definition.text_param("content_field", default="content"),
             definition.text_param("grid_field", default="entity_id"),
@@ -178,6 +184,10 @@ class Module:
 
     def record_collector(self, definition: MetricDefinition, context: dict[str, Any]) -> RecordCollector:
         params = definition.params
+        mode = intake.Rules.parse({**params, "inputs": definition.inputs}, context.get("data_profile") or {})
+        if mode is not None:
+            audit = intake.Audit(mode)
+            return RecordCollector(audit.consume, lambda: audit.finish(definition.id))
         content_field = str(params.get("content_field", "content"))
         grid_field = str(params.get("grid_field", "entity_id"))
         theme_field = str(params.get("theme_field", "topic"))
@@ -594,7 +604,7 @@ class Module:
         }
 
     def complete_preview(self, definition, result, context):
-        if result.get("similar_review") is not None:
+        if result.get("similar_review") is not None or result.get(intake.MODE) is True:
             return result
         themes = sorted(result["all_theme_rows"], key=lambda row: (-row["count"], -row["group_count"], row["theme"]))
         prompt = "" if context.get("skip_llm") else str(definition.params.get("meaning_prompt") or "")

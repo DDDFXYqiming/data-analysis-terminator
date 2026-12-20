@@ -18,3 +18,10 @@ metrics:
   duration_quality_missing_fields: [county]
   duration_distribution_edges: ['6', '12', '24']
   duration_distribution_unit: hours
+- id: intake
+  module: duplicate_groups
+  duplicate_intake_audit: true
+  duplicate_intake_month_field: period
+  province_field: region
+  record_field: order_reference
+  content_field: intake_body
