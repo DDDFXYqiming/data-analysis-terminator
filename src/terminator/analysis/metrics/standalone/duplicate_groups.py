@@ -36,7 +36,7 @@ def _can_reach_threshold(counts, head_counts, length, total, threshold):
     return True
 
 
-def _cluster_candidates(items, threshold: float):
+def _cluster_candidates(items, threshold: float, *, charge=None, scores=None):
     """Keep the original greedy first-match order and exact SequenceMatcher decisions."""
     from difflib import SequenceMatcher
 
@@ -50,6 +50,8 @@ def _cluster_candidates(items, threshold: float):
         for index, group in enumerate(groups):
             members, head_counts, matcher = group
             head = members[0][0]
+            if charge is not None:
+                charge(1 + length + len(head))
             if text == head:
                 # Exact text already has its own evidence; retain the old duplicate branch.
                 break
@@ -64,12 +66,17 @@ def _cluster_candidates(items, threshold: float):
                     group[1] = head_counts
             if not _can_reach_threshold(counts, head_counts, length, total, threshold):
                 continue
+            if charge is not None:
+                charge(length * len(head))
             if matcher is None:
                 matcher = SequenceMatcher(None, "", head)
                 if index < 64:
                     group[2] = matcher
             matcher.set_seq1(text)
-            if matcher.ratio() >= threshold:
+            score = matcher.ratio()
+            if score >= threshold:
+                if scores is not None:
+                    scores[text] = score
                 members.append(item)
                 placed = True
                 break
@@ -668,7 +675,8 @@ class Module:
                 ],
                 "exact_attribution_groups": evidence[:top_size],
                 "exact_attribution_group_omitted": max(0, len(evidence) - top_size),
-                "rowset_coverage": {"exact_attribution_rows": "complete",
+                "rowset_coverage": {**reviewed.get("rowset_coverage", {}),
+                                    "exact_attribution_rows": "complete",
                                     "exact_attribution_groups": "limited" if len(evidence) > top_size else "complete"},
             } if policy.attribution else {}),
             "exact_rules": {"key": policy.key, "window": policy.window, "blanks": policy.blanks,
