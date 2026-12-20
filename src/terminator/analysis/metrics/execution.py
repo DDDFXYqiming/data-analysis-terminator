@@ -195,6 +195,18 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
         if not exhausted or (requires_exact and (exact is None or scanned != exact)):
             raise IncompleteSearch("指标未读取全部分页，未使用不完整结果")
         complete = True
+        if requires_exact and exact is not None:
+            from .standalone.result_key_join import mark_native_exact
+
+            def mark(job, output):
+                if getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition):
+                    return mark_native_exact(job.definition, output, exact)
+                return output
+
+            if partner is not None:
+                first, finish_second = result
+                return mark(req, first), lambda: mark(partner, finish_second())
+            return mark(req, result)
         return result
     finally:
         logger.info(

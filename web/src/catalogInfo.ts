@@ -248,6 +248,7 @@ export const PURPOSE_ALIASES: Record<string, string> = {
   calendar_accumulation: "逐期累计",
   calendar_rolling: "滑动窗口",
   result_projection: "组合分析 · 结果投影",
+  result_key_join: "组合分析 · 复合键关联",
   monthly_target_comparison: "按店按月对照目标",
   multidimensional_breakdown: "四维交叉统计",
   group_share: "分组占比",
@@ -358,7 +359,7 @@ export function sourceRestriction(schema: ModuleSchema, local: boolean) {
 }
 
 export function usableModule(schema: ModuleSchema) {
-  if (["aggregate", "result_projection", "rank_movement", "metric_formula", "row_formula", "case_calculation", "column_quality"].includes(schema.name)) return true;
+  if (["aggregate", "result_projection", "result_key_join", "rank_movement", "metric_formula", "row_formula", "case_calculation", "column_quality"].includes(schema.name)) return true;
   return !schema.requires_llm && !schema.upstream_inputs.length && formModule(schema).params.every(p =>
     ["string", "integer", "number", "enum", "boolean"].includes(p.type) || hasCategoryControl(schema, p) ||
     (p.type === "array" && p.itemType === "string")

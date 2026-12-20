@@ -40,6 +40,13 @@ def _check_inputs(metric_id, item, by_id, findings):
             check_formula_links(item, by_id)
         except ValueError as exc:
             findings.append(_finding("formula", metric_id, "formula_expression", str(exc)))
+    if module == "result_key_join":
+        from terminator.analysis.metrics.standalone.result_key_join import check_binding as check_join
+
+        try:
+            check_join(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("input_type", metric_id, "inputs", str(exc)))
     if module == "result_projection":
         from terminator.analysis.metrics.standalone.result_projection import check_binding
 

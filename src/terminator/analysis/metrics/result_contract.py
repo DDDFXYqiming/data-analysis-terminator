@@ -15,6 +15,37 @@ def column(kind, unit="", *, nullable=False, group=False):
     return {"type": kind, "unit": unit, "nullable": nullable, "group": group}
 
 
+
+def composition_fields(schema, row_set):
+    """Display contracts are not authorization to relay a column into another metric."""
+    if row_set not in schema.get("composableRowSets", ()):
+        return {}
+    allowed = schema.get("composableColumns", {}).get(row_set) or ()
+    return {key: spec for key, spec in schema.get("rowSets", {}).get(row_set, {}).items() if key in allowed}
+
+
+_UNAVAILABLE = {"incompatible", "error", "failed", "unavailable", "missing_source", "denied"}
+
+
+def composition_coverage(result, row_set):
+    if (not isinstance(result, dict) or result.get("_error") or result.get("errors")
+            or result.get("status") in _UNAVAILABLE):
+        return "unavailable"
+    coverage = result.get("rowset_coverage") or {}
+    row_state = coverage.get(row_set)
+    if row_state in {"denied", "unavailable"}:
+        return "unavailable"
+    if (result.get("approximate") or result.get("truncated") or result.get("rows_omitted")
+            or result.get("complete") is False or row_set in (result.get("truncatedRowSets") or ())
+            or row_state in {"limited", "partial"} or result.get("status") in {"incomplete", "partial"}):
+        return "limited"
+    if row_state == "unknown":
+        return "unknown"
+    if row_state == "complete" or result.get("complete") is True:
+        return "complete"
+    return "unknown"
+
+
 def names(params):
     values = []
     for param, default in (("key_name", "key"), ("value_name", "value")):
@@ -33,7 +64,7 @@ def describe(module, params=None, result=None):
     label = column("scalar", group=True)
     share = column("number", "%", nullable=True)
     buckets = {"key": label, "doc_count": count}
-    rowsets, scalars = {}, {}
+    rowsets, scalars, composable = {}, {}, {}
     status = "declared"
     if module in {"count_total", "terms_distribution", "filters"}:
         scalars["total"] = count
@@ -82,6 +113,8 @@ def describe(module, params=None, result=None):
                       **dict.fromkeys(OPTIONAL_COUNTS, column("integer", "条", nullable=True)),
                       **{key: share if key.endswith("_pct") else column("number", nullable=True) for key in VALUES}}
             rowsets["quality_detail_rows"] = {**dims, **totals}
+            if dims:
+                composable["quality_detail_rows"] = [*dims, *totals]
             rowsets["quality_summary_rows"] = totals
             from .standalone.duration_quality_cube import LOW_MODE, LOW_SUMMARY, MISSING, MISSING_COUNTS
 
@@ -311,6 +344,11 @@ def describe(module, params=None, result=None):
     elif module == "result_projection" and params is not None:
         key, value = names(params)
         rowsets["rows"] = {key: column("scalar", nullable=True, group=True), value: column("number", nullable=True)}
+    elif module == "result_key_join" and params is not None:
+        from .standalone.result_key_join import declared_output
+
+        rowsets["rows"] = declared_output(params, result)
+        composable["rows"] = list(rowsets["rows"])
     elif module == "aggregate" and params and params.get("measures"):
         if not all(isinstance(x, dict) and isinstance(x.get("key"), str) for x in
                    [*(params.get("dimensions") or []), *params["measures"]]):
@@ -319,6 +357,8 @@ def describe(module, params=None, result=None):
         measures = {m["key"]: column("number", m.get("unit", ""), nullable=True) for m in params["measures"]}
         if dims:
             rowsets["items"] = {**dims, **measures}
+            if not params.get("limit"):
+                composable["items"] = [*dims, *measures]
         else:
             scalars = {"values." + key: spec for key, spec in measures.items()}
     elif module == "source_cleaning":
@@ -403,11 +443,16 @@ def describe(module, params=None, result=None):
             scalars = {**dict.fromkeys(("mainRows", "matchingRows", "emptyKeys", "orphanRows", "unusedDictionaryKeys",
                                       "mainUniqueKeys", "matchingUniqueKeys", "resultRows"), count),
                        "matchingPct": share, "resultAmount": num, "mainAmount": num, "matchingAmount": num}
-    elif module in {"result_projection", "aggregate", "pivot_matrix"}:
+    elif module in {"result_projection", "result_key_join", "aggregate", "pivot_matrix"}:
         status = "dynamic"
     elif module != "count_total":
         status = "unknown"
     shape = {"status": status, "scalars": scalars, "rowSets": rowsets}
+    if composable:
+        shape["composableRowSets"] = list(composable)
+        shape["composableColumns"] = composable
+        if result is not None:
+            shape["compositionCoverage"] = {key: composition_coverage(result, key) for key in composable}
     if module in FACT_INPUTS and FACT_INPUTS[module]:
         shape["requires"] = {"facts": {"module": "topic_facts", "paths": list(FACT_INPUTS[module])}}
     return shape
@@ -430,6 +475,7 @@ def check_facts(item, definitions):
 
 
 def validate_links(items, definitions):
+    from .standalone.result_key_join import check_binding as check_join
     from .standalone.result_projection import check_binding
     from .standalone.group_ranking import check_ranking_links
     from .standalone.formulas import check_formula_links
@@ -442,6 +488,8 @@ def validate_links(items, definitions):
             check_formula_links(item,definitions)
         if item["module"] == "rank_movement":
             check_ranking_links(item,definitions)
+        if item["module"] == "result_key_join":
+            check_join(item, definitions)
         if item["module"] == "result_projection":
             check_binding(item, definitions)
         if item["module"] == "topic_coverage":
