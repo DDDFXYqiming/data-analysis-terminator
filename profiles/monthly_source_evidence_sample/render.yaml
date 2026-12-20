@@ -1,0 +1,184 @@
+ledger_directory: true
+ledger_filename: 月报来源证据合成样例.xlsx
+content_templates:
+  sections:
+    facts:
+      blocks:
+      - type: text
+        text: 只有当前流水作为事项统计。以下仅展示首两个分组；独立工作簿保留所有返回组。
+      - type: table
+        metric: facts
+        title: 同源统计核对
+        rows: items
+        columns: &id003
+        - key: period
+          label: 观察账期
+        - key: region
+          label: 地区
+        - key: theme
+          label: 主题
+        - key: source
+          label: 材料来源
+        - key: source_period
+          label: 原资料账期
+        - key: count
+          label: 已录事项（件）
+          format: int
+        limit: 2
+        verify_with_ledger: 当期流水
+    history:
+      blocks:
+      - type: text
+        text: 旧资料账期与本次观察账期分别列出。‘同键’只表示账期、地区和主题满足已登记范围，不是原文复现或治理结果。未接入、缺回执或声明矛盾不能填零；本期零命中也不代表历史问题已解决。
+      - type: table
+        metric: hist_register
+        title: 历史来源及接入状态
+        rows: items
+        columns: &id001
+        - key: period
+          label: 观察账期
+        - key: region
+          label: 地区
+        - key: theme
+          label: 主题
+        - key: source
+          label: 材料来源
+        - key: source_period
+          label: 原资料账期
+        - key: connection
+          label: 接入回执
+        - key: quantity
+          label: 声明条数
+      - type: table
+        metric: hist_counts
+        title: 历史事项与当期同键证据
+        rows: rows
+        columns: &id004
+        - key: key1
+          label: 观察账期
+        - key: key2
+          label: 地区
+        - key: key3
+          label: 主题
+        - key: observed_count
+          label: 当期已录（件）
+        - key: confirmed_count
+          label: 有历史回执的同键命中（件）
+        - key: receipt_rows
+          label: 回执行数
+      - type: table
+        metric: hist_counts
+        title: 历史核对范围
+        rows: summaryRows
+        columns: &id002
+        - key: source_version
+          label: 主表版本
+        - key: groups
+          label: 联合键组数
+        - key: confirmed_groups
+          label: 已核组数
+        - key: zero_groups
+          label: 已核真零组数
+        - key: missing_report_groups
+          label: 未接入组数
+        - key: confirmed_subtotal
+          label: 已核组小计
+        - key: confirmed_total
+          label: 整表已核量
+    feedback:
+      blocks:
+      - type: text
+        text: 反馈条数不是事项数。反馈方建议只作为资料，不作统计波动原因；按所指账期列示，不用收到月代替观察月。未接入的反馈不填零。
+      - type: table
+        metric: feedback_register
+        title: 地区反馈接入回执
+        rows: items
+        columns: *id001
+      - type: table
+        metric: feedback_notes
+        title: 地区反馈材料与建议
+        rows: items
+        columns: &id005
+        - key: period
+          label: 观察账期
+        - key: region
+          label: 地区
+        - key: theme
+          label: 主题
+        - key: source_period
+          label: 材料收到期
+        - key: reference
+          label: 合成材料号
+        - key: suggestion
+          label: 反馈方建议
+      - type: table
+        metric: feedback_counts
+        title: 地区反馈同账期材料计数
+        rows: rows
+        columns: &id006
+        - key: key1
+          label: 观察账期
+        - key: key2
+          label: 地区
+        - key: key3
+          label: 主题
+        - key: observed_count
+          label: 已见反馈（条）
+        - key: confirmed_count
+          label: 有接入回执的反馈（条）
+        - key: receipt_rows
+          label: 回执行数
+      - type: table
+        metric: feedback_counts
+        title: 反馈核对范围
+        rows: summaryRows
+        columns: *id002
+ledgers:
+  evidence_1:
+    metric: facts
+    sheets:
+    - sheet_name: 当期流水
+      rows: items
+      columns: *id003
+      limit_unbounded: true
+      strict_row_source: true
+  evidence_2:
+    metric: hist_register
+    sheets:
+    - sheet_name: 历史来源登记
+      rows: items
+      columns: *id001
+      limit_unbounded: true
+      strict_row_source: true
+  evidence_3:
+    metric: hist_counts
+    sheets:
+    - sheet_name: 历史同键核对
+      rows: rows
+      columns: *id004
+      limit_unbounded: true
+      strict_row_source: true
+  evidence_4:
+    metric: feedback_register
+    sheets:
+    - sheet_name: 反馈接入回执
+      rows: items
+      columns: *id001
+      limit_unbounded: true
+      strict_row_source: true
+  evidence_5:
+    metric: feedback_notes
+    sheets:
+    - sheet_name: 同账期地区反馈材料
+      rows: items
+      columns: *id005
+      limit_unbounded: true
+      strict_row_source: true
+  evidence_6:
+    metric: feedback_counts
+    sheets:
+    - sheet_name: 地区反馈核对
+      rows: rows
+      columns: *id006
+      limit_unbounded: true
+      strict_row_source: true

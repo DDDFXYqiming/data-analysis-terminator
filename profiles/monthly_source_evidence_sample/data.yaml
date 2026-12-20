@@ -1,0 +1,39 @@
+engine: duckdb
+adapter: field_pool
+dataset_id: ds_734e0000000000000000000000000321
+month_field: period
+required_fields:
+- id
+- kind
+- period
+- region
+- theme
+- source
+- source_period
+- reference
+- connection
+- range_state
+- declared
+- suggestion
+field_types:
+  id: keyword
+  kind: keyword
+  period: keyword
+  region: keyword
+  theme: keyword
+  source: keyword
+  source_period: keyword
+  reference: keyword
+  connection: keyword
+  range_state: keyword
+  declared: integer
+  suggestion: keyword
+identity_fields:
+- id
+no_empty_fields:
+- id
+- kind
+- period
+- region
+- theme
+- source
