@@ -28,7 +28,7 @@ import { tableData } from "../tableData";
 import { fixedBarRange } from "../tableDataBars";
 import { DetailFields } from "./TableDetails";
 import { HeaderEditor } from "./TableHeaders";
-import { TableDisplayEditor, TableOutputEditor, type TableOutputContext } from "./TableOutputEditor";
+import { CrossLedgerOutputEditor, TableDisplayEditor, TableOutputEditor, type TableOutputContext } from "./TableOutputEditor";
 import { TableViewEditor } from "./TableViewEditor";
 import { TableCellMarkEditor } from "./TableCellMarkEditor";
 import { TableSparkEditor } from "./TableSparkEditor";
@@ -501,6 +501,10 @@ export default function Inspector({
             <p className="muted">跨指标例：{"{rank::items.0.share_pct:pct}"}（请使用实际指标标识）。</p>
             <Button size="small" onClick={() => onUpdate({items:[...findingItems(block), {}]})}>添加一条发现</Button>
           </>}
+          {["text", "template"].includes(block.type) && <Field label="文字内容">
+            <Input.TextArea aria-label="正文文字内容" value={String(cfg.text ?? "")} autoSize={{minRows:3,maxRows:12}}
+              onChange={e => onUpdate({text:e.target.value})}/>
+          </Field>}
           {block.type === "scope" && <Field label="口径说明">
             <Input.TextArea aria-label="口径说明" value={String(cfg.text ?? "")} autoSize={{ minRows: 3, maxRows: 12 }}
               placeholder="填写说明，可用 {month_count}、{sample_total} 引用结果"
@@ -625,6 +629,9 @@ export default function Inspector({
           )}
         </Group>
 
+        {block.type === "pairs_long" && tableOutput && <Group title="长交叉表输出">
+          <CrossLedgerOutputEditor context={tableOutput} Field={Field} block={block} update={onUpdate}/>
+        </Group>}
         {table && tableOutput && !cfg.nested && <Group title="台账输出">
           <TableOutputEditor context={tableOutput} Field={Field} block={block} update={onUpdate}/>
         </Group>}

@@ -2332,7 +2332,7 @@ function App() {
               numberDisplay={preview?.numberDisplay ?? undefined}
               onEditMetric={currentBlock?.metric && canEditMetric(currentBlock.metric) && metricDefs[currentBlock.metric]?.module !== "source_cleaning"
                 ? () => openMetricEditor(currentBlock.metric) : undefined}
-              tableOutput={currentBlock?.type === "table" ? {
+              tableOutput={["table", "pairs_long"].includes(currentBlock?.type || "") ? {
                 profile, ledgers: ledgerDraft.value, blocks: flatSections.flatMap(({ section }) => blocksOf(section)),
               } : undefined}
               blockIndex={selected ? selected.idx + 1 : 1}

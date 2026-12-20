@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType, type ReactNode } from "react";
-import { Button, Checkbox, Input, InputNumber, Modal, Select } from "antd";
+import { Button, Checkbox, Input, InputNumber, Modal, Radio, Select } from "antd";
 import { fetchOpeningLedgers, type Ledger } from "../api";
 import { rowChildrenOf } from "../blockRows";
 import { isRow } from "../chartData";
@@ -33,7 +33,9 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
     return () => { active = false; };
   }, [profile, ledgers]);
   const routed = blocks.flatMap(b => b.type === "row" ? rowChildrenOf(b) : [b])
-    .filter(b => b.type === "table" && b.config.ledger_only);
+    .filter(b => (b.type === "table" && b.config.ledger_only) || (b.type === "pairs_long" && b.config.cross_ledger));
+  const crossNames = new Set(routed.filter(b => b.type === "pairs_long")
+    .map(b => String(b.config.ledger_sheet || "").toLowerCase()));
   const names = new Set([
     ...(ledgers ?? saved ?? []).flatMap(l => l.sheets.map(s => s.sheetName.trim() || l.key)),
     ...routed.map(b => String(b.config.ledger_sheet || "")),
@@ -57,7 +59,8 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
     {!!cfg.ledger_only && <>
       <Field label="工作表"><div className="ins-table-actions">
         <Select size="small" aria-label="目标工作表" placeholder="选择工作表" value={own || undefined}
-          style={{flex:1,minWidth:0}} options={[...names].map(value=>({value,label:value}))} onChange={route}/>
+          style={{flex:1,minWidth:0}} options={[...names].map(value => crossNames.has(value.toLowerCase())
+            ? {value,label:value+"（长交叉表专用）",disabled:true} : {value,label:value})} onChange={route}/>
         <Button size="small" onClick={()=>setName("")}>新建工作表</Button>
       </div></Field>
       <p className="ins-hint ins-table-hint">按表格展示条数写入。需要完整明细请选择“不限”。已有工作表在底部追加，不覆盖原内容。</p>
@@ -67,8 +70,104 @@ export function TableOutputEditor({ context: { profile, ledgers, blocks }, block
         {error && <div className="muted">{error}</div>}
       </Modal>
     </>}
-    <p className="ins-hint ins-table-hint">勾选后不占正文篇幅。本文有 {routed.length} 张表只进台账。</p>
+    <p className="ins-hint ins-table-hint">勾选后不占正文篇幅。本文有 {routed.filter(b => b.config.ledger_only).length} 张表只进台账。</p>
     {failed && !ledgers && <p className="ins-hint ins-table-hint" role="alert">未能读取台账，请重新选择表格后重试。</p>}
+  </>;
+}
+
+export function CrossLedgerOutputEditor({ context: { profile, ledgers, blocks }, block, update, Field }: LedgerProps) {
+  const cfg = block.config;
+  const [saved, setSaved] = useState<Ledger[]>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (ledgers) return;
+    let active = true;
+    setSaved(undefined);
+    setFailed(false);
+    fetchOpeningLedgers(profile).then(result => { if (active) setSaved(result.ledgers); })
+      .catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [profile, ledgers]);
+  const route = isRow(cfg.cross_ledger) ? cfg.cross_ledger : {};
+  const mode = route.mode === "both" ? "both" : cfg.ledger_only ? "ledger" : "body";
+  const own = String(cfg.ledger_sheet || "");
+  const names = new Set([
+    ...(ledgers ?? saved ?? []).flatMap(l => l.sheets.map(s => s.sheetName.trim() || l.key)),
+    ...blocks.flatMap(b => b.type === "row" ? rowChildrenOf(b) : [b])
+      .filter(b => b !== block && (b.config.ledger_only || b.config.cross_ledger))
+      .map(b => String(b.config.ledger_sheet || "")),
+  ].filter(Boolean).map(s => Array.from(s).slice(0, 31).join("").toLowerCase()));
+  const taken = (name: string) => names.has(name.toLowerCase());
+  const valid = (name: string) => name && name === name.trim() && name.length <= 31
+    && !/[\\/?*:[\]\u0000-\u001f]|^'|'$|^目录\d*$| \(续\d+\)$/u.test(name);
+  const nameError = !valid(own) ? "请输入有效的 Excel 工作表名（最多 31 字符）" : taken(own) ? "工作表重名，不会覆盖或追加" : "";
+  const labelFields = [
+    ["outer", "父组列名", cfg.outer_label || "名称"], ["inner", "子组列名", cfg.sub_label || "子项"],
+    ["count", "数量列名", cfg.count_label || "数量"], ["share", "占比列名", cfg.share_label || "组内占比（%）"],
+  ] as const;
+  const labels = isRow(route.labels) ? route.labels : {};
+  const saveRoute = (patch: Record<string, unknown>) => update({ cross_ledger: { ...route, ...patch } });
+  const limit = typeof route.limit === "number" ? route.limit : null;
+  const child = String(cfg.sub_name || "by_value");
+  const rawOuter = block.data?.buckets;
+  const parentMeta = block.data?.nested_bucket_coverage;
+  const status = block.sample || !Array.isArray(rawOuter) ? "尚未取得真实分组，保存不会自动取数" : (() => {
+    const meta = [parentMeta, ...rawOuter.map(b => isRow(b) ? b[child] : undefined)];
+    if (meta.some(m => isRow(m) && ["sum_other_doc_count", "doc_count_error_upper_bound"]
+      .some(key => typeof m[key] === "number" && m[key] !== 0))) return "上游分组已截断或有计数误差，仅能写出实际返回组合";
+    if (meta.some(m => !isRow(m) || typeof m.sum_other_doc_count !== "number"
+      || typeof m.doc_count_error_upper_bound !== "number")) return "上游覆盖未知，不代表业务全量";
+    return "上游未声明父子桶截断；仍受本次统计口径和入组键限制";
+  })();
+  return <>
+    <Field label="输出位置">
+      <Radio.Group aria-label="长交叉表输出位置" value={mode} disabled={!block.metric || !(ledgers || saved)}
+        onChange={e => {
+          const next = e.target.value;
+          if (next === "body") return update({ cross_ledger: undefined, ledger_only: false, ledger_sheet: undefined });
+          let name = own;
+          if (!valid(name) || taken(name)) {
+            const stem = String(cfg.title || block.metric || "交叉明细").replace(/[\\/?*:[\]'\u0000-\u001f]/gu,"").trim().slice(0, 22) || "交叉明细";
+            name = stem;
+            for (let i = 2; !valid(name) || taken(name); i++) name = stem + "表" + i;
+          }
+          update({cross_ledger: {...route, mode: next}, ledger_sheet: name, ledger_only: next === "ledger", ledger_append: false});
+        }}>
+        <Radio value="body">仅正文</Radio>
+        <Radio value="both">正文和 Excel</Radio>
+        <Radio value="ledger">仅 Excel</Radio>
+      </Radio.Group>
+    </Field>
+    {!!route.mode && <>
+      <Field label="目标工作表">
+        <Input aria-label="长交叉台账工作表名" size="small" maxLength={31} value={own}
+          onChange={e => update({ledger_sheet: e.target.value})} status={nameError ? "error" : undefined}/>
+      </Field>
+      {nameError && <p role="alert" className="ins-hint">{nameError}</p>}
+      <Field label="台账范围">
+        <div className="ins-table-actions">
+          <InputNumber aria-label="长交叉台账前 N 行" size="small" min={1} max={1048575} precision={0}
+            value={limit} onChange={n => saveRoute({limit: n})} placeholder="全部返回行" />
+        </div>
+      </Field>
+      {labelFields.map(([key, label, fallback]) => <Field key={key} label={label}>
+        <Input aria-label={label} size="small" maxLength={80} placeholder={String(fallback)}
+          value={String(labels[key] ?? "")} onChange={e => {
+            const next = {...labels};
+            if (e.target.value.trim()) next[key] = e.target.value;
+            else delete next[key];
+            saveRoute({labels: next});
+          }}/>
+      </Field>)}
+      <Field label="数量单位">
+        <Input aria-label="长交叉台账数量单位" size="small" maxLength={20} value={String(route.unit || "")}
+          onChange={e => saveRoute({unit:e.target.value})}/>
+      </Field>
+      <p className="ins-hint">Excel 从已绑定的父组与子组「{child}」逐行展开，不沿用正文前 N。已有同名表不会写入。</p>
+      <p className="ins-hint" role="status">{status}</p>
+      <p className="ins-hint">若正文还引用这张表的编号，请先明确改成工作表名称，或保留「正文和 Excel」。</p>
+    </>}
+    {failed && !ledgers && <p className="ins-hint" role="alert">台账名称未读取，请重新打开属性重试。</p>}
   </>;
 }
 

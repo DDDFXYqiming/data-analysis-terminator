@@ -135,5 +135,8 @@ class Module:
                 for key, value in sub_values.items():
                     row["%s_p%s" % (sub_name, str(key).replace(".0", ""))] = round(value or 0, 2)
             items.append(row)
-        return {"id": definition.id, "buckets": buckets, "items": items}
+        parent_meta = aggs.get(definition.id, {})
+        coverage = {k: parent_meta[k] for k in ("sum_other_doc_count", "doc_count_error_upper_bound")
+                    if k in parent_meta}
+        return {"id": definition.id, "buckets": buckets, "items": items, "nested_bucket_coverage": coverage}
 

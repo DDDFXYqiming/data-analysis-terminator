@@ -22,7 +22,7 @@ import { GridComponent, TooltipComponent, VisualMapComponent, MarkLineComponent,
 import { SVGRenderer } from "echarts/renderers";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import { longSeries } from "../longSeries";
-import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
+import { chartCell, chartNumber, chartRowOptions, chartRows, chartRowsKey, isRow } from "../chartData";
 import { reducedMotion, panelTime } from "../motion";
 import { DetailPanel, detailSource } from "./TableDetails";
 import { PROVINCE_COLUMN, provinceCells } from "../tableProvinces";
@@ -1326,6 +1326,30 @@ function TextBlock({ block }: { block: Block }) {
   }}>{b.text}</OrderEvidenceLink>{body(text.slice(b.start+b.text.length))}</>);
 }
 
+function PairsLongBlock({ block }: { block: Block }) {
+  const cfg = block.config;
+  const child = String(cfg.sub_name || "by_value");
+  const outer = Array.isArray(block.data?.buckets) ? block.data.buckets.filter(isRow) : [];
+  const rows = (Number(cfg.outer_limit) ? outer.slice(0, Number(cfg.outer_limit)) : outer).flatMap(group => {
+    const nested = group[child];
+    const subs = isRow(nested) && Array.isArray(nested.buckets) ? nested.buckets.filter(isRow) : [];
+    return (Number(cfg.inner_limit) ? subs.slice(0, Number(cfg.inner_limit)) : subs).map(row => {
+      const total = Number(group.doc_count) || 1;
+      return [group.key, row.key, row.doc_count, Number(row.doc_count) / total * 100];
+    });
+  }).slice(0, Number(cfg.limit ?? 60));
+  const labels = [cfg.outer_label || "名称", cfg.sub_label || "子项", cfg.count_label || "数量", cfg.share_label || "组内占比"];
+  return <>
+    {Boolean(cfg.title) && <div className="block-subtitle">{String(cfg.title)}</div>}
+    <table className="block-table">
+      <thead><tr>{labels.map((label, i) => <th key={i}>{String(label)}</th>)}</tr></thead>
+      <tbody>{rows.map((row, i) => <tr key={i}>
+        {row.map((v, col) => <td key={col}>{fmt(v, col === 3 ? "pct2" : col === 2 ? "int" : undefined)}</td>)}
+      </tr>)}</tbody>
+    </table>
+  </>;
+}
+
 function PairsBlock({ block }: { block: Block }) {
   const cfg = block.config as any;
   const data = (block.data ?? {}) as any;
@@ -1562,8 +1586,11 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     case "text":
       return <TextBlock block={block} />;
     case "pairs":
-    case "pairs_long":
       return <PairsBlock block={block} />;
+    case "pairs_long": {
+      const table = <PairsLongBlock block={block}/>;
+      return block.config.ledger_only ? <LedgerOnlyTable block={block}>{table}</LedgerOnlyTable> : table;
+    }
     case "stats":
       return <StatsBlock block={block} />;
     case "findings":

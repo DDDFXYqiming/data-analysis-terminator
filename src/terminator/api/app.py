@@ -2113,7 +2113,10 @@ def create_app() -> FastAPI:
             from terminator.render.ledger_compose import validate_compositions
             from terminator.render.xlsx_ledger import configured_route_names
 
+            from terminator.render.cross_ledger_route import validate_cross_ledger_layout
+
             validate_compositions(render["ledgers"], configured_route_names(render))
+            validate_cross_ledger_layout(cfg.get("report") or {}, render)
             written = profiles_io.write_profile(target, {"render": render})
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
@@ -2305,7 +2308,14 @@ def create_app() -> FastAPI:
         if body.get("expectedRevision") is not None and body["expectedRevision"] != _operation_version(target):
             raise HTTPException(409, "正式版本已变化，重新打开报告核对草稿")
         try:
-            validate_binding(body, read_profile(str(target))["data"])
+            current = read_profile(str(target))
+            validate_binding(body, current["data"])
+            parts = body["parts"] if isinstance(body.get("parts"), dict) else body
+            if any(isinstance(parts.get(key), dict) for key in ("report", "render")):
+                from terminator.render.cross_ledger_route import validate_cross_ledger_layout
+
+                effective = lambda key: parts[key] if isinstance(parts.get(key), dict) else (current.get(key) or {})
+                validate_cross_ledger_layout(effective("report"), effective("render"))
             written = profiles_io.write_profile(target, body)
         except Exception as exc:
             raise HTTPException(400, f"写入失败: {exc}") from exc
@@ -2923,9 +2933,15 @@ def create_app() -> FastAPI:
         import uuid
 
         job_id = operation[:12] if operation else uuid.uuid4().hex[:12]
-        source = read_profile(str(target))["data"]
+        cfg = read_profile(str(target))
+        source = cfg["data"]
         from terminator.api.profile_sources import verify_saved_source
+        from terminator.render.cross_ledger_route import validate_cross_ledger_layout
 
+        try:
+            validate_cross_ledger_layout(cfg.get("report") or {}, cfg.get("render") or {})
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from exc
         verify_saved_source(source)
         if local(source) and not dataset.versions(target, source):
             raise HTTPException(400, "请先导入本地数据，再生成正式报告")
