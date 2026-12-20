@@ -12,10 +12,18 @@ from terminator.config.schema import MetricDefinition
 from terminator.logger import get_logger
 
 @dataclass(frozen=True)
+class SharedPage:
+    key: tuple[str, ...]
+    prepare: Callable[[list[dict]], Any]
+    consume: Callable[[list[dict], Any], None]
+
+
+@dataclass(frozen=True)
 class RecordCollector:
     consume: Callable[[list[dict]], None]
     finish: Callable[[], dict]
     close: Callable[[], None] | None = None
+    shared_page: SharedPage | None = None
 
     def __enter__(self):
         return self

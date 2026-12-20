@@ -8,7 +8,7 @@ from decimal import Decimal
 from math import isfinite
 import re
 
-from terminator.analysis.metrics.standalone._record_scan import RecordCollector, scan_query
+from terminator.analysis.metrics.standalone._record_scan import RecordCollector, SharedPage, scan_query
 from terminator.analysis.metrics.standalone import duration_distribution, duration_quality_cube as quality_cube, same_record_signals as joint_signals
 from terminator.analysis.metrics.standalone.duration_review import Review, ReviewRules
 from terminator.analysis.portable.definition import input_datetime, instant, offset_minutes
@@ -268,11 +268,15 @@ class Module:
         distribution = duration_distribution.Distribution(r.distribution, r.limit_micros) if r.distribution else None
         local_snapshot = (context.get("data_profile") or {}).get("engine") == "duckdb"
 
-        def consume(page):
-            for hit in page:
+        def parse(hit):
+            row = hit.get("_source") or {}
+            raw_start, raw_end = _source_value(row, r.start), _source_value(row, r.end)
+            return raw_start, raw_end, _time(raw_start, r.offset), _time(raw_end, r.offset)
+
+        def consume(page, times=None):
+            parsed = ((hit, parse(hit)) for hit in page) if times is None else zip(page, times, strict=True)
+            for hit, (raw_start, raw_end, start, end) in parsed:
                 row = hit.get("_source") or {}
-                raw_start, raw_end = _source_value(row, r.start), _source_value(row, r.end)
-                start, end = _time(raw_start, r.offset), _time(raw_end, r.offset)
                 time_state = _time_reason(raw_start, raw_end, start, end)
                 quality[time_state] += 1
                 status = _label(_source_value(row, r.status)) if r.status else None
@@ -380,4 +384,6 @@ class Module:
                                for key, row in sorted(crossings.items(), key=lambda item: tuple(map(_order, item[0])))],
             }
 
-        return RecordCollector(consume, finish)
+        shared = SharedPage((self.module, r.start, r.end, r.offset),
+                            lambda page: list(map(parse, page)), consume)
+        return RecordCollector(consume, finish, shared_page=shared)
