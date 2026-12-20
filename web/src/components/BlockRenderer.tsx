@@ -1,3 +1,4 @@
+import { EvidenceParagraphBlock } from "./EvidenceParagraphFields";
 import { chartAxes, chartMarks, markBinding } from "../chartMarks";
 import { rankingTable, sampleTable } from "../businessRules";
 import { createContext, useContext } from "react";
@@ -1598,6 +1599,8 @@ function renderBlock(block: Block, theme?: Theme, loading?: boolean, columnNotes
     }
     case "stats":
       return <StatsBlock block={block} />;
+    case "evidence_paragraphs":
+      return <EvidenceParagraphBlock block={block} />;
     case "findings":
       return <FindingsBlock block={block} />;
     default:
