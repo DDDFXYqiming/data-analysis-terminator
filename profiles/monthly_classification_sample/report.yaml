@@ -1,0 +1,21 @@
+title: 月报多级分类与头部主题（全合成样例）
+heading_titles: plain-v1
+chapters:
+- id: classification
+  title: 多级分类结构
+  sections:
+  - id: primary
+    title: 一级累计、地区与月度份额
+    renderer: table_section
+    metrics: [primary_board, primary_regions, primary_months, primary_coverage]
+  - id: secondary
+    title: 二级全量与主要主题
+    renderer: table_section
+    metrics: [secondary_all, secondary_head]
+outputs:
+  markdown:
+  - {key: markdown, filename: classification_hierarchy.md}
+  html:
+  - {key: html, filename: classification_hierarchy.html}
+  docx:
+  - {key: docx, filename: classification_hierarchy.docx}

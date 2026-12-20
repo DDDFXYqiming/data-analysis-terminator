@@ -42,6 +42,13 @@ def top_n(p):
     return n
 
 
+def group_top_n(p):
+    n = p.get("share_group_top_n")
+    if n is not None and (type(n) is not int or not 1 <= n <= 10_000 or not p.get("share_parent_field")):
+        raise ValueError("每父组头部须指定父组字段，且前 N 为 1–10000 的整数")
+    return n
+
+
 def share_scope(p):
     basis=p.get("share_basis","share_all")
     if basis not in {"share_all","share_parent","share_selected"}:
@@ -49,6 +56,7 @@ def share_scope(p):
     if basis=="share_parent" and not p.get("share_parent_field"):
         raise ValueError("选择父组分母必须指定父组字段")
     top_n(p)
+    group_top_n(p)
     return basis
 
 
@@ -78,6 +86,7 @@ class ScopeShare:
         "share_filter_field":docs("string","业务筛选字段，不同于仅隐藏展示行",fieldType="not_datetime"),
         "share_filter_values":docs("string","筛选字段精确值，多值用逗号分开"),
         "share_top_n":docs("integer","按分子仅展示前 N，不改变分母"),
+        "share_group_top_n":docs("integer","每个父组独立取命中量前 N 个正值且有键的对象，同时列出占父组全量和筛选命中量的份额；不改变原表"),
     }
     PARAM_KEYS=tuple(PARAM_SCHEMA)
 
@@ -120,15 +129,23 @@ def scope_share(p,data):
           "share_parent":"相同父组的全量数据（业务筛选前）",
           "share_selected":"通过本指标业务筛选的所有对象"}[scope]
     base=dict(scopeSeries=True,labels=SHARE_LABELS,scope=f"{note}；前 N 只限制展示，不影响分母。")
+    group_limit = group_top_n(p)
     if not complete(data):
+        if group_limit is not None:
+            base.update(headRows=[], headItems=[])
         return dict(base,rows=[],status="incomplete",reason="来源不完整，不计算占比")
     all_v=[]
     parent_values=defaultdict(list)
+    parents = {}
     selection={}
     for fact in data.get("items",()):
         child,group=fact.get("item"),fact.get("parent") if parent else "全部"
         root_id,child_id=exact_key(group),exact_key(child)
         value=decimal(fact.get("value"))
+        if group_limit is not None:
+            if value is not None and value < 0:
+                raise ValueError("每父组头部份额需要非负的可加统计量，不能用正负抵消后的数作为分母")
+            parents[root_id] = group
         all_v.append(value)
         parent_values[root_id].append(value)
         if f and token(fact.get(filter_key)) not in allowed:
@@ -147,9 +164,39 @@ def scope_share(p,data):
                  state="分子无有效值" if x is None else "分母无有效值" if d is None else "分母为零" if d==0 else "可算")
         rows.append((x,root_id,child_id,row))
     rows.sort(key=lambda x:(x[0] is None,x[0].copy_negate() if x[0] is not None else Decimal(0),x[1],x[2]))
+    if group_limit is not None:
+        base.update(group_heads(rows, parents, parent_totals, group_limit))
     limited=[x[3] for x in rows[:top_n(p)]]
     return dict(base,rows=limited,status="ok" if limited else "empty",allTotal=numeric(all_value),
                 selectedTotal=numeric(selected_value),groups=len(rows),listed=len(limited))
+
+
+def group_heads(ordered_rows, parents, parent_totals, limit):
+    # The complete result is already sorted by selection amount and a stable typed key.
+    # Partition before clipping so busy parents do not consume another parent's head.
+    by_parent = defaultdict(list)
+    for amount, group_id, _, row in ordered_rows:
+        by_parent[group_id].append((row["key"], amount))
+
+    def shares(amount, all_amount, hit_amount):
+        return dict(head_amount=numeric(amount), all_amount=numeric(all_amount), hit_amount=numeric(hit_amount),
+                    all_pct=ratio(amount, all_amount) if amount is not None else None,
+                    hit_pct=ratio(amount, hit_amount) if amount is not None else None)
+
+    summary, items = [], []
+    for group_id, parent in sorted(parents.items()):
+        eligible = by_parent[group_id]
+        all_amount = parent_totals[group_id]
+        hit_amount = total(amount for _, amount in eligible) if eligible else (
+            Decimal(0) if all_amount is not None else None)
+        selected = [(key, amount) for key, amount in eligible
+                    if key not in (None, "") and amount is not None and amount > 0][:limit]
+        amount = sum((amount for _, amount in selected), Decimal(0)) if hit_amount is not None else None
+        summary.append(dict(parent=parent, top_n=limit, head_items=len(selected),
+                            **shares(amount, all_amount, hit_amount)))
+        items.extend(dict(parent=parent, key=key, rank=rank, **shares(amount, all_amount, hit_amount))
+                     for rank, (key, amount) in enumerate(selected, 1))
+    return dict(headRows=summary, headItems=items)
 
 
 def condition_schema(prefix, label):

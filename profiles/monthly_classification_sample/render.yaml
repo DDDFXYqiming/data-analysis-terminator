@@ -1,0 +1,109 @@
+content_templates:
+  sections:
+    primary:
+      blocks:
+      - type: text
+        text: 件数及份额只按已录事项计算，分母不是应报总量。未映射仍计入已录全量。只有同账期、地区和一级均明确已开办且已报，才核实真零；缺报、未开办或无回执不能填零。
+      - type: table
+        title: 一级累计排名
+        metric: primary_board
+        rows: ranking
+        columns: &board
+        - {key: rank, label: 名次}
+        - {key: key, label: 一级}
+        - {key: value, label: 累计件数}
+      - type: table
+        title: 各一级主要地区（含边界并列）
+        metric: primary_regions
+        rows: rows
+        columns: &regions
+        - {key: group, label: 一级}
+        - {key: rank, label: 组内名次}
+        - {key: key, label: 地区}
+        - {key: value, label: 地区已录}
+      - type: table
+        title: 一级在各账期已录全量中的份额
+        metric: primary_months
+        rows: rows
+        columns: &months
+        - {key: parent, label: 账期}
+        - {key: key, label: 一级}
+        - {key: numerator, label: 一级已录}
+        - {key: denominator, label: 当期已录全量}
+        - {key: pct, label: 月度份额, format: pct2, number_display: {kind: percent, digits: 2}}
+      - type: table
+        title: 期望维度报送核对（空不是零）
+        metric: primary_coverage
+        rows: rows
+        columns: &coverage
+        - {key: key1, label: 账期}
+        - {key: key2, label: 地区}
+        - {key: key3, label: 一级}
+        - {key: observed_count, label: 已录件数}
+        - {key: confirmed_count, label: 已核件数}
+        - {key: state_label, label: 核对状态}
+    secondary:
+      blocks:
+      - type: text
+        text: 二级完整表保留非命中、未映射和未填。主要主题只在同一一级的命中对象中排名；同分按稳定对象键排序。头部件数分别除以本一级全部已录件数和本一级全部命中件数，不用可见前 N 代替命中分母。分母为零不报比例。
+      - type: table
+        title: 二级完整分布（按件数降序）
+        metric: secondary_all
+        rows: rows
+        columns: &secondary
+        - {key: parent, label: 一级}
+        - {key: key, label: 二级与未命中项}
+        - {key: numerator, label: 二级已录}
+        - {key: denominator, label: 一级已录全量}
+        - {key: pct, label: 占一级全量, format: pct2, number_display: {kind: percent, digits: 2}}
+      - type: table
+        title: 各一级头部合计与两种占比
+        metric: secondary_head
+        rows: headRows
+        columns: &head
+        - {key: parent, label: 一级}
+        - {key: top_n, label: 每组前几}
+        - {key: head_amount, label: 头部件数}
+        - {key: all_amount, label: 全量分母}
+        - {key: hit_amount, label: 命中分母}
+        - {key: all_pct, label: 头部占全量, format: pct2, number_display: {kind: percent, digits: 2}}
+        - {key: hit_pct, label: 头部占命中, format: pct2, number_display: {kind: percent, digits: 2}}
+      - type: table
+        title: 主要二级主题明细
+        metric: secondary_head
+        rows: headItems
+        columns: &items
+        - {key: parent, label: 一级}
+        - {key: rank, label: 命中组内序}
+        - {key: key, label: 二级主题}
+        - {key: head_amount, label: 主题件数}
+        - {key: all_pct, label: 主题占全量, format: pct2, number_display: {kind: percent, digits: 2}}
+        - {key: hit_pct, label: 主题占命中, format: pct2, number_display: {kind: percent, digits: 2}}
+ledgers:
+  primary_board:
+    metric: primary_board
+    sheets:
+    - {sheet_name: 一级累计排名, rows: ranking, columns: *board}
+  primary_regions:
+    metric: primary_regions
+    sheets:
+    - {sheet_name: 一级地区排名全量, rows: ranking, columns: *regions}
+  primary_months:
+    metric: primary_months
+    sheets:
+    - {sheet_name: 一级月度份额, rows: rows, columns: *months}
+  primary_coverage:
+    metric: primary_coverage
+    sheets:
+    - {sheet_name: 一级期望维度, rows: rows, columns: *coverage}
+  secondary_all:
+    metric: secondary_all
+    sheets:
+    - {sheet_name: 二级完整分布, rows: rows, columns: *secondary}
+  secondary_head:
+    metric: secondary_head
+    sheets:
+    - {sheet_name: 头部合计与占比, rows: headRows, columns: *head}
+    - {sheet_name: 主要二级主题, rows: headItems, columns: *items}
+ledger_directory: true
+ledger_filename: classification_hierarchy.xlsx
