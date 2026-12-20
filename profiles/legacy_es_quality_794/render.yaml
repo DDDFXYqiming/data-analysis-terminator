@@ -48,11 +48,46 @@ content_templates:
         - {key: overdue, label: 严格超时}
         - {key: time_reversed, label: 全组倒挂}
         - {key: time_equal, label: 全组起止相同}
+      - type: table
+        title: 低分脱敏明细与全量覆盖
+        metric: quality
+        rows: quality_low_score_summary
+        columns: &low_scope
+        - {key: status, label: 范围状态}
+        - {key: low_upper_inclusive, label: 低分上界（含）}
+        - {key: low_total, label: 全量低分}
+        - {key: rows_returned, label: 返回行}
+        - {key: rows_omitted, label: 未返回}
+        - {key: note, label: 说明}
+      - type: table
+        title: 低分脱敏明细
+        metric: quality
+        rows: quality_low_score_rows
+        strict_row_source: true
+        columns: &low_rows
+        - {key: month, label: 规范账期}
+        - {key: score, label: 有效评分, number_display: {kind: number, digits: 4}}
+        - {key: at_upper_bound, label: 恰等低分上界}
+      - type: table
+        title: 地区逐列缺失
+        metric: quality
+        rows: quality_region_missing_rows
+        strict_row_source: true
+        columns: &missing_rows
+        - {key: region, label: 地区}
+        - {key: role, label: 统计列}
+        - {key: state, label: 字段状态}
+        - {key: observed, label: 已观察记录}
+        - {key: missing_count, label: 缺失}
+        - {key: present_count, label: 非空}
 ledgers:
   full_quality:
     metric: quality
     sheets:
     - {sheet_name: 完整多维质量, rows: quality_detail_rows, columns: *dimensions}
     - {sheet_name: 质量总计, rows: quality_summary_rows, columns: *totals}
+    - {sheet_name: 低分范围, rows: quality_low_score_summary, columns: *low_scope}
+    - {sheet_name: 低分脱敏明细, rows: quality_low_score_rows, columns: *low_rows}
+    - {sheet_name: 地区逐列缺失, rows: quality_region_missing_rows, columns: *missing_rows}
 ledger_directory: true
 ledger_filename: es-quality.xlsx

@@ -69,6 +69,32 @@ function InversionTrial({ data }: {data: Record<string, unknown>}) {
   </div>;
 }
 
+type LowRun = {low_total: number; rows_returned: number; rows_omitted: number;
+  low_upper_inclusive: number; note: string};
+type Missing = {region: string | null; role: string; missing_count: number | null;
+  observed: number; state: "observed" | "not_configured"};
+
+function QualityEvidence({ data }: {data: Record<string, unknown>}) {
+  const low = (data.quality_low_score_summary as LowRun[] | undefined)?.[0];
+  const missing = data.quality_region_missing_rows as Missing[] | undefined;
+  return <>
+    {low && <section aria-label="低分脱敏明细范围">
+      <strong>低分明细试跑</strong>
+      <p>全量低分 {low.low_total} · 返回 {low.rows_returned} · 未返回 {low.rows_omitted} ·
+        低分上界 {low.low_upper_inclusive}（含）</p>
+      <p>{low.note} 这是试跑结果，不是下载成品的回读。</p>
+    </section>}
+    {missing && <details>
+      <summary>地区逐列缺失 · {missing.length} 行</summary>
+      {missing.length > limit && <p>试跑展示首 {limit} 行，指标行集保留全量。</p>}
+      <ul>{missing.slice(0, limit).map(row => <li key={JSON.stringify([row.region, row.role])}>
+        {row.region ?? "地区为空"} · {row.role}：{row.state === "not_configured"
+          ? "未配置，不计缺失" : `缺失 ${row.missing_count} / 已观察 ${row.observed}`}
+      </li>)}</ul>
+    </details>}
+  </>;
+}
+
 export function DurationAuditTrial({ data }: {data: Record<string, unknown>}) {
   const totals = data.duration_totals as Tally;
   const rules = data.duration_rules as Rules;
@@ -86,6 +112,7 @@ export function DurationAuditTrial({ data }: {data: Record<string, unknown>}) {
       <p>{cubeGroups} 组 · 已录 {cube.count} · 有效时长分母 {cube.valid_duration} · 严格超时 {cube.overdue}</p>
       {cube.valid_score !== null && <p>有效评分分母 {cube.valid_score} · 低评分 {cube.low_score}</p>}
     </div>}
+    <QualityEvidence data={data} />
     <strong>时长核对结果</strong>
     <p>全量 {totals.total} · 有效 {totals.valid} · 超时 {totals.overdue} · 未超时 {totals.within_limit} · 排除 {totals.excluded}</p>
     <p>超时率 {totals.overdue_pct == null ? "无分母" : totals.overdue_pct.toFixed(2) + "%"} · 分母 {totals.denominator}（{rules.denominator === "all_rows" ? "全部取数行" : "仅有效时长行"}）</p>

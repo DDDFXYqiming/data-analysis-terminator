@@ -87,6 +87,11 @@ def extension_result(definition, context, inputs, facts, full_schema, calculate,
 
         if enabled(definition.params):
             return None  # Synthetic previews do not stand in for candidate evidence.
+    if name == "elapsed_duration_audit":
+        from terminator.analysis.metrics.standalone.duration_quality_cube import needs_observed_quality
+
+        if needs_observed_quality(definition.params):
+            return None  # Do not present synthetic evidence or missing counts as observed.
     ctx = {**context, "metric_inputs": inputs}
     if plan is not None:
         response = calculate(plan, definition.id)

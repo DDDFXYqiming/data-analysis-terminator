@@ -83,6 +83,23 @@ def describe(module, params=None, result=None):
                       **{key: share if key.endswith("_pct") else column("number", nullable=True) for key in VALUES}}
             rowsets["quality_detail_rows"] = {**dims, **totals}
             rowsets["quality_summary_rows"] = totals
+            from .standalone.duration_quality_cube import LOW_MODE, LOW_SUMMARY, MISSING, MISSING_COUNTS
+
+            if params.get(LOW_MODE) in ("full", "sample"):
+                evidence = ("quality_low_score_sample_rows" if params.get(LOW_MODE) == "sample"
+                            else "quality_low_score_rows")
+                rowsets[evidence] = {
+                    "month": unknown_label, "score": column("number"), "at_upper_bound": column("boolean"),
+                }
+                rowsets["quality_low_score_summary"] = {
+                    **dict.fromkeys(LOW_SUMMARY, count), "low_upper_inclusive": column("number"),
+                    "status": label, "note": label,
+                }
+            if params.get(MISSING) is True:
+                rowsets["quality_region_missing_rows"] = {
+                    "region": unknown_label, "role": label, "field": unknown_label, "state": label,
+                    **dict.fromkeys(MISSING_COUNTS, column("integer", "条", nullable=True)),
+                }
     elif module == "expected_group_coverage":
         from .standalone.expected_group_coverage import COUNTS, KEYS
 

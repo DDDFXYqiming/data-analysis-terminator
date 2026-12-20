@@ -2420,11 +2420,13 @@ def create_app() -> FastAPI:
         except HTTPException:
             raise
         except Exception as exc:
+            from terminator.analysis.metrics.standalone.duration_quality_cube import needs_observed_quality
             from terminator.analysis.metrics.standalone.similar_review import enabled as similar_review_enabled
 
             if (module_name == "history_compare" or local(plan.data) or plan.data.get("portable")
                     or plan.data.get("row_filters") or has_analysis(plan.metrics)
-                    or any(item.get("module") == "duplicate_groups" and similar_review_enabled(item)
+                    or any((item.get("module") == "duplicate_groups" and similar_review_enabled(item))
+                           or (item.get("module") == "elapsed_duration_audit" and needs_observed_quality(item))
                            for item in plan.metrics)):
                 raise HTTPException(400, f"真实试跑失败：{_describe_failure(exc)}") from exc
             return {"mock": True, "error": str(exc), "data": mock_data.metric_preview(module_name, metric)}

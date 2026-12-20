@@ -370,7 +370,7 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
                 entry.total_written = total
                 entry.note(f"连续分表 {number}/{len(parts)}；本数据段共 {total} 行")
             elif not rows and not entry.notes:
-                entry.note("所选口径没有数据行")
+                entry.note("上游结果不完整，未写入数据行" if entry.upstream == "limited" else "所选口径没有数据行")
 
     def scope_written(audit, rows, page_count):
         if receipt is None:
