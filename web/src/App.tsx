@@ -238,7 +238,7 @@ function App() {
     setRunMetrics(null);
     checkProfileMetrics(profile)
       .then((m) => { if (alive) setRunMetrics(m); })
-      .catch(() => { if (alive) setRunMetrics(null); });
+      .catch(() => { if (alive) setRunMetrics({ ok: false, status: "failed", checked: {}, findings: [] }); });
     return () => { alive = false; };
   }, [profile, confirmOpen, checkAttempt]);
   const [editorTab, setEditorTab] = useState<"body" | "ledgers" | "fields">("body");

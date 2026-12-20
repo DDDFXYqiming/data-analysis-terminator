@@ -521,7 +521,7 @@ def render(block,data,section,position,numbering,display,auxiliary=None,sheets=N
             text+="｜人工确认的模型假设："+_safe(approved)
         lines.extend([text,""])
         if basis and not approved and not getattr(numbering,"collect_only",False):
-            note_check(section,f"{position} · {name}",metric,kind="manual_review",reference=p.slot,
+            note_check(section,f"{position} · {name}",metric,kind="manual_review",reference=p.slot,category="model",
                        reason="模型解释尚未确认，或所选事实和版本已变化；只输出确定性统计。")
         if not getattr(numbering,"collect_only",False):
             for issue in result["issues"]:

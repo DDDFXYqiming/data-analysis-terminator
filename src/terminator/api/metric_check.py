@@ -23,41 +23,91 @@ def _field_params(metric: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _referenced_metrics(profile: dict[str, Any]) -> dict[str, list[str]]:
-    required = metric_requirements_from_profile(profile)
+    from terminator.config.fact_references import EXPLICIT_FIELDS, FINDING_FIELDS, OVERVIEW_REF, PROSE_SLOTS, parts
+    from terminator.render.ledger_reconciliation import configured_control_metrics, sheet_bindings
+
+    required = metric_requirements_from_profile(profile, include_reconciliation=False)
     used: dict[str, list[str]] = {mid: [] for mid in required.ids if mid}
+
+    def add(mid, path):
+        if isinstance(mid, str) and mid:
+            paths = used.setdefault(mid, [])
+            if path not in paths:
+                paths.append(path)
+
+    def touches(text, regex, location):
+        if isinstance(text, str):
+            for match in regex.finditer(text):
+                mid, field, _ = parts(match)
+                if mid in used:
+                    add(mid, f"{location} / 字段「{field}」")
+
+    def blocks(items, location):
+        for index, block in enumerate(items, 1):
+            if not isinstance(block, dict) or block.get("ledger_only"):
+                continue
+            kind = block.get("type", "table")
+            title = f"「{block['title']}」" if block.get("title") else ""
+            where = f"{location} / 第 {index} 块{title}"
+            if kind == "row":
+                blocks(block.get("blocks") or (), where)
+            elif kind == "findings":
+                for number, item in enumerate(block.get("items") or (), 1):
+                    if isinstance(item, dict):
+                        touches(item.get("text"), FINDING_FIELDS, f"{where} / 发现第 {number} 条")
+            else:
+                for key in PROSE_SLOTS.get(kind, ()):
+                    touches(block.get(key), EXPLICIT_FIELDS, f"{where} / {dict(text='正文',lead='导语',note='注释',tail='收束段')[key]}")
+                if (mid := block.get("aux_evidence_metric")) in used:
+                    add(mid, f"{where} / 人工依据")
+
     try:
         chapters = report_spec_from_profile(profile).chapters
     except (AttributeError, KeyError, TypeError, ValueError):
         chapters = ()
+    render = profile.get("render") or {}
+    for mid, source in configured_control_metrics(render):
+        add(mid, source)
+    templates = render.get("content_templates") or {}
+    section_templates = templates.get("sections") or {}
     for chapter in chapters:
+        chapter_path = f"章节「{chapter.title}」"
         direct = set()
         for section in chapter.sections:
+            section_path = f"{chapter_path} / 小节「{section.title}」"
             for mid in section.metrics:
-                if mid in used:
-                    direct.add(mid)
-                    used[mid].append(f"章节「{chapter.title}」/ 小节「{section.title}」")
-        for mid in required.by_chapter[chapter.id]:
+                direct.add(mid)
+                add(mid, section_path)
+            spec = section_templates.get(section.id) or {}
+            blocks(spec.get("blocks") or (), section_path)
+            if isinstance(legacy := spec.get("findings"), dict):
+                blocks([{**legacy, "type": "findings"}], section_path)
+        for mid in required.by_chapter.get(chapter.id, ()):
             if mid in used and mid not in direct:
-                used[mid].append(f"章节「{chapter.title}」")
-    ledgers = (profile.get("render") or {}).get("ledgers") or {}
-    for ledger_id, mid in zip(ledgers, required.ledger, strict=True):
-        if mid in used:
-            used[mid].append(f"台账「{ledger_id}」")
+                add(mid, chapter_path)
+        touches((templates.get("chapter_overviews") or {}).get(chapter.id), OVERVIEW_REF, f"{chapter_path} / 概要")
+
+    for key, ledger in (render.get("ledgers") or {}).items():
+        add(ledger.get("metric"), f"台账「{key}」")
+    for (ledger, index), (metric, title, _) in sheet_bindings(render, validate_ids=False)[1].items():
+        add(metric, f"台账「{ledger}」/ 工作表「{title}」(第 {index + 1} 张)")
     for ids, label in ((required.report, "报告级指标"), (required.narrative, "叙事指标")):
         for mid in ids:
-            if mid in used:
-                used[mid].append(label)
+            add(mid, label)
 
     definitions = {str(m["id"]): m for m in (profile.get("metrics") or {}).get("metrics", []) if m.get("id")}
-    pending = list(used)
+    pending, visited = list(used), set()
     while pending:
         mid = pending.pop()
+        if mid in visited:
+            continue
+        visited.add(mid)
         inputs = definitions.get(mid, {}).get("inputs") or {}
         if not isinstance(inputs, dict):
             continue
-        for dep in inputs.values():
-            if isinstance(dep, str) and dep in definitions and dep not in used:
-                used[dep] = [f"指标「{mid}」的上游"]
+        for name, dep in inputs.items():
+            if isinstance(dep, str) and dep in definitions:
+                add(dep, f"指标「{mid}」/ 上游「{name}」")
                 pending.append(dep)
     return used
 
@@ -114,6 +164,20 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
 
     findings: list[dict[str, Any]] = []
     used = _referenced_metrics(cfg)
+    from terminator.render.ledger_reconciliation import ReconciliationConfigurationError, plan_rules
+    from terminator.render.xlsx_ledger import configured_route_names
+
+    render = cfg.get("render") or {}
+    try:
+        plan_rules(render, by_id, configured_route_names(render))
+    except ValueError as exc:
+        findings.append({
+            "kind": "invalid_reconciliation", "severity": "blocking",
+            "target": exc.target if isinstance(exc, ReconciliationConfigurationError) else "数字勾稽",
+            "message": str(exc),
+            "where": [exc.where] if isinstance(exc, ReconciliationConfigurationError) else [],
+            "fix": "在该工作表的数字勾稽配置中核对实际列、控制字段及独立来源",
+        })
 
     missing_metrics = sorted(mid for mid in used if mid not in by_id)
     for mid in missing_metrics:
@@ -129,7 +193,8 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
         )
 
     for mid, metric in by_id.items():
-        for key, upstream in (metric.get("inputs") or {}).items():
+        inputs = metric.get("inputs") or {}
+        for key, upstream in (inputs.items() if isinstance(inputs, dict) else ()):
             if isinstance(upstream, str) and upstream and upstream not in by_id:
                 findings.append(
                     {
@@ -137,6 +202,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                         "severity": "blocking" if mid in used else "warning",
                         "target": mid,
                         "message": f"指标「{mid}」的 {key} 依赖「{upstream}」，但它没有定义",
+                        "where": used.get(mid, []),
                         "fix": f"补上「{upstream}」，或改掉「{mid}」里的 {key} 指向",
                     }
                 )
@@ -196,7 +262,8 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                     raise ValueError("本地数据版本的列结构有变化，请重新导入匹配的文件")
             except (KeyError, ValueError, TypeError) as exc:
                 findings.append({"kind": "analysis", "severity": "blocking" if mid in used else "warning",
-                                 "target": mid, "message": f"{mid}：{exc}", "fix": "核对指标字段与方案数据源"})
+                                 "target": mid, "message": f"{mid}：{exc}", "where": used.get(mid, []),
+                                 "fix": "核对指标字段与方案数据源"})
 
     checked_fields: dict[str, Any] = {
         "index": index,
@@ -234,6 +301,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                         "kind": "not_aggregatable", "severity": "blocking" if mid in used else "warning",
                         "target": field,
                         "message": f"{mid}.{key} 使用文本字段「{field}」直接聚合，默认未启用 Fielddata",
+                        "where": used.get(mid, []),
                         "fix": suggestion,
                     })
         for field, refs in sorted(missing.items()):
@@ -244,12 +312,15 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
                 "target": field,
                 "message": f"字段「{field}」在索引「{index}」里不存在，{len(refs)} 处引用："
                            + "、".join(labels) + ("…" if len(refs) > 5 else ""),
+                "where": list(dict.fromkeys(f"指标「{mid}」/ 参数「{key}」/ {location}"
+                    for mid, key in refs for location in used.get(mid, ())))[:50],
                 "fix": "改掉这些指标里的字段参数，或把这一列补进导入",
             })
 
     blocking = [f for f in findings if f["severity"] == "blocking"]
     return {
         "ok": not blocking,
+        "status": "blocked" if blocking else "incomplete" if es_fields is None and not is_local and not embedded else "passed",
         "checked": {
             "metrics": len(by_id),
             "referenced": len(used),
@@ -257,3 +328,18 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
         },
         "findings": findings,
     }
+
+
+def run_preflight(profile_path: str) -> dict[str, Any]:
+    """The editor and formal runner report the same result without running analysis."""
+    try:
+        return check_profile(profile_path)
+    except Exception:
+        from terminator.logger import get_logger
+
+        get_logger().exception("报告指标预检未完成")
+        return {"ok": False, "status": "failed", "checked": {}, "findings": [{
+            "kind": "check_failed", "severity": "info", "target": "指标预检",
+            "message": "配置预检没有完成，本次不能确认指标绑定检查通过",
+            "fix": "可先重新检查配置与数据源；正式任务不会把此状态记作通过",
+        }]}

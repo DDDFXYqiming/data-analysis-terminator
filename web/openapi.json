@@ -11454,6 +11454,16 @@
       },
       "FindingReview": {
         "properties": {
+          "preflight": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "incomplete",
+              "blocked",
+              "failed"
+            ],
+            "title": "Preflight"
+          },
           "expected": {
             "type": "integer",
             "title": "Expected"
@@ -20281,6 +20291,15 @@
       },
       "FindingCheck": {
         "properties": {
+          "category": {
+            "type": "string",
+            "enum": [
+              "fixed_number",
+              "scope",
+              "model"
+            ],
+            "title": "Category"
+          },
           "sectionId": {
             "type": "string",
             "title": "Sectionid"

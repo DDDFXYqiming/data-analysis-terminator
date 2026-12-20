@@ -4940,6 +4940,11 @@ export interface components {
         };
         /** FindingCheck */
         FindingCheck: {
+            /**
+             * Category
+             * @enum {string}
+             */
+            category?: "fixed_number" | "scope" | "model";
             /** Sectionid */
             sectionId: string;
             /** Sectiontitle */
@@ -4960,6 +4965,11 @@ export interface components {
         };
         /** FindingReview */
         FindingReview: {
+            /**
+             * Preflight
+             * @enum {string}
+             */
+            preflight?: "passed" | "incomplete" | "blocked" | "failed";
             /** Expected */
             expected: number;
             /** Missing */

@@ -210,7 +210,7 @@ def review_finding_item(source: str | None, data: dict, **options) -> tuple[dict
         result["text"] = result["text"].strip()
         manual = manual_claims(_REF_RE.sub(" ", source), FINDING_FIELDS, scope="finding")
     if used_explanation and from_model:
-        result["issues"].append({"kind": "manual_review", "ref": "模型解读",
+        result["issues"].append({"kind": "manual_review", "ref": "模型解读", "category": "model",
                                  "reason": "模型已生成解读；统计期间、分母、排名和原因仍需人工核对"})
     if manual:
         result["issues"].extend(manual)

@@ -98,6 +98,27 @@ class Rule(Strict):
 rules_adapter = TypeAdapter(Annotated[list[Rule], Field(max_length=MAX_RULES)])
 
 
+def configured_control_metrics(render):
+    """Read configured references for diagnostics, even when the rules are not valid."""
+    for (ledger, index), (_, title, block) in sheet_bindings(render, validate_ids=False)[1].items():
+        rules = block.get(RULES_KEY)
+        if not isinstance(rules, list):
+            continue
+        for number, rule in enumerate(rules, 1):
+            control = rule.get("control") if isinstance(rule, dict) else None
+            if not isinstance(control, dict) or control.get("kind") != "metric":
+                continue
+            metric = control.get("metric")
+            if isinstance(metric, str) and metric:
+                yield metric, f"台账「{ledger}」/ 工作表「{title}」(第 {index + 1} 张) / 勾稽「{rule.get('label') or number}」/ 控制字段「{control.get('field') or 'total'}」"
+
+
+class ReconciliationConfigurationError(ValueError):
+    def __init__(self, message, *, where, target):
+        super().__init__(message)
+        self.where, self.target = where, target
+
+
 def control_metric_ids(render, definitions):
     """Only existing, independent count metrics can become required consumers."""
     for _, rules in plan_rules(render, definitions).items():
@@ -121,14 +142,14 @@ def _depends_on(definitions, actual, reference):
     return False
 
 
-def sheet_bindings(render):
+def sheet_bindings(render, *, validate_ids=True):
     ids, specs = {}, {}
     for name, spec in (render.get("ledgers") or {}).items():
         for i, block in enumerate(spec.get("sheets") or ()):
             slot = (name, i)
             title = str(block.get("sheet_name") or block.get("title") or name)
             specs[slot] = (spec.get("metric"), title, block)
-            if SHEET_ID in block:
+            if validate_ids and SHEET_ID in block:
                 token = TypeAdapter(SheetID).validate_python(block[SHEET_ID])
                 if token in ids:
                     raise ValueError("工作表勾稽标识重复，不能猜选来源")
@@ -182,11 +203,15 @@ def plan_rules(render, definitions, routed_names=()):
         try:
             rules = rules_adapter.validate_python(block[RULES_KEY])
         except ValueError as exc:
-            raise ValueError(f"工作表「{title}」：数字勾稽规则格式无效") from exc
+            raise ReconciliationConfigurationError(f"工作表「{title}」：数字勾稽规则格式无效",
+                where=f"台账「{slot[0]}」/ 工作表「{title}」(第 {slot[1] + 1} 张)", target=title) from exc
         if not rules:
             continue
         eligible(title, block)
         for rule in rules:
+            ledger, index = slot
+            owner = specs[slot][1]
+            where = f"台账「{ledger}」/ 工作表「{owner}」(第 {index + 1} 张) / 勾稽「{rule.label}」"
             if rule.label in labels or len(labels) >= MAX_RULES:
                 raise ValueError(f"数字勾稽最多 {MAX_RULES} 项，核对项目名称不能重复")
             labels.add(rule.label)
@@ -200,7 +225,9 @@ def plan_rules(render, definitions, routed_names=()):
                         or (term.kind == "rows" and term.column is not None)
                         or any(columns.count(c.column) != 1 for c in term.where)
                         or len({c.column for c in term.where}) != len(term.where)):
-                    raise ValueError(f"数字勾稽「{rule.label}」的实际列丢失或列键重复，请重新绑定")
+                    raise ReconciliationConfigurationError(
+                        f"数字勾稽「{rule.label}」的实际列丢失或列键重复，请重新绑定",
+                        where=f"{where} / 实际工作表「{title}」", target=str(metric or title))
             if isinstance(rule.control, ControlCell):
                 control = rule.control
                 if control.table not in ids:
@@ -215,12 +242,18 @@ def plan_rules(render, definitions, routed_names=()):
                         or any(columns.count(key) != 1 for key in (*control.keys, control.column))
                         or any(_depends_on(definitions, other, metric) or _depends_on(definitions, metric, other) for other in sources)):
                     raise ValueError(f"数字勾稽「{rule.label}」请选择独立授权的人员或回执表及唯一账期、地区与数值字段")
-            if isinstance(rule.control, ControlMetric) and (
-                any(_depends_on(definitions, metric, rule.control.metric)
-                    or _depends_on(definitions, rule.control.metric, metric) for metric in sources)
-                or not _declared_control(definitions, rule.control)
-            ):
-                raise ValueError(f"数字勾稽「{rule.label}」请选择同方案、当前范围的独立总量或公开标量")
+            if isinstance(rule.control, ControlMetric):
+                control = rule.control
+                field = control.field or "total"
+                reason = ("控制指标没有定义" if control.metric not in definitions else
+                          "控制指标与实际侧存在上下游依赖，不能作为独立总量或控制量"
+                          if any(_depends_on(definitions, metric, control.metric)
+                                 or _depends_on(definitions, control.metric, metric) for metric in sources) else
+                          "控制字段不是当前范围已声明的数值型公开标量" if not _declared_control(definitions, control) else "")
+                if reason:
+                    raise ReconciliationConfigurationError(
+                        f"数字勾稽「{rule.label}」：{reason}（{control.metric} / {field}）",
+                        where=f"{where} / 控制字段「{field}」", target=control.metric)
         planned[slot] = rules
     return planned
 
