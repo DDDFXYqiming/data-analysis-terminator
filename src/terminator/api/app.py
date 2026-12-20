@@ -667,9 +667,11 @@ def _append_metric(
             Rules.parse(definition, cfg["data"])
         if req.module == "duplicate_groups":
             from terminator.analysis.metrics.standalone.duplicate_exact import ExactPolicy
+            from terminator.analysis.metrics.standalone.duplicate_intake import Rules as IntakeRules
 
             from terminator.analysis.metrics.standalone.similar_review import Rules
 
+            IntakeRules.parse(definition, cfg["data"])
             policy = ExactPolicy.parse(definition)
             Rules.parse(definition, policy, cfg["data"])
             threshold = params.get("similarity_threshold", 0.9)
@@ -2465,12 +2467,14 @@ def create_app() -> FastAPI:
         except HTTPException:
             raise
         except Exception as exc:
+            from terminator.analysis.metrics.standalone.duplicate_intake import enabled as intake_enabled
             from terminator.analysis.metrics.standalone.duration_quality_cube import needs_observed_quality
             from terminator.analysis.metrics.standalone.similar_review import enabled as similar_review_enabled
 
             if (module_name == "history_compare" or local(plan.data) or plan.data.get("portable")
                     or plan.data.get("row_filters") or has_analysis(plan.metrics)
-                    or any((item.get("module") == "duplicate_groups" and similar_review_enabled(item))
+                    or any((item.get("module") == "duplicate_groups"
+                                and (similar_review_enabled(item) or intake_enabled(item)))
                            or (item.get("module") == "elapsed_duration_audit" and needs_observed_quality(item))
                            or (item.get("module") == "topic_facts" and item.get("topic_text_review") is True)
                            for item in plan.metrics)):

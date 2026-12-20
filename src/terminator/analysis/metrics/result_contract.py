@@ -138,6 +138,15 @@ def describe(module, params=None, result=None):
         rowsets["summaryRows"] = {**dict.fromkeys(COUNTS, count),
                                   **dict.fromkeys(("confirmed_subtotal", "confirmed_total"), nullable_count),
                                   "source_version": column("integer", nullable=True)}
+    elif module == "duplicate_groups" and params and params.get("duplicate_intake_audit") is True:
+        from .standalone.duplicate_intake import COUNTS, PERIOD_COUNTS, SUMMARY_COUNTS
+
+        measures = {**dict.fromkeys(COUNTS, count), **dict.fromkeys(PERIOD_COUNTS, column("integer", "条", nullable=True)),
+                    "received_sheets": column("integer", "张", nullable=True), "receipt_status": label, "receipt_note": label}
+        rowsets = {
+            "intake_month_rows": {"month": column("string", nullable=True, group=True), "period_state": label, **measures},
+            "intake_summary_rows": {**measures, **dict.fromkeys(SUMMARY_COUNTS, count), "status": label, "status_label": label},
+        }
     elif module == "duplicate_groups":
         scalars = {"group_count": count, "sample_size": count, "exact_reducible": count,
                    "similar_group_count": count}

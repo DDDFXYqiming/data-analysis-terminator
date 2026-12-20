@@ -107,6 +107,44 @@ content_templates:
         - {key: invalid_time, label: 坏时点}
         - {key: reversed, label: 倒挂}
         - {key: status_excluded, label: 状态排除}
+      - type: table
+        title: 入库行数与不同号数
+        metric: intake
+        rows: intake_month_rows
+        strict_row_source: true
+        columns: &intake_month
+        - {key: month, label: 入库账期}
+        - {key: observed_rows, label: 账期原始行}
+        - {key: valid_id_rows, label: 有效号行}
+        - {key: distinct_ids, label: 月内不同号}
+        - {key: regional_distinct_ids, label: 各地区不同号数之和}
+        - {key: month_id_excess, label: 月内同号留一}
+        - {key: regional_id_excess, label: 同区同月留一}
+        - {key: missing_id_rows, label: 缺号}
+        - {key: invalid_id_rows, label: 非文本号}
+        - {key: usable_text_rows, label: 同文参与行}
+        - {key: distinct_texts, label: 月内不同正文}
+        - {key: month_text_excess, label: 月内同文留一}
+        - {key: received_sheets, label: 实收表数}
+      - type: table
+        title: 入库同口径合计
+        metric: intake
+        rows: intake_summary_rows
+        strict_row_source: true
+        columns: &intake_total
+        - {key: status_label, label: 入库核对状态}
+        - {key: observed_rows, label: 入库总行数}
+        - {key: known_month_rows, label: 已归月}
+        - {key: unknown_month_rows, label: 未归月}
+        - {key: valid_id_rows, label: 有效号行}
+        - {key: distinct_ids, label: 各月不同号之和}
+        - {key: regional_distinct_ids, label: 地区月不同号之和}
+        - {key: month_id_excess, label: 月内同号留一}
+        - {key: regional_id_excess, label: 同区同月留一}
+        - {key: missing_id_rows, label: 缺号}
+        - {key: month_text_excess, label: 月内同文留一}
+        - {key: received_sheets, label: 实收表数}
+        - {key: receipt_note, label: 回执状态}
 ledgers:
   full_quality:
     metric: quality
@@ -118,5 +156,10 @@ ledgers:
     - {sheet_name: 地区逐列缺失, rows: quality_region_missing_rows, columns: *missing_rows}
     - {sheet_name: 时长分箱, rows: duration_distribution_rows, columns: *distribution}
     - {sheet_name: 分箱核对, rows: duration_distribution_summary_rows, columns: *distribution_summary}
+  intake_check:
+    metric: intake
+    sheets:
+    - {sheet_name: 入库分月勾稽, rows: intake_month_rows, columns: *intake_month}
+    - {sheet_name: 入库总计, rows: intake_summary_rows, columns: *intake_total}
 ledger_directory: true
 ledger_filename: es-quality.xlsx

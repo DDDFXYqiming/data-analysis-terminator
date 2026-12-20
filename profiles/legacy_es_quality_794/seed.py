@@ -11,8 +11,8 @@ from elasticsearch import Elasticsearch, helpers
 INDEX = "dat-quality-sample-794"
 PROFILE = "legacy_es_quality_794"
 FIELDS = ("rid", "dispatch_day", "period", "region", "city", "county", "theme", "opened", "closed", "status",
-          "matched", "timely", "solved", "score")
-MAPPING = {name: {"type": "date" if name == "dispatch_day" else "keyword"} for name in FIELDS}
+          "matched", "timely", "solved", "score", "order_reference", "intake_body")
+MAPPING = {name: {"type": "date" if name == "dispatch_day" else "text" if name == "intake_body" else "keyword"} for name in FIELDS}
 PRE = (
     ("2026-01", "北", "D01", "设备", "20260108000000", "20260108000000.0", "completed", "true", "true", "true", "1"),
     ("2026-01", "北", "D01", "设备", "20260108010000", "20260109010000", "completed", "true", "false", "true", "4.5"),
@@ -29,9 +29,19 @@ NEXT = (
 )
 
 
+# These are strictly fictitious private-shaped values. The intake metric must not echo them.
+INTAKE = (
+    ("001", "synthetic-intake-text-A"), ("001", "synthetic-intake-text-A"),
+    ("", "synthetic-intake-text-A "), ("001", "synthetic-intake-text-B"),
+    ("0002", "synthetic-intake-text-A"), ("002", "synthetic-intake-text-C"),
+    ("0002", "synthetic-intake-text-C"), ("004", "synthetic-intake-text-D"),
+    ("0003", "synthetic-intake-text-C"), ("0003", "synthetic-intake-text-C"),
+)
+
+
 def rows(append=False):
     for i, (period, region, county, theme, *tail) in enumerate(NEXT if append else PRE, len(PRE) + 1 if append else 1):
-        yield dict(zip(FIELDS, (f"synthetic-{i:02}", period + "-08", period, region, "C01", county, theme, *tail), strict=True))
+        yield dict(zip(FIELDS, (f"synthetic-{i:02}", period + "-08", period, region, "C01", county, theme, *tail, *INTAKE[i - 1]), strict=True))
 
 
 def seed(es):
