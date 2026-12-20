@@ -162,7 +162,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             if pages_seen == 0:
                 exact = exact_hit_count(hits)
                 if requires_exact and exact is None:
-                    raise IncompleteSearch("Elasticsearch 未确认准确明细总数，不能生成相似候选全量汇总")
+                    raise IncompleteSearch("Elasticsearch 未确认准确明细总数，不能生成全量指标结果")
             rows = hits["hits"]
             pages_seen += 1
             scanned += len(rows)

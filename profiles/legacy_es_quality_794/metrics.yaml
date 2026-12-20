@@ -1,0 +1,14 @@
+metrics:
+- id: quality
+  module: elapsed_duration_audit
+  duration_start_field: opened
+  duration_end_field: closed
+  duration_month_field: period
+  duration_status_field: status
+  duration_status_values: [completed]
+  duration_quality_axes: [region, city, county, '@month', '@slot', theme]
+  duration_quality_matched_field: matched
+  duration_quality_timely_field: timely
+  duration_quality_resolved_field: solved
+  duration_quality_score_field: score
+  duration_quality_low_max: 4.5

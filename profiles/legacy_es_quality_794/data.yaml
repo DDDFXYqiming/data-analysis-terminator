@@ -1,0 +1,22 @@
+adapter: field_pool
+es_index: dat-quality-sample-794
+date_field: dispatch_day
+month_field: period
+required_fields: [rid, dispatch_day, period, region, city, county, theme, opened, closed, status, matched, timely, solved, score]
+identity_fields: [rid]
+no_empty_fields: [rid, dispatch_day, period]
+field_types:
+  rid: keyword
+  dispatch_day: date
+  period: keyword
+  region: keyword
+  city: keyword
+  county: keyword
+  theme: keyword
+  opened: keyword
+  closed: keyword
+  status: keyword
+  matched: keyword
+  timely: keyword
+  solved: keyword
+  score: keyword

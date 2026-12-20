@@ -9,6 +9,7 @@ from math import isfinite
 import re
 
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, scan_query
+from terminator.analysis.metrics.standalone import duration_quality_cube as quality_cube
 from terminator.analysis.metrics.standalone.duration_review import Review, ReviewRules
 from terminator.analysis.portable.definition import input_datetime, instant, offset_minutes
 from terminator.data.legacy_compact_datetime import compact_clock
@@ -99,6 +100,7 @@ class Rules:
     local_delta: timedelta
     slot_hours: int
     review: ReviewRules | None
+    quality: quality_cube.QualitySpec | None
 
     @classmethod
     def parse(cls, params, profile):
@@ -128,7 +130,8 @@ class Rules:
         if type(slot) is not int or slot not in (1, 2, 3, 4, 6, 8, 12, 24):
             raise ValueError("时段小时数须整除 24，例如 6")
         return cls(start, end, status, month, region, category, flag, accepted, hours,
-                   Decimal(str(hours)) * 3_600_000_000, basis, offset, delta, slot, ReviewRules.parse(params))
+                   Decimal(str(hours)) * 3_600_000_000, basis, offset, delta, slot, ReviewRules.parse(params),
+                   quality_cube.QualitySpec.parse(params, profile))
 
 
 @dataclass
@@ -208,6 +211,7 @@ class Module:
         "duration_denominator": {"type": "enum", "options": ["valid_only", "all_rows"], "desc": "超时率分母", "default": "valid_only"},
         "duration_timezone": {"type": "string", "desc": "时区（UTC 或 +08:00 等固定偏移）"},
         "duration_slot_hours": {"type": "integer", "desc": "从零点起每个时段的小时数", "default": 6},
+        **quality_cube.PARAMS,
         "scope": {"type": "enum", "options": ["default", "all"], "desc": "取数范围"},
     }
     PARAM_KEYS = tuple(PARAM_SCHEMA)
@@ -216,7 +220,12 @@ class Module:
         return definition.text_param("duration_start_field")
 
     def scan_fields(self, definition):
-        return list(dict.fromkeys(definition.params[key] for key in _FIELDS if definition.params.get(key)))
+        raw = [definition.params[key] for key in _FIELDS if definition.params.get(key)]
+        quality = quality_cube.QualitySpec.parse(definition.params)
+        return list(dict.fromkeys([*raw, *(quality.source_fields() if quality else ())]))
+
+    def requires_exact_scan(self, definition):
+        return "duration_quality_axes" in definition.params
 
     def build_query(self, definition, context):
         data = context.get("data_profile") or {}
@@ -245,6 +254,7 @@ class Module:
         )}
         crossings = defaultdict(Tally)
         review = Review(r.review) if r.review else None
+        cube = quality_cube.Cube(r.quality, bool(r.status), r.limit_micros) if r.quality else None
         local_snapshot = (context.get("data_profile") or {}).get("engine") == "duckdb"
 
         def consume(page):
@@ -287,6 +297,21 @@ class Module:
                     marker = _label(_source_value(row, r.review.marker))
                     evidence = _label(_source_value(row, r.review.evidence)) if review_state == "reversed" else None
                     review.add((review_month, region, topic), review_state, marker, evidence, review_start, review_end)
+                if cube is not None:
+                    # Imported DuckDB datetime columns are already normalized UTC.
+                    cube_start = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
+                    cube_end = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
+                    try:
+                        cube_local = cube_start + r.local_delta if cube_start is not None else None
+                    except OverflowError:
+                        cube_local = None
+                    bucket_month, bucket_weekday, _, bucket_slot = _calendar(cube_local, r.slot_hours)
+                    calendar = {"@day": cube_local.date().isoformat() if cube_local is not None else None,
+                                "@month": month if r.month else bucket_month, "@weekday": bucket_weekday, "@slot": bucket_slot}
+                    elapsed = _elapsed_micros(cube_start, cube_end) if cube_start is not None and cube_end is not None else None
+                    cube.add(lambda field: _source_value(row, field), _label, calendar,
+                             business_state is None if r.status else None,
+                             _time_reason(raw_start, raw_end, cube_start, cube_end), elapsed)
                 dimensions = {"month": month, "region": region, "category": category, "weekday": weekday,
                               "day_type": day_type, "slot": slot}
                 if r.flag:
@@ -309,6 +334,7 @@ class Module:
                      for key, counts in by_dimension.items()}
             return {
                 **(review.finish() if review is not None else {}),
+                **(cube.finish() if cube is not None else {}),
                 "id": definition.id, "duration_totals": totals, "duration_rules": {
                     "start_field": r.start, "end_field": r.end, "status_field": r.status,
                     "status_values": sorted(r.accepted), "month_field": r.month, "flag_field": r.flag,

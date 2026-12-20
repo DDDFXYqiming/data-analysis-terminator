@@ -73,6 +73,16 @@ def describe(module, params=None, result=None):
                 **group, **dict.fromkeys(("evidence_key", "started_at", "ended_at"), column("string")),
                 "excluded": column("boolean"),
             }
+        if params and isinstance(params.get("duration_quality_axes"), list):
+            from .standalone.duration_quality_cube import AXIS_FIELDS, COUNTS, OPTIONAL_COUNTS, VALUES
+
+            dims = {key: column("scalar", nullable=True, group=True)
+                    for key in AXIS_FIELDS[:len(params["duration_quality_axes"])]}
+            totals = {**dict.fromkeys(COUNTS, count),
+                      **dict.fromkeys(OPTIONAL_COUNTS, column("integer", "条", nullable=True)),
+                      **{key: share if key.endswith("_pct") else column("number", nullable=True) for key in VALUES}}
+            rowsets["quality_detail_rows"] = {**dims, **totals}
+            rowsets["quality_summary_rows"] = totals
     elif module == "expected_group_coverage":
         from .standalone.expected_group_coverage import COUNTS, KEYS
 
