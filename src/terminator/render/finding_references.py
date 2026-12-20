@@ -102,12 +102,15 @@ def numbered_references(text: str, *, numbering=None,
 
 def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metric: str = "",
                         default_data: dict | None = None, display=None, fetched: bool = True,
-                        overview: bool = False, render_literals=None, render_value=None) -> dict:
+                        overview: bool = False, render_literals=None, render_value=None, bind_field=None) -> dict:
     from terminator.render.table_section import _render_text, format_scalar
 
     issues: dict[tuple[str, str, str], dict] = {}
 
     def substitute(match: re.Match) -> str:
+        def publish(text):
+            return bind_field(match[0], text) if bind_field else text
+
         explicit, key, fmt = parts(match)
         metric = explicit or default_metric
         if explicit:
@@ -124,13 +127,13 @@ def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metri
             reason = "跨指标只能引用公开的数据字段；模型解读请单独绑定"
         elif value is _ABSENT:
             if not fetched:
-                return "〔待取数〕"
+                return publish("〔待取数〕")
             if not result or result.get("_error"):
                 kind, reason = "missing_data", "本期指标没有结果，请核对指标或重新取数"
             else:
                 reason = "指标没有此值，请核对字段路径及本期是否存在对应行"
         elif value is None or value == "":
-            return "〔本期为空〕" if fetched else "〔待取数〕"
+            return publish("〔本期为空〕" if fetched else "〔待取数〕")
         elif not isinstance(value, (str, int, float)) or isinstance(value, float) and not isfinite(value):
             reason = "不是可显示的单值，请引用具体字段或行"
         elif fmt and (isinstance(value, bool) or not isinstance(value, (int, float))
@@ -145,12 +148,12 @@ def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metri
                 formatted = _render_text(normalized, {"value": value}, display=display, metric=metric)
             suffix = unit.strip().replace("％", "%")
             shown = formatted if suffix and formatted.replace("％", "%").endswith(suffix) else formatted + unit
-            return render_value(key, shown) if render_value else shown
+            return publish(render_value(key, shown) if render_value else shown)
         issue = {"ref": key, "reason": reason, "kind": kind}
         if explicit:
             issue["metric"] = explicit
         issues[(metric, key, reason)] = issue
-        return "待核对" if overview else "〔字段待核对〕"
+        return publish("待核对" if overview else "〔字段待核对〕")
 
     if render_literals is None:
         text = pattern.sub(substitute, copy)
@@ -168,12 +171,12 @@ def resolve_fact_fields(copy: str, pattern: re.Pattern, lookup, *, default_metri
 def resolve_finding_text(template: str, data: dict[str, Any], *, metric: str = "", display=None,
                          numbering=None, preview_titles: dict | None = None,
                          numbering_enabled: bool = False, fetched: bool = True,
-                         lookup=None, render_value=None) -> dict:
+                         lookup=None, render_value=None, bind_field=None) -> dict:
     issues = {}
 
     def render_copy(copy: str) -> str:
         resolved = resolve_fact_fields(copy, FINDING_FIELDS, lookup, default_metric=metric,
-                                       default_data=data, display=display, fetched=fetched, render_value=render_value)
+                                       default_data=data, display=display, fetched=fetched, render_value=render_value, bind_field=bind_field)
         for issue in resolved["issues"]:
             issues[(issue.get("metric"), issue["ref"], issue["reason"])] = issue
         return resolved["text"]

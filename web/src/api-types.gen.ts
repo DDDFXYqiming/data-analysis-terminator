@@ -3924,7 +3924,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind?: "chart" | "overview";
+            kind?: "chart" | "overview" | "prose";
             /** Sheet */
             sheet: string;
             /**

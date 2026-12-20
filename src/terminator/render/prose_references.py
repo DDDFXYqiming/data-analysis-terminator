@@ -11,12 +11,12 @@ _TITLES = {"text": "正文", "scope": "数据范围", "template": "正文模板"
 
 def review_prose(source: str, *, slot: str, lookup, render_legacy, display=None, numbering=None,
                  preview_titles: dict | None = None, numbering_enabled: bool = False,
-                 fetched: bool = True, authored: bool = True) -> dict:
+                 fetched: bool = True, authored: bool = True, bind_field=None) -> dict:
     issues = []
 
     def render_copy(copy):
         resolved = resolve_fact_fields(copy, EXPLICIT_FIELDS, lookup, display=display, fetched=fetched,
-                                       render_literals=render_legacy)
+                                       render_literals=render_legacy, bind_field=bind_field)
         issues.extend(resolved["issues"])
         return resolved["text"]
 
@@ -30,8 +30,10 @@ def review_prose(source: str, *, slot: str, lookup, render_legacy, display=None,
 def report_prose(source: str, *, block: dict, section, position: str, slot: str, **options) -> str:
     from terminator.report_findings import note_check
 
-    result = review_prose(source, slot=slot, **options)
+    from terminator.render.prose_anchors import binder
+
     numbering = options.get("numbering")
+    result = review_prose(source, slot=slot, bind_field=binder(section, position, slot, numbering), **options)
     if numbering is None or not numbering.collect_only:
         kind = block.get("type", "table")
         label = "图注" if slot == "note" and kind == "chart" else _LABELS[slot]

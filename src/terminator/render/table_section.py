@@ -852,8 +852,9 @@ def _render_text(template: str, data: dict[str, Any], *, display=None, metric: s
 
 
 def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=None, section=None,
-              numbering=None) -> list[str]:
+              numbering=None, position="") -> list[str]:
     from terminator.report_findings import note, note_check
+    from terminator.render.prose_anchors import binder
     lines: list[str] = []
     default_metric = str(block.get("metric", ""))
     title = str(block.get("title") or "核心发现")
@@ -865,7 +866,8 @@ def _findings(report_data: dict[str, Any], block: dict[str, Any], *, display=Non
         source = item.get("text")
         reviewed, used_explanation = review_finding_item(
             str(source) if source is not None else None, data, display=display, metric=metric_id,
-            numbering=numbering, lookup=lambda mid: _find_metric_result(report_data, mid))
+            numbering=numbering, bind_field=binder(section, position, f"finding:{index}", numbering),
+            lookup=lambda mid: _find_metric_result(report_data, mid))
         if final:
             for issue in reviewed["issues"]:
                 reference = issue["ref"]
@@ -1174,7 +1176,7 @@ def _render_block_lines(
         lines.extend(_catalog(block, report_data, data))
     elif kind == "findings":
         lines.extend(_findings(report_data, block, display=(profile_config or {}).get("_number_display"),
-                               section=section, numbering=numbering))
+                               section=section, numbering=numbering, position=position))
     elif kind == "kpi":
         from urllib.parse import quote
         from terminator.render.kpi_card import describe, evaluate, format_value
@@ -1449,7 +1451,7 @@ def render_table_section(report_data: dict, narratives: dict, section: Any, prof
     findings_config = config.get("findings")
     if findings_config:
         lines.extend(_findings(report_data, findings_config, display=(profile_config or {}).get("_number_display"),
-                               section=section, numbering=numbering))
+                               section=section, numbering=numbering, position="旧版发现"))
     if config.get("scope"):
         lines.extend(['<small style="color:#888;font-size:0.85em;">数据范围：%s</small>' % _scope_text(str(config["scope"]), report_data, config=profile_config), ""])
     return "\n".join(lines).rstrip() + "\n"

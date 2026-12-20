@@ -120,7 +120,9 @@ def render_all_markdown(
         content = sanitize_output_protecting_labels(content, banned_words, protected_labels)
         resolved_filename = _resolve_filename(output_spec.filename, filename_vars)
         output_path = output_dir / resolved_filename
-        output_path.write_text(content, encoding="utf-8")
+        from terminator.render.prose_anchors import finish_text
+
+        output_path.write_text(finish_text(content), encoding="utf-8")
         result[output_spec.key] = output_path
         logger.info("Written: %s" % output_path)
 

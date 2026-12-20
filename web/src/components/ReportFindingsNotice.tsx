@@ -13,6 +13,8 @@ const artifactGroups = {
     scope: "只核对成品中可读取的图表标签和数值，不核对图片、图形外观或文字口径。" },
   overview: { label: "章节概要绑定值", details: "章节概要", unit: "个绑定值",
     scope: "只查成品中可可靠定位的章节概要指标引用；不核对手写解释、统计口径或全文。" },
+  prose: { label: "正文绑定值", details: "正文绑定值", unit: "个绑定值",
+    scope: "只查正文、发现、表注或图注的标记字段；不核对手写口径、模型解释或图片。" },
 };
 
 const reasons: Record<Reason, string> = {
@@ -94,5 +96,6 @@ export default function ReportFindingsNotice({ review, onModelSettings, onRerun 
     {artifactGroup("table")}
     {artifactGroup("chart")}
     {artifactGroup("overview")}
+    {artifactGroup("prose")}
   </>;
 }
