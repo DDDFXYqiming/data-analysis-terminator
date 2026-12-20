@@ -9,6 +9,7 @@ chapters:
     renderer: table_section
     metrics:
     - delivery
+    - reporting_coverage
   - id: mapping
     title: 分类字典与双分母
     renderer: table_section

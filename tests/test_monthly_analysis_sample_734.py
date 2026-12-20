@@ -56,6 +56,14 @@ def test_monthly_sample_real_profile_and_next_month(tmp_path: Path, monkeypatch)
         assert delivery["2026-01", "新区"] == ("已报", 0)
         assert delivery["2026-02", "南区"] == ("缺报", None)
         assert delivery["2026-02", "新区"] == ("未开办", None)
+        coverage = base["reporting_coverage"]
+        groups = {(r["key1"], r["key2"]): (r["state"], r["confirmed_count"]) for r in coverage["rows"]}
+        assert groups["2026-01", "新区"] == ("zero", 0)
+        assert groups["2026-02", "南区"] == ("missing_report", None)
+        assert groups["2026-02", "新区"] == ("unopened", None)
+        assert coverage["summaryRows"][0]["confirmed_subtotal"] == 7
+        assert coverage["summaryRows"][0]["confirmed_total"] is None
+
         inversion = base["inversions"]
         assert [(item["evidence_key"], item["topic"], item["region"], item["excluded"])
                 for item in inversion["inversion_evidence"]] == [("J002", "公共设备状态查询", "北区", True)]
@@ -94,6 +102,13 @@ def test_monthly_sample_real_profile_and_next_month(tmp_path: Path, monkeypatch)
         assert current["governance"]["values"]["known_receipts"] == 1
         assert current["governance"]["values"]["actual_reduction"] == 0
         assert current["coverage_counts"]["values"]["all_events"] == 8
+        coverage = current["reporting_coverage"]
+        march = {r["key2"]: (r["state"], r["confirmed_count"]) for r in coverage["rows"] if r["key1"] == "2026-03"}
+        assert march == {"北区": ("recorded", 1), "南区": ("zero", 0), "新区": ("zero", 0)}
+        [coverage_summary] = coverage["summaryRows"]
+        assert coverage_summary["zero_groups"] == 3
+        assert coverage_summary["confirmed_subtotal"] == 8 and coverage_summary["confirmed_total"] is None
+
         assert current["anomaly_filtered"]["anomalyRows"] == base["anomaly_filtered"]["anomalyRows"]
         assert current["filing_days"]["items"] == [*base["filing_days"]["items"], {"day": "2026-03-08", "count": 1}]
 

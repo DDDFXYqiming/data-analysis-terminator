@@ -73,6 +73,17 @@ def describe(module, params=None, result=None):
                 **group, **dict.fromkeys(("evidence_key", "started_at", "ended_at"), column("string")),
                 "excluded": column("boolean"),
             }
+    elif module == "expected_group_coverage":
+        from .standalone.expected_group_coverage import COUNTS, KEYS
+
+        nullable_count = column("integer", "条", nullable=True)
+        rowsets["rows"] = {**dict.fromkeys(KEYS, column("scalar", nullable=True, group=True)),
+                           "observed_count": nullable_count, "confirmed_count": nullable_count,
+                           "declared_count": column("number", "条", nullable=True), "receipt_rows": count,
+                           "state": label, "state_label": label}
+        rowsets["summaryRows"] = {**dict.fromkeys(COUNTS, count),
+                                  **dict.fromkeys(("confirmed_subtotal", "confirmed_total"), nullable_count),
+                                  "source_version": column("integer", nullable=True)}
     elif module == "duplicate_groups":
         scalars = {"group_count": count, "sample_size": count, "exact_reducible": count,
                    "similar_group_count": count}

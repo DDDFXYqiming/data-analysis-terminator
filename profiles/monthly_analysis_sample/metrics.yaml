@@ -18,6 +18,19 @@ metrics:
   - key: declared
     op: sum
     field: declared_volume
+- id: reporting_coverage
+  module: expected_group_coverage
+  coverage_keys: [period, region]
+  coverage_kind_field: row_kind
+  coverage_fact_value: event
+  coverage_receipt_value: receipt
+  coverage_operating_field: delivery_state
+  coverage_open_values: [已报, 缺报]
+  coverage_unopened_value: 未开办
+  coverage_reporting_field: delivery_state
+  coverage_reported_value: 已报
+  coverage_missing_value: 缺报
+  coverage_reported_count_field: declared_volume
 - id: category_breakdown
   module: aggregate
   dimensions:
