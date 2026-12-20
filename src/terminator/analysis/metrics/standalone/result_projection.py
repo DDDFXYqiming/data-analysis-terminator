@@ -31,7 +31,9 @@ class Module:
         p=definition.params
         source=(context.get("metric_inputs") or {}).get("source") or {}
         if "projection_columns" in p:
-            return project_declared(source, p["row_set"], declared_columns(p), definition.inputs["source"], context)
+            columns, source_columns = declared_projection(p)
+            return project_declared(source, p["row_set"], columns, definition.inputs["source"], context,
+                                    source_columns=source_columns)
         return project(source,p.get("row_set"),p.get("key_column"),p.get("value_column"), *names(p))
 
 
@@ -151,17 +153,25 @@ def parse_projection_submission(value):
 
 
 def declared_columns(params):
+    """Return the stable output contract, not the source-side alias map."""
+    return declared_projection(params)[0]
+
+
+def declared_projection(params):
     if any(key in params for key in ("key_column", "value_column", "key_name", "value_name")):
         raise ValueError("声明多列和旧两列不能混用")
     raw = params.get("projection_columns")
     if not isinstance(raw, list) or not 2 <= len(raw) <= 32:
         raise ValueError("声明多列请选择 2–32 个公开列")
-    cols = {}
+    cols, sources = {}, {}
+    source_keys = set()
     for entry in raw:
-        if not isinstance(entry, dict) or set(entry) != {"key", *_META}:
+        if not isinstance(entry, dict) or set(entry) - {"source_key"} != {"key", *_META}:
             raise ValueError("声明多列须保留来源的列 ID 和类型、单位、缺失与粒度定义")
         key = entry["key"]
-        if not _stable_key(key) or key in cols or not isinstance(entry["type"], str) or entry["type"] not in _SCALARS:
+        source_key = entry.get("source_key", key)
+        if (not _stable_key(key) or key in cols or not _stable_key(source_key) or source_key in source_keys
+                or not isinstance(entry["type"], str) or entry["type"] not in _SCALARS):
             raise ValueError("声明多列不能使用重复、内部路径或非公开标量列")
         if (not isinstance(entry["unit"], str) or len(entry["unit"]) > 80
                 or type(entry["group"]) is not bool or type(entry["nullable"]) is not bool):
@@ -169,27 +179,31 @@ def declared_columns(params):
         if not entry["group"] and entry["type"] not in _NUMERIC:
             raise ValueError("非粒度列只支持声明的数值度量")
         cols[key] = {name: entry[name] for name in _META}
+        source_keys.add(source_key)
+        sources[key] = source_key
     if not any(c["group"] for c in cols.values()) or not any(not c["group"] for c in cols.values()):
         raise ValueError("声明多列至少保留一个粒度列和一个数值度量")
-    return cols
+    return cols, sources
 
 
 def _check_declared(definition, source):
     row_set = definition.get("row_set")
     if not _stable_key(row_set):
         raise ValueError("请选择已声明的公开行集")
-    cols = declared_columns(definition)
+    cols, sources = declared_projection(definition)
     shape = describe(source.get("module"), source)
     public = composition_fields(shape, row_set) or {}
     declared = shape["rowSets"].get(row_set) or {}
     if not public:
         raise ValueError(f"行集「{row_set}」没有声明可组合的公开列")
     for key, spec in cols.items():
-        if key not in public:
-            raise ValueError(f"列「{key}」未声明为可公开组合")
-        if spec != {name: public[key].get(name) for name in _META}:
-            raise ValueError(f"列「{key}」的类型、单位、缺失或粒度已变化，请重新预览绑定")
-    if omitted := [key for key, spec in declared.items() if spec.get("group") and key not in cols]:
+        upstream_key = sources[key]
+        if upstream_key not in public:
+            raise ValueError(f"列「{upstream_key}」未声明为可公开组合")
+        if spec != {name: public[upstream_key].get(name) for name in _META}:
+            raise ValueError(f"列「{upstream_key}」的类型、单位、缺失或粒度已变化，请重新预览绑定")
+    used = set(sources.values())
+    if omitted := [key for key, spec in declared.items() if spec.get("group") and key not in used]:
         raise ValueError("必须保留上游全部粒度键，尚缺：" + "、".join(omitted))
 
 
@@ -206,7 +220,7 @@ def _scalar_matches(value, spec):
             or kind == "boolean" and type(value) is bool)
 
 
-def project_declared(source, row_set, cols, source_id, context):
+def project_declared(source, row_set, cols, source_id, context, *, source_columns=None):
     binding = {"metric": source_id, "row_set": row_set, "columns": list(cols)}
     prior = source.get("source_scope")
     prior = prior if isinstance(prior, dict) else {}
@@ -235,18 +249,22 @@ def project_declared(source, row_set, cols, source_id, context):
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         return failed(f"上游不再提供行集「{row_set}」")
     grain = [key for key, spec in cols.items() if spec["group"]]
+    reads = [(key, (source_columns or {}).get(key, key), spec) for key, spec in cols.items()]
     result, seen = [], set()
     for pos, row in enumerate(rows, 1):
-        for key, spec in cols.items():
-            if key not in row:
-                return failed(f"第 {pos} 行缺少已声明列「{key}」，不能当作空值")
-            if not _scalar_matches(row[key], spec):
-                return failed(f"第 {pos} 行列「{key}」不符合声明的标量类型或缺失规则")
-        identity = tuple((type(row[key]), row[key]) for key in grain)
+        projected = {}
+        for key, upstream_key, spec in reads:
+            if upstream_key not in row:
+                return failed(f"第 {pos} 行缺少已声明列「{upstream_key}」，不能当作空值")
+            value = row[upstream_key]
+            if not _scalar_matches(value, spec):
+                return failed(f"第 {pos} 行列「{upstream_key}」不符合声明的标量类型或缺失规则")
+            projected[key] = value
+        identity = tuple((type(projected[key]), projected[key]) for key in grain)
         if identity in seen:
             return failed(f"第 {pos} 行的完整粒度重复，不能冒充唯一结果")
         seen.add(identity)
-        result.append({key: row[key] for key in cols})
+        result.append(projected)
     complete = coverage == "complete"
     reason = {"limited":"上游结果受限，只保留已返回的行",
               "unknown":"上游完整性未知，只保留已观察的行",

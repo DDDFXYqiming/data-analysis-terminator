@@ -7,6 +7,7 @@ from math import isfinite
 import re
 from typing import Any, Literal
 
+from terminator.analysis.metrics.result_contract import composition_coverage
 from terminator.config.fact_references import EXPLICIT_FIELDS, FINDING_FIELDS, OVERVIEW_REF, PROSE_SLOTS, parts
 from terminator.data.revisions import digest
 from terminator.render.authored_claims import manual_claims
@@ -90,13 +91,16 @@ def observations(result):
     fields: dict[str, dict] = {}
     blocked = result.get("status") in {"failed", "error", "missing_source", "incomplete"} or bool(result.get("_error"))
 
-    def store(path, values, *, row=False):
+    def store(path, values, *, row=False, projection_denied=False):
         types = {_type(v) for v in values if v is not _UNKNOWN and v is not None}
         if len(types) != 1 or None in types or not PATH.fullmatch(path):
             return
         kind, = types
         value = values[0] if not row else None
         fields[path] = {"type": kind, "number": value if kind == "数值" else None}
+        if projection_denied:
+            # ScopeObservedField omits this server-only guard from the legacy UI response.
+            fields[path]["projection_denied"] = True
 
     def scalars(node, prefix="", depth=0):
         if depth > 3 or not isinstance(node, dict):
@@ -113,8 +117,10 @@ def observations(result):
                 if sample:
                     row_keys = sorted({k for row in sample[:100] for k in row if isinstance(k, str)
                                        and not k.startswith("_") and k not in restricted})
+                    denied = composition_coverage(result, key) == "unavailable"
                     for col in row_keys[:120]:
-                        store(f"{key}[].{col}", [row.get(col, _UNKNOWN) for row in sample], row=True)
+                        store(f"{key}[].{col}", [row.get(col, _UNKNOWN) for row in sample],
+                              row=True, projection_denied=denied)
             else:
                 store(full, [value])
 
@@ -318,6 +324,44 @@ class Plan:
                         self.text(item.get("text"),(*path,"items",j,"text"),"发现",f"{label} / 第 {j+1} 条",FINDING_FIELDS,
                                   implicit=item.get("metric",block.get("metric"))==self.old,section=section,free_review=True)
 
+    def rebind_declared_projection(self, metric, path, metrics):
+        from terminator.analysis.metrics.standalone.result_projection import check_binding, declared_projection
+        from terminator.api.metric_edit import affected_ids, validate_metric_edit
+
+        known = definitions(self.cfg)
+        check_binding(metric, known)
+        _, sources = declared_projection(metric)
+        rows = metric["row_set"]
+        mapped, new_sets = [], set()
+        for column in metric["projection_columns"]:
+            output = column["key"]
+            old = f"{rows}[].{sources[output]}"
+            new = self.lookup(old)
+            if (self.samples[0][old].get("projection_denied") or self.samples[1][new].get("projection_denied")):
+                raise ValueError("明示不可用或未授权的行集不能切换为投影上游")
+            row_set, sep, key = new.partition("[].")
+            if not sep or not ID.fullmatch(row_set) or not ID.fullmatch(key):
+                raise ValueError("声明多列仅支持把实际观察到的列映射到同一新公开行集")
+            new_sets.add(row_set)
+            mapped.append({k: v for k, v in column.items() if k != "source_key"})
+            if key != output:
+                mapped[-1]["source_key"] = key
+        if len(new_sets) != 1:
+            raise ValueError("声明多列仅支持把实际观察到的列映射到同一新公开行集")
+        new_set, = new_sets
+        revised = {**metric, "inputs": {"source": self.new}, "row_set": new_set, "projection_columns": mapped}
+        validate_metric_edit(metrics, revised)
+        downstream = sorted(affected_ids(known, metric["id"]) - {metric["id"]})
+        labels = [str(known[mid].get("title") or mid) for mid in downstream[:12]]
+        detail = "已核对全部粒度和列契约；下游继续使用原输出字段与指标身份"
+        if labels:
+            detail += f"；受影响下游 {len(downstream)} 个：" + "、".join(labels)
+            if len(downstream) > len(labels):
+                detail += "等"
+        return [Edit((*path,"row_set"),rows,new_set),
+                Edit((*path,"projection_columns"),metric["projection_columns"],mapped),
+                Edit((*path,"inputs","source"),self.old,self.new)], detail
+
     def dependents(self):
         metrics=(self.cfg.get("metrics") or {}).get("metrics") or []
         for i, metric in enumerate(metrics):
@@ -330,6 +374,7 @@ class Plan:
             label=str(metric.get("title") or metric.get("id"))
             area="模型摘要上游" if metric.get("module")=="chapter_summary" else "派生指标上游"
             changes=[]
+            detail="已核对明确取数字段和上游，本指标身份不变"
             try:
                 if metric["module"]=="chapter_summary":
                     if definitions(self.cfg).get(self.new,{}).get("module")=="aggregate":
@@ -347,6 +392,8 @@ class Plan:
                             raise ValueError("提示词仍提到旧路径，先人工改写后再换上游")
                         changes.extend((Edit((*path,"inputs",name),self.old,self.new),
                                         Edit((*path,"pick",name),paths,mapped)))
+                elif metric["module"]=="result_projection" and aliases==["source"] and "projection_columns" in metric:
+                    changes, detail = self.rebind_declared_projection(metric, path, metrics)
                 elif metric["module"]=="result_projection" and aliases==["source"]:
                     rows, key, value=(metric.get(k) for k in ("row_set","key_column","value_column"))
                     kset, a, kname=self.lookup(f"{rows}[].{key}").partition("[].")
@@ -358,7 +405,7 @@ class Plan:
                     changes.append(Edit((*path,"inputs","source"),self.old,self.new))
                 else:
                     raise ValueError("下游依赖的公式或业务语义不能仅凭相同字段类型判断")
-                self.add(path,area,label,"已核对明确取数字段和上游，本指标身份不变",changes,metric_index=i)
+                self.add(path,area,label,detail,changes,metric_index=i)
             except (ValueError,KeyError) as exc:
                 self.add(path,area,label,str(exc))
             if metric.get("module")=="chapter_summary":
