@@ -271,7 +271,35 @@ def execute_metrics(
         return _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progress, model_name)
 
 
-def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progress, model_name):
+def _reuse_blocker(value: Any) -> str | None:
+    if not isinstance(value, dict):
+        return "incomplete"
+    coverage = value.get("rowset_coverage", {})
+    states = tuple(coverage.values()) if isinstance(coverage, dict) else ()
+    status = value.get("status")
+    if status in ("unavailable", "denied", "missing_source") or any(
+        state in ("unavailable", "denied") for state in states
+    ):
+        return "unavailable"
+    if ("_error" in value or value.get("mock") or value.get("sample")
+            or value.get("complete") is False or value.get("approximate") is True
+            or any(value.get(key) for key in ("truncated", "truncatedRowSets", "rows_omitted", "errors"))
+            or status in ("failed", "error", "incomplete", "cancelled", "partial", "incompatible", "undefined")
+            or any(state in ("limited", "partial") for state in states)):
+        return "incomplete"
+    # Omission, as on legacy exact/native outputs, is not an explicit claim
+    # of unknown coverage. A published rowset state must be verified complete.
+    if (status == "unknown" or ("complete" in value and value["complete"] is not True)
+            or not isinstance(coverage, dict) or any(state != "complete" for state in states)):
+        return "coverage_unknown"
+    return None
+
+
+def reusable_result(value: Any) -> bool:
+    return _reuse_blocker(value) is None
+
+
+def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
     definitions = required_definitions(metric_ids, metrics_config)
     by_id = {m["id"]: m for m in metrics_config}
     validate_links((by_id[mid] for mid in definitions), by_id)
@@ -288,21 +316,49 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             raise ValueError(f"指标 {req.definition.id} 绑定通用分析后不能附带新的 ES 查询")
     reused = {}
     independent = set()
+    work = []
     for position, req in enumerate(requests):
-        mid = req.definition.id
-        if (mid not in cached or "_error" in cached[mid]
-                or not independent.issuperset(req.definition.inputs.values())):
-            continue
-        if metric_uses_llm({**req.definition.params, "module": req.definition.module}):
-            if not hasattr(req.module, "complete_preview"):
-                continue
-        else:
-            independent.add(mid)
-        reused[mid] = cached[mid]
-        requests[position] = replace(req, body=None, analysis=None, standalone=False, scroll=False)
+        definition = req.definition
+        mid = definition.id
+        needs_model = metric_uses_llm({**definition.params, "module": definition.module})
+        model = not skip_llm and needs_model
+        reason = "not_verified"
+        if definition.module == "sample_records":
+            reason = "raw_sample"
+        elif needs_model and not hasattr(req.module, "complete_preview"):
+            reason = "model"
+        elif mid in cached and (blocker := _reuse_blocker(cached[mid])):
+            reason = blocker
+        elif not independent.issuperset(definition.inputs.values()):
+            reason = "dependency"
+        elif mid in cached:
+            reason = "verified"
+            reused[mid] = cached[mid]
+            if not needs_model:
+                independent.add(mid)
+            requests[position] = replace(req, body=None, analysis=None, standalone=False, scroll=False)
+        work.append({
+            "metric": mid,
+            "work": ("reuse" if mid in reused else "scan" if req.scroll else
+                     "query" if req.body is not None or req.analysis is not None or req.local_scope is not None else "derive"),
+            "model": model, "reason": reason,
+        })
+    return requests, portable, metric_context, evidence, reused, independent, work
+
+
+def inspect_metric_work(es, metric_ids, metrics_config, context):
+    """Use the same selection and built requests as execution, without running queries."""
+    return _prepared_requests(es, metric_ids, metrics_config, context, False)[-1]
+
+
+def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progress, model_name):
+    requests, portable, metric_context, evidence, reused, independent, work = _prepared_requests(
+        es, metric_ids, metrics_config, context, skip_llm)
+    if not skip_llm:
+        logger.info("Report metric work: %s", json.dumps(work, ensure_ascii=False, separators=(",", ":")))
     if reused:
         logger.info("Reused preview computation for %d of %d metrics", len(reused), len(requests))
-        emit(on_progress, "profile", 1, 1, f"复用画布已有计算 {len(reused)} 个，按需补充模型分析")
+        emit(on_progress, "profile", 1, 1, f"复用已核对的统计 {len(reused)} 个，按需补充模型分析")
     batch = [req for req in requests if req.body is not None and not req.standalone]
     index = context.get("es_index", "")
     responses: dict[str, Any] = {}

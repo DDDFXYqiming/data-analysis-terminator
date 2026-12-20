@@ -20,22 +20,28 @@ _MAX_BYTES = 64 * 1024**2
 _WRITE_LOCK = Lock()
 _FORMAL = "completed-deterministic-v1"
 _CANVAS = "verified-canvas-v3"
+# A deliberately small local set with known input binding and aggregate output.
+# Unknown modules, rule overlays and auxiliary data use the older whole-run proof.
+_LOCAL_AGGREGATES = frozenset(("aggregate", "count_total", "date_histogram", "terms_distribution",
+                               "metric_formula", "result_projection", "rank_movement"))
 
 
 @dataclass(frozen=True)
 class ResultKey:
     legacy: str
     canvas: str | None
+    metric_proofs: tuple[tuple[str, str], ...] = ()
 
 
 def deterministic_results(metrics, required, results):
     """Keep completed independent statistics, never model or raw sample results."""
     from terminator.analysis.metrics._llm_usage import metric_uses_llm
+    from terminator.analysis.metrics.execution import reusable_result
 
     accepted = {}
     for mid, metric in required_definitions(required, metrics).items():
         data = results.get(mid)
-        if (isinstance(data, dict) and "_error" not in data
+        if (reusable_result(data)
                 and metric.module != "sample_records"
                 and not metric_uses_llm({**metric.params, "module": metric.module})
                 and all(dep in accepted for dep in metric.inputs.values())):
@@ -67,6 +73,7 @@ class ResultStore:
     def __init__(self, target, cfg, required: MetricRequirements, settings):
         self.target = Path(target)
         self.path = storage(self.target) / "preview.json"
+        self.formal_index = self.path.with_name("formal-metric-proof.json")
         self.cfg = cfg
         self.data = cfg["data"]
         self.metrics = cfg["metrics"]
@@ -127,7 +134,21 @@ class ResultStore:
                 return ResultKey(legacy, None)
             implementation, aggregate_only = producer
             canvas = digest([_CANVAS, implementation, None if aggregate_only else __version__, *inputs])
-            return ResultKey(legacy, canvas)
+            metric_proofs = {}
+            if ("shared_thresholds" not in self.metrics and local(self.data)
+                    and not rules and auxiliary is None and not fixed_versions):
+                scope = digest(["local-formal-v1", str(self.target.resolve()), implementation, self.data,
+                                self.settings.model_dump(mode="json"), version, rules,
+                                {name: value for name, value in self.metrics.items() if name != "metrics"},
+                                list(_dependencies(self.data))])
+                for mid, item in definitions.items():
+                    if item.module not in _LOCAL_AGGREGATES or not set(item.inputs.values()) <= metric_proofs.keys():
+                        continue
+                    metric_proofs[mid] = digest([
+                        scope, mid, item.module, item.params, item.inputs,
+                        {dep: metric_proofs[dep] for dep in item.inputs.values()}, list(_dependencies(item.params)),
+                    ])
+            return ResultKey(legacy, canvas, tuple(metric_proofs.items()))
         except Exception:
             get_logger().info("无法核对取数依据，跳过结果复用")
             return None
@@ -170,8 +191,46 @@ class ResultStore:
             pass
         return None, None
 
+    def _indexed_payload(self):
+        # Do not serve an unverified whole-run hit: the caller checks the
+        # content checksum and the separate current proof for each reused metric.
+        if self.path.resolve() != self.path:
+            return None, {}
+        with self.path.open("rb") as stream:
+            stream.readline(131)
+            checksum = stream.readline(66)
+            body = stream.read(_MAX_BYTES + 1)
+        if len(body) > _MAX_BYTES or hashlib.sha256(body).hexdigest().encode() + b"\n" != checksum:
+            return None, {}
+        payload = json.loads(body)
+        if isinstance(payload, list) and len(payload) == 2 and payload[0] == _FORMAL:
+            payload = payload[1]
+        return checksum.decode().strip(), payload if isinstance(payload, dict) else {}
+
+    def _load_formal(self, key):
+        if not key or not key.metric_proofs or self.formal_index.resolve() != self.formal_index:
+            return {}
+        try:
+            with self.formal_index.open("rb") as stream:
+                body = stream.read(256 * 1024 + 1)
+            if len(body) > 256 * 1024:
+                return {}
+            receipt = json.loads(body)
+            if not (isinstance(receipt, dict) and isinstance(proofs := receipt.get("metrics"), dict)):
+                return {}
+            checksum, records = self._indexed_payload()
+            if checksum is None or checksum != receipt.get("content"):
+                return {}
+            verified = {mid: records[mid] for mid, stamp in key.metric_proofs
+                        if mid in records and stamp == proofs.get(mid)}
+            return deterministic_results(self.metrics.get("metrics", []), self.required.ids, verified)
+        except (OSError, TypeError, ValueError, RecursionError):
+            return {}
+
     def load_for_analysis(self, key, *, allow_checkpoint=False):
         results = self.load(key, allow_checkpoint=allow_checkpoint)
+        if allow_checkpoint and results is None:
+            results = self._load_formal(key) or None
         if results is None:
             return None
         # The persisted canvas has presentation-only rule projections. The
@@ -202,8 +261,28 @@ class ResultStore:
             statistics = deterministic_results(self.metrics.get("metrics", []), self.required.ids, results)
             if statistics:
                 self._write(key, [_FORMAL, statistics], formal=True)
-        except (TypeError, ValueError, KeyError, RecursionError):
+                self._save_formal_index(key, statistics)
+        except (OSError, TypeError, ValueError, KeyError, RecursionError):
             get_logger().info("本次正式指标不适合保留复用检查点")
+
+    def _save_formal_index(self, key, statistics):
+        if not key.metric_proofs:
+            return
+        with _WRITE_LOCK:
+            if self.key() != key:
+                return
+            checksum, records = self._indexed_payload()
+            if checksum is None:
+                return
+            proofs = {mid: stamp for mid, stamp in key.metric_proofs
+                      if mid in statistics and mid in records and statistics[mid] == records[mid]}
+            if not proofs:
+                return
+            # A small proof index references the existing one-slot cache. It
+            # stores no duplicate values, snapshots, samples, or model text.
+            body = json.dumps({"content": checksum, "metrics": proofs}, ensure_ascii=False).encode()
+            if len(body) <= 256 * 1024:
+                atomic_write(self.formal_index, body)
 
     def _write(self, key, results, *, formal):
         if not key:

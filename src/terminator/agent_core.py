@@ -5,7 +5,7 @@ from functools import cached_property
 from typing import Any
 
 from terminator.analysis.metrics import param_warnings
-from terminator.analysis.metrics.execution import execute_metrics
+from terminator.analysis.metrics.execution import execute_metrics, inspect_metric_work
 from terminator.analysis.normalize import normalize_aggregations
 from terminator.business_rule_subtable import report_subtables
 from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, report_rankings
@@ -82,6 +82,78 @@ class TerminatorAgent:
                if merge_fields is not None or preview else {}),
         )
 
+    def _metric_inputs(self, profile, start_date=None, end_date=None):
+        data_config = profile["data"]
+        context = self._build_context(start_date, end_date, data_config)
+        context.update(data_profile=data_config, profile_path=str(profile["_dir"]),
+                       es=None if local(data_config) else self.es)
+        if not local(data_config):
+            context["es_index"] = data_config.get("es_index") or self.settings.es_index
+        if data_config.get("connected_read_only") is True:
+            from terminator.api.profile_sources import verify_saved_source
+
+            verify_saved_source(data_config, context["es"])
+        if self.snapshot is not None:
+            context["snapshot"] = self.snapshot
+        if self.aux_pinned:
+            context["aux_snapshot"] = self.aux_snapshot
+
+        metrics = profile["metrics"].get("metrics", [])
+        bound = self.confirmed_rule_scope
+        source = bound.profile if bound else profile["_dir"]
+        frozen_rules = bound.rules if bound else observed_rules(source)
+        month = bound.month if bound else period_of(data_config, start_date, end_date)
+        self.last_rule_scope = RuleExecutionScope(source, month, tuple(frozen_rules))
+        pins = dict(snapshot=self.snapshot, aux_snapshot=self.aux_snapshot, pinned=self.aux_pinned)
+        facts = {}
+        if "shared_thresholds" in profile["metrics"]:
+            from terminator.analysis.shared_thresholds import compile_rules, plan
+            from terminator.business_rules import rule_state_revision
+
+            metrics, facts = compile_rules(profile, plan(profile), frozen_rules, month)
+            if facts:
+                pins["rule_stamp"] = rule_state_revision(source, frozen_rules)
+        return context, metrics, pins, facts
+
+    @staticmethod
+    def _verified_metric_key(profile, store, key, pins):
+        try:
+            return read_profile(str(profile["_dir"])) == profile and store.key(**pins) == key
+        except (OSError, ValueError, TypeError, ProfileError):
+            return False
+
+    def _metric_reuse(self, profile, required, pins, checkpoint):
+        from terminator.analysis.result_store import ResultStore
+
+        store = ResultStore(profile["_dir"], profile, required, self.settings)
+        key = loaded = None
+        if checkpoint or store.path.is_file():
+            key = store.key(**pins)
+            loaded = store.load_for_analysis(key, allow_checkpoint=checkpoint)
+            if checkpoint and key and (key.canvas is None or not self._verified_metric_key(profile, store, key, pins)):
+                key = loaded = None
+        return store, key, loaded
+
+    def _require_native_archive(self, profile, context, metrics, loaded):
+        context["_verified_preview"] = loaded
+        evidence = getattr(self, "archive_order_capture", None)
+        if evidence:
+            from terminator.report_es_archive import config_matches
+            from terminator.analysis.portable.runtime import order_evidence_checkpoint
+
+            grant = evidence.grant
+            if config_matches(grant, profile, context.get("es_index")) and order_evidence_checkpoint(grant, loaded, metrics):
+                context["archive_order_capture"] = evidence
+                context["_verified_preview"] = None
+
+    def inspect_generation(self, profile):
+        """Describe the saved configuration's next formal run without executing analysis."""
+        required = metric_requirements_from_profile(profile)
+        context, metrics, pins, _ = self._metric_inputs(profile)
+        _, _, loaded = self._metric_reuse(profile, required, pins, True)
+        self._require_native_archive(profile, context, metrics, loaded)
+        return inspect_metric_work(context["es"], required.ids, metrics, context)
+
     def analyze(
         self,
         start_date: str | None = None,
@@ -93,78 +165,22 @@ class TerminatorAgent:
         on_progress: ProgressCallback | None = None,
     ) -> ReportData:
         emit(on_progress, "profile", 0, 0, "加载方案")
-        # Canvas refresh must calculate the actual current profile, even after a
-        # file edit outside the API; formal generation retains its own lifecycle.
-        profile = read_profile(profile_path) if skip_llm else load_profile(profile_path)
+        # A verified run and its preflight must see the same parsed configuration,
+        # including confirmed edits made between formal runs in the same process.
+        fresh = skip_llm or checkpoint_for_render
+        profile = read_profile(profile_path) if fresh else load_profile(profile_path)
         metrics_config = profile["metrics"].get("metrics", [])
         for warning in param_warnings(metrics_config):
             logger.warning(warning)
 
         data_config = profile["data"]
-        context = self._build_context(start_date, end_date, data_config)
-        context["data_profile"] = data_config
-        if not local(data_config):
-            context["es_index"] = data_config.get("es_index") or self.settings.es_index
-        context["profile_path"] = str(profile["_dir"])
-        context["es"] = None if local(data_config) else self.es
-        if data_config.get("connected_read_only") is True:
-            from terminator.api.profile_sources import verify_saved_source
-
-            verify_saved_source(data_config, context["es"])
-        if self.snapshot is not None:
-            context["snapshot"] = self.snapshot
-        if self.aux_pinned:
-            context["aux_snapshot"] = self.aux_snapshot
-
-        required = (metric_requirements_from_profile(profile)
-                    if skip_llm else load_metric_requirements(profile_path))
+        required = metric_requirements_from_profile(profile) if fresh else load_metric_requirements(profile_path)
         emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")
-        bound=self.confirmed_rule_scope
-        source=bound.profile if bound else profile["_dir"]
-        frozen_rules=bound.rules if bound else observed_rules(source)
-        self.last_rule_scope=RuleExecutionScope(source,bound.month if bound else period_of(data_config,start_date,end_date),tuple(frozen_rules))
-        store = None
-        key = None
-        loaded = None
-        pins = dict(snapshot=self.snapshot, aux_snapshot=self.aux_snapshot, pinned=self.aux_pinned)
-        shared_facts = {}
-        if "shared_thresholds" in profile["metrics"]:
-            from terminator.analysis.shared_thresholds import compile_rules, plan
-            from terminator.business_rules import rule_state_revision
-
-            metrics_config, shared_facts = compile_rules(profile, plan(profile), frozen_rules, self.last_rule_scope.month)
-            # The report can finish after a new decision is confirmed. Its cache
-            # proof must still describe exactly the rules the calculation used.
-            if shared_facts:
-                pins["rule_stamp"] = rule_state_revision(source, frozen_rules)
-
-        def verify_checkpoint():
-            # read_profile bypasses the parse cache; a concurrent formal edit
-            # may not be combined with results from the old operation.
-            try:
-                return read_profile(str(profile["_dir"])) == profile and store.key(**pins) == key
-            except (OSError, ValueError, TypeError, ProfileError):
-                return False
-
+        context, metrics_config, pins, shared_facts = self._metric_inputs(profile, start_date, end_date)
+        store = key = loaded = None
         if not skip_llm and not start_date and not end_date:
-            from terminator.analysis.result_store import ResultStore
-
-            store = ResultStore(profile["_dir"], profile, required, self.settings)
-            if checkpoint_for_render or store.path.is_file():
-                key = store.key(**pins)
-                loaded = store.load_for_analysis(key, allow_checkpoint=checkpoint_for_render)
-                if checkpoint_for_render and key and not verify_checkpoint():
-                    key = loaded = None
-                context["_verified_preview"] = loaded
-        evidence = getattr(self, "archive_order_capture", None)
-        if evidence and not skip_llm:
-            from terminator.report_es_archive import config_matches
-            from terminator.analysis.portable.runtime import order_evidence_checkpoint
-
-            grant = evidence.grant
-            if config_matches(grant, profile, context.get("es_index")) and order_evidence_checkpoint(grant, loaded, metrics_config):
-                context["archive_order_capture"] = evidence
-                context["_verified_preview"] = None
+            store, key, loaded = self._metric_reuse(profile, required, pins, checkpoint_for_render)
+            self._require_native_archive(profile, context, metrics_config, loaded)
         results = execute_metrics(
             context["es"],
             required.ids,
@@ -175,10 +191,12 @@ class TerminatorAgent:
             model_name=self.settings.llm_model,
         )
         if checkpoint_for_render and store is not None and key:
-            if verify_checkpoint():
+            if self._verified_metric_key(profile, store, key, pins):
                 store.save_checkpoint(key, results)
             elif loaded:
                 raise ValueError("生成期间数据或统计口径已变化，未复用旧结果生成报告，请重新核对运行")
+        bound = self.confirmed_rule_scope
+        source, frozen_rules = self.last_rule_scope.profile, self.last_rule_scope.rules
         results = report_rankings(source, context, metrics_config, results, frozen_rules,
                                   confirmed_month=bound.month if bound else None)
         results = report_subtables(source, profile, context, metrics_config, results, frozen_rules, self.last_rule_scope.month)

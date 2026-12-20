@@ -15732,6 +15732,50 @@
         ],
         "title": "Sort"
       },
+      "GenerationMetricWork": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "work": {
+            "type": "string",
+            "enum": [
+              "reuse",
+              "scan",
+              "query",
+              "derive"
+            ],
+            "title": "Work"
+          },
+          "model": {
+            "type": "boolean",
+            "title": "Model"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "verified",
+              "not_verified",
+              "dependency",
+              "model",
+              "incomplete",
+              "raw_sample",
+              "unavailable",
+              "coverage_unknown"
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "work",
+          "model",
+          "reason"
+        ],
+        "title": "GenerationMetricWork"
+      },
       "SourceCheck": {
         "properties": {
           "engine": {
@@ -15822,6 +15866,13 @@
           "resumableMetrics": {
             "type": "integer",
             "title": "Resumablemetrics"
+          },
+          "generationWork": {
+            "items": {
+              "$ref": "#/components/schemas/GenerationMetricWork"
+            },
+            "type": "array",
+            "title": "Generationwork"
           },
           "timingSamples": {
             "type": "integer",

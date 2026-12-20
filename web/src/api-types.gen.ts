@@ -6308,6 +6308,23 @@ export interface components {
              */
             order: "asc" | "desc";
         };
+        /** GenerationMetricWork */
+        GenerationMetricWork: {
+            /** Metric */
+            metric: string;
+            /**
+             * Work
+             * @enum {string}
+             */
+            work: "reuse" | "scan" | "query" | "derive";
+            /** Model */
+            model: boolean;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "verified" | "not_verified" | "dependency" | "model" | "incomplete" | "raw_sample" | "unavailable" | "coverage_unknown";
+        };
         /** SourceCheck */
         SourceCheck: {
             /**
@@ -6339,6 +6356,8 @@ export interface components {
             ] | null;
             /** Timingsamples */
             resumableMetrics?: number;
+            /** Generationwork */
+            generationWork?: components["schemas"]["GenerationMetricWork"][];
             timingSamples?: number;
             /** Requiredfields */
             requiredFields: string[];
