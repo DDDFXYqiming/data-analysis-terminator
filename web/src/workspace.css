@@ -7,28 +7,6 @@
   scrollbar-color: color-mix(in srgb, var(--primary) 28%, transparent) transparent;
   scroll-padding-block: 16px 76px;
 }
-.app-shell .app-header {
-  flex-wrap: wrap;
-  height: auto;
-  min-height: 52px;
-  padding-block: 5px;
-  border-bottom: 1px solid var(--hairline-soft);
-  box-shadow: 0 1px 5px rgb(13 22 47 / 3%);
-}
-.app-shell .app-header .data-source-trigger {
-  gap: 5px;
-  font-variant-numeric: tabular-nums;
-}
-.app-header .data-source-trigger[data-state="example"] {
-  background: var(--primary-soft);
-  color: var(--primary-deep);
-}
-.app-header .data-source-trigger[data-state="error"] {
-  background: color-mix(in srgb, #815319 8%, white);
-  color: #815319;
-}
-.app-header .data-source-trigger[data-state="real"] > .anticon:first-child { color: var(--primary); }
-.app-header .toolbar-btn.recent-result { padding-inline: 6px; font-variant-numeric: tabular-nums; }
 .app-body[data-sample-page] .report-sheet .block-sample {
   border-color: transparent;
 }
@@ -162,26 +140,7 @@
 @media (prefers-reduced-transparency: reduce), (forced-colors: active), (update: slow) {
   .app-shell :is(.zoom-dock,.reading-tools) { background: Canvas; color: CanvasText; opacity: 1; backdrop-filter: none; }
 }
-.app-shell .toolbar-actions {
-  margin-left: auto;
-  max-width: 100%;
-  flex-shrink: 0;
-  flex-wrap: wrap;
-}
-@media (max-width: 1480px) {
-  .app-shell .app-header { gap: 8px; padding-inline: 14px; }
-  .app-shell .app-header .profile-switch { width: 168px; flex-basis: 168px; }
-  .app-shell .app-header .toolbar-btn.ant-btn { padding-inline: 7px; }
-}
-@media (min-width: 1081px) and (max-width: 1320px) {
-  .app-shell .app-header .profile-switch { flex: 1 1 120px; max-width: 168px; }
-  .app-shell .app-header .nav-link { padding-inline: 8px; }
-  .app-shell .app-header .nav-link.active::after { inset-inline: 8px; }
-  .app-shell .app-header .toolbar-cluster { gap: 2px; }
-}
 @media (max-width: 760px) {
-  .app-shell .toolbar-actions { margin: 0; gap: 4px; }
-  .app-shell .toolbar-cluster { flex-wrap: wrap; }
   .app-shell .app-body .pane-outline { width: 192px; }
 }
 @media (prefers-reduced-motion: no-preference) {
@@ -203,7 +162,6 @@
   @keyframes dat-sample-bar { from { transform: scaleX(.35); } }
 }
 
-.app-shell .data-source-trigger [aria-live] > span { display: inline-block; }
 .app-shell .app-body[data-pane-overlay] .right-panel { max-width: 100%; }
 
 /* Detached chat overlays the workspace, not the docked property sheet. */
@@ -223,27 +181,6 @@
   }
 }
 
-.app-shell .data-source-trigger:is([data-state="structure"],[data-state="stale"]) {
-  background: #fff7e9;
-  color: #845419;
-  border-color: #f2dfbd;
-}
-.app-shell .data-source-trigger[data-state="real"] {
-  color: var(--primary);
-  background: var(--surface);
-  border-color: var(--tool-edge);
-}
-.app-shell .data-source-trigger:is([data-state="mock"],[data-state="loading"]) {
-  color: var(--primary-deep);
-  background: var(--primary-soft);
-  border-color: var(--tool-edge);
-}
-.app-shell .data-source-trigger[data-state="error"] {
-  background: #fff2ef;
-  color: #9c4135;
-  border-color: #f3d7cf;
-}
-.app-shell .data-source-trigger:hover { border-color: currentColor; }
 .right-panel-actions { margin-left:auto; }
 .app-shell .right-panel .inspector-head:not(:has(.right-panel-tabs)) {
   padding-block: 5px;
@@ -521,3 +458,25 @@
 }
 
 .reference-notes { margin: 4px 0 0; padding-inline-start: 20px; font-size: 0.85em; }
+
+/* Leave the report scrollable by wheel, touch and keyboard. Only its
+   horizontal scrollbar is needed when the user zooms beyond the viewport. */
+.app-shell .app-body .pane-center[data-report-canvas] {
+  scrollbar-width: none;
+  scrollbar-gutter: auto;
+}
+@supports selector(::-webkit-scrollbar) {
+  .app-shell .app-body .pane-center[data-report-canvas][data-scroll-x] {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+  .pane-center[data-report-canvas]::-webkit-scrollbar:vertical { width: 0; }
+}
+
+/* The composer owns the white surface, including when chat is docked. */
+.app-shell .right-panel .right-panel-footer:has(.chat-input-wrap) {
+  padding: 6px 14px 14px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}

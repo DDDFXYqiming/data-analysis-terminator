@@ -299,9 +299,7 @@
   .outline-chapter-title .outline-fold .anticon {
     transition: transform .28s var(--ease), opacity .2s var(--ease);
   }
-  .app-shell .app-header .header-menu.ant-btn {
-    transition: background-color .22s var(--ease), color .22s var(--ease);
-  }
+
 }
 
 .app-shell .chapter-disclosure {
@@ -324,15 +322,6 @@
   --panel-bg: var(--canvas);
   --workspace-bg: var(--surface);
   --sidebar-bg: linear-gradient(180deg, var(--mist), var(--surface) 45%);
-  --nav-current: var(--active-wash);
-  --header-ink: var(--ink-secondary);
-  --header-muted: var(--ink-tertiary);
-  --header-active: var(--selection);
-  --header-hover: var(--surface-sunken);
-  --header-active-ink: var(--primary-deep);
-  --header-action: var(--selection);
-  --header-action-ink: var(--primary-deep);
-  --action-stroke: transparent;
   --tool-weight: 500;
   --catalog-color: 74%;
 }
@@ -341,9 +330,6 @@
   --panel-shadow: none;
   --panel-hover: 0 0 0 3px color-mix(in srgb, var(--sky-glow) 36%, transparent);
   --sidebar-bg: var(--surface);
-  --nav-current: var(--surface);
-  --action-stroke: var(--sheet-stroke);
-  --header-action: var(--surface);
   --catalog-color: 58%;
 }
 :root[data-skin=lake] {
@@ -351,67 +337,8 @@
   --panel-shadow: 0 4px 14px color-mix(in srgb, var(--shadow-ink) 8%, transparent);
   --panel-hover: 0 9px 22px color-mix(in srgb, var(--shadow-ink) 14%, transparent);
   --sidebar-bg: linear-gradient(165deg, var(--surface-sunken), var(--surface) 75%);
-  --nav-current: transparent;
-  --header-active: var(--surface-sunken);
-  --header-action: var(--surface);
-  --action-stroke: var(--sheet-stroke);
   --catalog-color: 68%;
 }
-.app-shell .app-header {
-  background: var(--canvas);
-  color: var(--header-ink);
-  border-color: var(--panel-edge);
-  box-shadow: var(--panel-shadow);
-  --focus: var(--header-ink);
-}
-.app-header .brand { color: var(--ink-deep); }
-.app-header :is(.nav-divider, .toolbar-separator) { background: color-mix(in srgb, var(--header-ink) 16%, transparent); }
-.app-header :is(.nav-link, .save-state) { color: var(--header-muted); }
-.app-header .nav-link { font-weight: 500; }
-.app-header .nav-link.active { font-weight: 600; color: var(--header-active-ink); background: var(--nav-current); }
-/* Navigation and controls use flat color. The wide selection wash belongs to the report. */
-:root:not([data-skin=lake]) .app-header .nav-link.active::after { display: none; }
-:root[data-skin=mist] .app-header .nav-link.active { box-shadow: inset 0 0 0 1px var(--sheet-stroke); }
-:root[data-skin=lake] .app-header .nav-link.active::after { height: 2px; border-radius: 2px; background: var(--primary); }
-:root[data-skin=lake] .app-header .nav-link.active:hover { background: var(--surface); }
-.app-shell .app-header :is(.nav-link, .toolbar-btn.ant-btn, .profile-switch, .ant-btn-text) { border-radius: var(--radius-sm); }
-.app-shell .app-header :is(.toolbar-btn.ant-btn, .ant-btn-text, .profile-switch) {
-  color: var(--header-ink); font-weight: var(--tool-weight);
-}
-.app-shell .app-header .profile-switch :is(.ant-select-suffix,.ant-select-arrow) { color: var(--header-muted); }
-.app-shell .app-header :is(.toolbar-btn.ant-btn, .nav-link, .ant-btn-text, .profile-switch):where(:not(:disabled)):is(:hover, :focus-visible, [aria-expanded=true], .ant-select-open):not(.active) {
-  background-color: var(--header-hover); color: var(--header-ink);
-}
-.app-shell .app-header .toolbar-btn.ant-btn:is(.is-active, .is-dirty, [aria-expanded=true]):not(:disabled) {
-  background: var(--header-active); color: var(--header-active-ink);
-}
-.app-shell .app-header :is(.toolbar-btn.ant-btn, .ant-btn-text, .nav-link):disabled { color: var(--header-muted); opacity: .66; }
-.app-shell .app-header .toolbar-btn.ant-btn.data-source-trigger:is([data-state=mock],[data-state=example]):not(:disabled) {
-  background: var(--header-hover); color: var(--header-ink);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--header-ink) 12%, transparent);
-}
-.app-shell .app-header .toolbar-btn.ant-btn.data-source-trigger:is([data-state=mock],[data-state=example]):hover:not(:disabled) {
-  background: var(--header-active); color: var(--header-active-ink);
-}
-.app-shell .app-header .toolbar-btn.ant-btn.template-switch:not(:disabled) {
-  color: var(--header-action-ink); background: var(--header-action); font-weight: 600;
-  box-shadow: inset 0 0 0 1px var(--action-stroke);
-}
-.app-shell .app-header .toolbar-btn.ant-btn.template-switch:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--selection) 74%, var(--surface-sunken));
-}
-.app-shell .app-header .toolbar-btn.ant-btn.chat-switch:not(:disabled, .is-active, :hover) {
-  color: var(--header-ink); background: transparent;
-}
-.app-shell .app-header .toolbar-btn.ant-btn.save-action.is-error { color: var(--danger); background: var(--canvas); }
-.app-shell .app-header .toolbar-btn.ant-btn.data-source-trigger:is([data-state=structure],[data-state=stale]):not(:disabled) {
-  background: color-mix(in srgb, var(--warn) 7%, var(--canvas)); color: var(--warn);
-}
-.app-shell .app-header .toolbar-btn.ant-btn.data-source-trigger[data-state=error]:not(:disabled) {
-  background: color-mix(in srgb, var(--danger) 6%, var(--canvas)); color: var(--danger);
-}
-.app-shell .app-header .more-menu.ant-btn .anticon { font-size: 19px; }
-
 .app-shell .pane-outline { background: var(--sidebar-bg); border-color: var(--hairline); }
 .app-shell .pane-outline .editor-tabs { background: color-mix(in srgb, var(--primary) 7%, transparent); border-radius: var(--card-radius); }
 .app-shell .pane-outline .editor-tab { border-radius: var(--radius-sm); }

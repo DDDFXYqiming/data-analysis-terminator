@@ -1,0 +1,153 @@
+/* A shared type scale and one selected state for navigation and actions. */
+.app-header {
+  --header-active: var(--selection);
+  --header-mark: none;
+  --header-pad: 10px;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 13px;
+  padding: 8px clamp(16px, 1.6vw, 28px);
+  min-height: 52px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-secondary);
+  font: 400 14px/1.4 var(--font-ui);
+  position: relative;
+  z-index: 20;
+}
+:root[data-skin=mist] .app-header {
+  --header-active: var(--surface);
+  --header-mark: inset 0 0 0 1px var(--sheet-stroke);
+}
+:root[data-skin=lake] .app-header {
+  --header-active: var(--surface-sunken);
+  --header-mark: 0 2px 5px color-mix(in srgb, var(--primary) 10%, transparent);
+}
+.app-header .brand {
+  display: inline-grid;
+  place-items: center;
+  color: var(--primary-deep);
+  height: 34px;
+  padding: 0;
+  margin-right: 4px;
+  flex: none;
+  background: none;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.app-header .brand .library-wordmark { width: 57px; }
+.nav-links, .header-document, .toolbar-actions, .toolbar-cluster {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
+}
+.nav-links, .toolbar-actions, .toolbar-cluster { flex: none; }
+.toolbar-actions { margin-left: auto; gap: 14px; }
+.nav-divider, .toolbar-separator {
+  height: 18px;
+  width: 1px;
+  background: var(--panel-edge);
+  flex: none;
+}
+.header-document { gap: 2px; }
+.app-header .profile-switch { min-width: 110px; max-width: min(28vw, 440px); flex: 0 1 auto; }
+.app-header :is(.nav-link, .toolbar-btn.ant-btn, .save-state, .profile-switch.ant-select) {
+  font: inherit;
+  letter-spacing: normal;
+  white-space: nowrap;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--header-pad);
+  gap: 7px;
+  background: transparent;
+  color: inherit;
+  border: 0;
+  box-shadow: none;
+  border-radius: var(--radius-sm);
+}
+.app-header :is(.nav-link, .toolbar-btn, .save-state) { flex: none; }
+.app-header .nav-link { position: relative; cursor: pointer; }
+.app-header .profile-switch :is(.ant-select-content, .ant-select-content-value, input) { font: inherit; color: inherit; }
+.app-header .profile-switch :is(.ant-select-suffix,.ant-select-arrow),
+.app-header .toolbar-btn .anticon-down { font-size: 11px; color: var(--ink-tertiary); }
+.app-header .toolbar-btn.ant-btn.more-menu { width: 32px; padding: 0; font-size: 18px; }
+.app-header .header-document .save-state { color: var(--ink-muted); padding-inline: 5px; }
+.app-header .save-state[role=status] { cursor: default; }
+.app-header .save-state .anticon-check { font-size: 14px; }
+.app-header .toolbar-btn.data-source-trigger { font-variant-numeric: tabular-nums; }
+.app-header .data-source-trigger [aria-live] > span { display: inline-block; }
+.app-header .chat-switch { position: relative; }
+.app-header .chat-busy-dot {
+  position: absolute;
+  right: 3px;
+  top: 6px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--primary);
+}
+.app-header :is(.nav-link, .toolbar-btn.ant-btn, button.save-state, .profile-switch.ant-select):not(:disabled,.ant-select-disabled):is(:hover,:focus-visible) {
+  color: var(--primary-deep);
+  background-color: var(--surface);
+}
+.app-header :is(.nav-link, .toolbar-btn.ant-btn, button.save-state, .profile-switch.ant-select):not(:disabled):is(.active,.is-active,.is-dirty,[aria-expanded=true],.ant-select-open,.ant-dropdown-open,.ant-popover-open) {
+  color: var(--primary-deep);
+  background: var(--header-active);
+  box-shadow: var(--header-mark);
+}
+.app-header :is(.toolbar-btn.ant-btn, .nav-link, .brand):disabled { opacity: .55; cursor: not-allowed; }
+.app-header .toolbar-btn.ant-btn:is(.is-error,[data-state=error]),
+.app-header .toolbar-btn .anticon-exclamation-circle { color: var(--danger); }
+:root[data-focus-modality=keyboard] .app-header button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion:no-preference) {
+  .app-header :is(.brand, .nav-link, .toolbar-btn.ant-btn, button.save-state, .profile-switch.ant-select) {
+    transition: color .15s var(--ease), background-color .18s var(--ease), box-shadow .18s var(--ease);
+  }
+  .app-header .brand .library-wordmark { transition: transform .2s var(--ease); }
+  .app-header .brand:not(:disabled):hover .library-wordmark { transform: translateY(-1px); }
+  .app-header .brand:hover { color: var(--primary); }
+  .app-header .nav-link::before {
+    content: "";
+    position: absolute;
+    height: 1px;
+    inset: auto var(--header-pad) 2px;
+    background: var(--sky-line);
+    transform: scaleX(0);
+  }
+  .app-header .nav-link:not(.active):is(:hover,:focus-visible)::before { transform: scaleX(1); }
+  .app-header :is(.anticon-down,.ant-select-suffix) { transition: rotate .2s var(--ease); }
+  .app-header .data-source-trigger.ant-dropdown-open .anticon-down,
+  .app-header .profile-switch.ant-select-open .ant-select-suffix { rotate: 180deg; }
+}
+@media (max-width: 1250px) {
+  .app-header { --header-pad: 8px; gap: 9px; padding-inline: 12px; }
+  .app-header .toolbar-actions { gap: 8px; }
+  .app-header .toolbar-cluster { gap: 2px; }
+  .app-header .brand { margin-right: 2px; }
+}
+@media (max-width: 1080px) {
+  .app-header { --header-pad: 6px; font-size: 13px; }
+  .app-header .profile-switch { min-width: 88px; }
+  .app-header:has(.save-action,.recent-result) { flex-wrap: wrap; }
+}
+@media (max-width: 840px) {
+  .app-header { flex-wrap: wrap; gap: 5px 9px; padding-block: 6px; }
+  .app-header .header-document { flex: 1; }
+  .app-header .profile-switch { max-width: none; }
+  .app-header .toolbar-actions { width: 100%; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
+  .app-header .toolbar-cluster { flex-wrap: wrap; }
+  .app-header .toolbar-separator { display: none; }
+}
+@media (max-width: 660px) {
+  .app-header .header-document { flex: 1 1 100%; }
+  .app-header .header-document .profile-switch { margin-right: auto; }
+  .app-header .nav-divider { display: none; }
+  .app-header .nav-links { margin-left: auto; }
+  .app-header .brand .library-wordmark { width: 48px; }
+  .app-header .toolbar-actions { justify-content: space-between; }
+}

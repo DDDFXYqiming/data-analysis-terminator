@@ -13,6 +13,7 @@ import "./motion.css";
 import "./workspace.css";
 import "./appearance.css";
 import "./interactions.css";
+import "./editorHeader.css";
 import { installGlassLight } from "./glassLight";
 
 import "@fontsource/sora/400.css";

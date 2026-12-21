@@ -1,33 +1,3 @@
-.app-header .profile-switch {
-  width: 240px;
-  min-width: 120px;
-  flex: 0 1 240px;
-}
-
-@media (max-width: 1240px) {
-  .app-header { gap: 8px; padding-inline: 14px; }
-  .app-header .profile-switch { flex-basis: 180px; }
-}
-
-@media (max-width: 1180px) {
-  .app-header .import-shortcut { display: none; }
-}
-
-@media (max-width: 1080px) {
-  .app-header { flex-wrap: wrap; height: auto; padding-block: 8px; }
-  .app-header .profile-switch { flex: 1 1 160px; }
-  .app-header .spacer { flex-basis: 100%; height: 0; }
-}
-
-.app-header .save-all[hidden] {
-  display: inline-flex;
-  visibility: hidden;
-}
-
-.app-header .template-switch {
-  flex-shrink: 0;
-}
-
 .app-body[data-read-edge] .pane-center {
   padding-right: calc(var(--canvas-inset) + var(--right-pane-w, 44px));
 }
@@ -196,7 +166,7 @@
 .ledger-sheet-summary span { color: var(--ink-secondary); }
 
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-template-transition] {
+  :root:is([data-template-transition], [data-workspace-transition]) {
     view-transition-name: none;
     --sweep-axis: to bottom left;
     --sweep-time: 480ms;
@@ -204,12 +174,13 @@
     --sweep-direction: normal;
   }
 
-  :root[data-template-transition="exit"] {
+  :root:is([data-template-transition="exit"], [data-workspace-transition="exit"]) {
     --sweep-axis: to top right;
     --sweep-time: 400ms;
     --sweep-direction: reverse;
   }
 
+  :root[data-workspace-transition]:not([data-motion-live]) .app-shell,
   :root[data-template-transition]:not([data-motion-live]) .app-body {
     view-transition-name: report-workspace;
   }
@@ -225,21 +196,15 @@
     animation-delay: calc(var(--sweep-time) * var(--sweep-offset, 0));
   }
 
-  .app-header .save-all {
-    transition: opacity 150ms var(--ease), visibility 150ms;
-  }
-
-  .app-header .save-all[hidden] { opacity: 0; }
-
-  :root[data-template-transition]::view-transition {
+  :root:is([data-template-transition], [data-workspace-transition])::view-transition {
     pointer-events: none;
   }
 
-  :root[data-template-transition]::view-transition-group(report-workspace) {
+  :root:is([data-template-transition], [data-workspace-transition])::view-transition-group(report-workspace) {
     animation: none;
   }
 
-  :root[data-template-transition]::view-transition-image-pair(report-workspace) {
+  :root:is([data-template-transition], [data-workspace-transition])::view-transition-image-pair(report-workspace) {
     isolation: isolate;
     background: linear-gradient(var(--sweep-axis), transparent 43%, color-mix(in srgb, var(--primary) 13%, transparent), transparent 57%) no-repeat;
     background-size: 250% 250%;
@@ -247,7 +212,7 @@
     animation-delay: calc(var(--sweep-time) * var(--sweep-offset, 0));
   }
 
-  :root[data-template-transition]::view-transition-old(report-workspace) {
+  :root:is([data-template-transition], [data-workspace-transition])::view-transition-old(report-workspace) {
     mix-blend-mode: normal;
     mask-image: linear-gradient(var(--sweep-axis), transparent 43%, black 57%);
     mask-size: 250% 250%;

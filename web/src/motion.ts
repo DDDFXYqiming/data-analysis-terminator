@@ -6,7 +6,7 @@ export const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: r
 
 export function animate(node: Element | null, frames: Keyframe[], duration = panelTime, id = "dat-local", localFeedback = false) {
   if (!node || !node.animate || reducedMotion() ||
-      (!localFeedback && document.documentElement.hasAttribute("data-template-transition"))) return;
+      (!localFeedback && document.documentElement.matches("[data-template-transition], [data-workspace-transition]"))) return;
   node.getAnimations().find(a => a.id === id)?.cancel();
   return node.animate(frames, { id, duration, easing: ease });
 }

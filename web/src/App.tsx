@@ -5,7 +5,6 @@ import RecoveryConflictModal from "./components/RecoveryConflictModal";
 import { useRecovery, type Changes, type RecoveryDraft } from "./editorRecovery";
 import { Popover } from "antd";
 import "./recovery.css";
-import { ScrollCue } from "./components/ScrollCue";
 import { confirmAction, execute, prepare, reject, OperationRecovery, type Approval } from "./operations";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { useChat } from "./chat/useChat";
@@ -32,7 +31,7 @@ import PaneSplitter from "./components/PaneSplitter";
 import { RightPanelEmpty } from "./components/RightPanel";
 import { paneLayout } from "./paneLayout";
 import { AppstoreOutlined, ExportOutlined, FileTextOutlined } from "@ant-design/icons";
-import { switchPane, switchTemplateMode } from "./switchTemplateMode";
+import { switchPane, switchTemplateMode, switchWorkspace } from "./switchTemplateMode";
 import { reducedMotion, useWorkspaceMotion } from "./motion";
 import { usePaneWidth } from "./usePaneWidth";
 import type { RightPanelTab } from "./components/RightPanel";
@@ -72,9 +71,7 @@ import {
   EyeOutlined,
   ExclamationCircleOutlined,
   HistoryOutlined,
-  PlayCircleOutlined,
   ReloadOutlined,
-  SaveOutlined,
   DownOutlined,
   EllipsisOutlined,
   SettingOutlined,
@@ -105,7 +102,9 @@ import {
   type DraftOp,
 } from "./api";
 import FirstReport from "./components/FirstReport";
-import ReportsHome, { recordVisit } from "./components/ReportsHome";
+import { Wordmark } from "./components/ReportArt";
+import ReportsHome from "./components/ReportsHome";
+import { firstExample, recordVisit } from "./reportShelf";
 import RenameProfileModal from "./components/RenameProfileModal";
 import NewProfileModal from "./components/NewProfileModal";
 import ProfileImportModal from "./components/ProfileImportModal";
@@ -180,6 +179,8 @@ function App() {
   const [outputSettingsSignal, setOutputSettingsSignal] = useState(0);
   const [runDetail, setRunDetail] = useState<ProfileDetail | null>(null);
   const [view, setView] = useState<"editor" | "catalog">("editor");
+  const workspace = home ? "home" : view;
+  const [awaitingExample, setAwaitingExample] = useState(false);
   const [reference, setReference] = useState("auto");
   useEffect(() => {
     if (!home && profile && preview?.profile === profile) recordVisit(profile, "open");
@@ -309,7 +310,7 @@ function App() {
   const [metricModule, setMetricModule] = useState<string | null>(null);
   const [batchProfile,setBatchProfile]=useState("");
   const [editingMetric, setEditingMetric] = useState<string | null>(null);
-  const { modules, status: moduleStatus, retry: retryModules } = useModuleCatalog(
+  const { modules, status: moduleStatus, retry: retryModules, preload: preloadModules } = useModuleCatalog(
     !home && (editorTab === "ledgers" || view === "catalog" || layout.right === "picker" || layout.chatOpen ||
       Boolean(planReview?.open) || metricModule !== null),
   );
@@ -798,7 +799,7 @@ function App() {
   const importOpen = !!importDialog;
   const setImportOpen = (open: boolean, file?: File) => setImportDialog(open ? { file } : null);
 
-  const [headerMenu, setHeaderMenu] = useState<"profile" | "more" | null>(null);
+  const [headerMenuOpen, setHeaderMenuOpen] = useState(false);
   const profileMenu = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const profileTitle = profiles.find((p) => p.name === profile)?.description || preview?.title || profile;
   const [renameTitle, setRenameTitle] = useState<string>();
@@ -895,7 +896,7 @@ function App() {
     ...section, blocks: blocksOf(section),
   })), [flatSections, blocksOf]);
 
-  const locateMetricUse = (section: Section, index: number) => {
+  const locateMetricUse = (section: Section, index: number) => switchWorkspace(workspace, "editor", () => {
     setView("editor");
     setEditorTab("body");
     setOverviewSelection(undefined);
@@ -906,7 +907,7 @@ function App() {
       else if (section.blocks[index]) scrollRef.current?.querySelector<HTMLElement>(`[data-sort-id="${blockId(section.blocks[index])}"]`)
         ?.scrollIntoView({block:"nearest", behavior:reducedMotion() ? "instant" : "smooth"});
     });
-  };
+  });
   const metricImpact = editingMetric ? collectMetricUses(editingMetric,metricDefs,catalogSections) : undefined;
 
   const hasContent = catalogSections.some(sec => sec.blocks.length > 0);
@@ -992,10 +993,13 @@ function App() {
     if (starter && !chat.draft.current.text.trim()) {
       setChatDraftSeed(current => ({ text: starter, nonce: current.nonce + 1 }));
     }
-    setReference(value);
-    setView("editor");
-    setEditorTab("body");
-    showPane("chat");
+    switchWorkspace(workspace, "editor", () => {
+      setReference(value);
+      setHome(false);
+      setView("editor");
+      setEditorTab("body");
+      showPane("chat");
+    });
   };
 
   const continuePlan = () => {
@@ -1018,7 +1022,7 @@ function App() {
     if (!profile || designFromHome.current) {
       if (!profile) closeChat();
       designFromHome.current = false;
-      setHome(true);
+      switchWorkspace(workspace, "home", () => setHome(true));
       route("");
     }
   };
@@ -1439,13 +1443,25 @@ function App() {
     leaveDraft();
     return true;
   };
+  const homeDisabled = editingBusy || refreshing || trialBusy || loading || running;
   const goHome = () => {
-    if (editingBusy) return;
+    if (homeDisabled) return;
+    setAwaitingExample(false);
     if (changedTabs.length && !keepDraft()) return;
-    setManual(false);
-    setHome(true);
-    route("");
-    source.retryList();
+    void switchWorkspace(workspace, "home", () => {
+      setManual(false);
+      setHome(true);
+      route("");
+    }).then(source.retryList);
+  };
+  const goCatalog = (target = "") => {
+    setAwaitingExample(false);
+    preloadModules();
+    switchWorkspace(workspace, "catalog", () => {
+      setCatalogTarget(target);
+      setView("catalog");
+      setHome(false);
+    });
   };
   const discard = () => Modal.confirm({
     title: "放弃未保存的修改？",
@@ -1493,7 +1509,7 @@ function App() {
       onAnimationEnd={event => { if (event.animationName === "dat-saved") setSaveReceipt(false); }}>
       {recovery.state === "pending" || recovery.state === "loading" ? <LoadingOutlined />
         : ["conflict", "failed"].includes(recovery.state) ? <ExclamationCircleOutlined /> : <CheckOutlined />}
-      {statusText}
+      <span className={statusText === "已保存" ? "sr-only" : undefined}>{statusText}</span>
     </span>
   ) : <Popover arrow={false} trigger="click" placement="bottomRight" content={<div className="draft-info">
     <strong>{statusText}</strong>
@@ -1513,14 +1529,16 @@ function App() {
   const changeProfile = (next: string) => {
     if (editingBusy || refreshing || regrouping || trialBusy) return;
     if (next === profile) {
-      setManual(false);
-      hideDraft(false);
-      setHome(false);
-      setView("editor");
-      route(profile);
+      switchWorkspace(workspace, "editor", () => {
+        setManual(false);
+        hideDraft(false);
+        setHome(false);
+        setView("editor");
+        route(profile);
+      });
       return;
     }
-    const switchToProfile = () => openProfile(next);
+    const switchToProfile = () => switchWorkspace(workspace, "editor", () => openProfile(next));
     if (!reviewing && (!changedTabs.length || recovery.safe) && !ledgerProposal && !pendingChanges.length && !chatBusy) {
       switchToProfile();
       return;
@@ -1535,114 +1553,139 @@ function App() {
     });
   };
 
+  const goEditor = () => {
+    if (workspace === "editor") return;
+    if (profile) {
+      switchWorkspace(workspace, "editor", () => {
+        setView("editor");
+        route(profile);
+      });
+      return;
+    }
+    if (source.listStatus === "loading") {
+      setAwaitingExample(true);
+      return;
+    }
+    const sample = firstExample(profiles, shelf.current.search);
+    if (sample) changeProfile(sample);
+    else if (source.listStatus === "error") {
+      source.retryList();
+      message.warning("报告列表读取失败，正在重新读取。");
+    } else message.info("暂无示例报告，请先选择一份报告。");
+  };
+  useEffect(() => {
+    if (!awaitingExample || source.listStatus === "loading") return;
+    setAwaitingExample(false);
+    if (workspace === "catalog" && !profile) goEditor();
+  }, [awaitingExample, source.listStatus, workspace, profile]);
+
   return (
     <NumberDisplayContext.Provider value={preview?.numberDisplay ?? undefined}>
     <div className="app-shell" data-mode={manual ? "edit" : "read"} inert={regrouping}>
-      {home && (
-        <ReportsHome memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
+      <React.Activity mode={home ? "visible" : "hidden"}>
+        <ReportsHome visible={home} memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
           unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
           onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
           onImport={() => setProfileImportOpen(true)}
-          onCatalog={() => { setCatalogTarget(""); setView("catalog"); setHome(false); }}
+          onCatalog={() => goCatalog()} onCatalogIntent={preloadModules}
           onSettings={() => setSettingsOpen(true)}
           onDesign={() => {
             if (chatBusy) { message.info("请先等本轮对话结束"); return; }
             designFromHome.current = true;
-            setHome(false); setView("editor"); route(profile); continuePlan();
+            route(profile); continuePlan();
           }} />
-      )}
+      </React.Activity>
       <div style={{ display: home ? "none" : "contents" }}>
-      <div className="app-header">
-        <div className="brand">DAT</div>
-
-        <nav className="nav-links">
-          <button className="nav-link" disabled={editingBusy || refreshing || trialBusy || loading || running}
-            onClick={goHome}>我的报告</button>
+      <header className="app-header">
+        <button type="button" className="brand" aria-label="DAT 首页" disabled={homeDisabled} onClick={goHome}>
+          <Wordmark />
+        </button>
+        <nav className="nav-links" aria-label="工作区">
+          <button className="nav-link" disabled={homeDisabled} onClick={goHome}>我的报告</button>
           <button
+            aria-current={view === "editor" ? "page" : undefined}
             className={"nav-link" + (view === "editor" ? " active" : "")}
-            onClick={() => profile ? setView("editor") : goHome()}
+            onClick={goEditor} aria-busy={awaitingExample}
           >
             编辑器
           </button>
           <button
+            aria-current={view === "catalog" ? "page" : undefined}
             className={"nav-link" + (view === "catalog" ? " active" : "")}
-            onClick={() => {setCatalogTarget("");setView("catalog")}}
+            onPointerEnter={preloadModules} onFocus={preloadModules} onClick={() => goCatalog()}
           >
             模块库
           </button>
         </nav>
 
-        <span className="nav-divider" />
-
-        <Select
-          variant="borderless"
-          value={profile}
-          className="profile-switch"
-          aria-label="查找方案"
-          classNames={{ popup: { root: "profile-list" } }}
-          popupMatchSelectWidth={354}
-          virtual={false}
-          listHeight={324}
-          optionRender={({ data }) => <span className="profile-choice">
-            <FileTextOutlined />
-            <span>{data.value.startsWith("mock_") ? data.title.replace(/（虚构）$/, "") : data.title}</span>
-            {data.value === profile && <CheckOutlined />}
-          </span>}
-          menuItemSelectedIcon={null}
-          showSearch={{ optionFilterProp: "label" }}
-          notFoundContent="未找到匹配的方案"
-          options={profiles.map(({ name, description }) => ({
-            value: name, title: description || name, label: description && description !== name ? `${description}（${name}）` : name,
-          }))}
-          labelRender={({ value }) => profiles.find(p => p.name === value)?.description || String(value ?? "")}
-          disabled={editingBusy || refreshing || regrouping || trialBusy}
-          onChange={changeProfile}
-        />
-        <Dropdown trigger={["click"]} open={headerMenu === "profile"}
-          onOpenChange={open => setHeaderMenu(current => open ? "profile" : current === "profile" ? null : current)} menu={{ items: [
-          { key: "design", label: reviewing ? "继续设计待审报告" : "AI 设计新报告", icon: <MessageOutlined />,
-            disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
-          { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
-            disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
-          { key: "import", label: "导入已有方案", icon: <PlusSquareOutlined />,
-            disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: () => setProfileImportOpen(true) },
-          { key: "source-info", label: "查看数据来源与范围", icon: <DatabaseOutlined />,
-            disabled: !profile || loading, onClick: () => setSourceInfoProfile(profile) },
-          { key: "rename", label: "修改方案显示名", icon: <EditOutlined />,
-            disabled: !profile || editingBusy || refreshing || loading, onClick: () => setRenameTitle(profileTitle) },
-          ...(manual || view === "catalog" ? [{ type: "divider" as const },
-          { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
-            disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
-        ] }}>
-          <Button ref={profileMenu} type="text" className="toolbar-btn header-menu" size="small" aria-haspopup="menu" aria-expanded={headerMenu === "profile"}>方案</Button>
-        </Dropdown>
-        <Dropdown trigger={["click"]} open={headerMenu === "more"}
-          onOpenChange={open => setHeaderMenu(current => open ? "more" : current === "more" ? null : current)} menu={{ items: [
-          ...(!manual && bodyView ? [{ key: "focus", label: focusMode ? "退出沉浸阅读" : "沉浸阅读",
-            icon: focusMode ? <FullscreenExitOutlined /> : <FullscreenOutlined />, onClick: () => setImmersive(!focusMode) }] : []),
-          { key: "refresh", label: "重新取数", icon: <ReloadOutlined />,
-            title: "重新取数，保留未保存的编辑，不生成报告文件",
-            disabled: !bodyView || refreshing || !refreshPreview, onClick: () => refreshPreview?.() },
-          { type: "divider" },
-          { key: "back", icon: <UndoOutlined />, label: "撤销", extra: "Ctrl+Z", title: nextUndo?.summary,
-            disabled: !bodyView || !canUndo || editingBusy, onClick: undo },
-          { key: "forward", icon: <RedoOutlined />, label: "重做", extra: "Ctrl+Shift+Z", title: nextRedo?.summary,
-            disabled: !bodyView || !canRedo || editingBusy, onClick: redo },
-          { type: "divider" },
-          { key: "business-rules", label: "业务规则", icon: <SettingOutlined />,
-            disabled: !profile || loading || editingBusy || lockedDraft, onClick: () => {setRuleSeed(undefined);setRuleProfile(profile);} },
-          { key: "metric-scope", label: "核对和切换统计口径", icon: <FileSearchOutlined />,
-            disabled: !profile || loading || ledgerMoveBlocked,
-            onClick: () => openMetricScopes(profile) },
-          { key: "latest", label: "查看上次成品", icon: <EyeOutlined />,
-            disabled: loading || !profile, onClick: () => showArtifact(null) },
-          { key: "history", label: "历史报告", icon: <HistoryOutlined />,
-            disabled: loading || !profile, onClick: () => setHistoryOpen(true) },
-        ] }}>
-          <Button type="text" className="toolbar-btn header-menu more-menu" size="small" disabled={loading} aria-haspopup="menu" aria-expanded={headerMenu === "more"} title="更多" aria-label="更多" icon={<EllipsisOutlined />} />
-        </Dropdown>
-        <div className="spacer" />
-        <div className="toolbar-actions">
+        <span className="nav-divider" aria-hidden="true" />
+        <div className="header-document">
+          <Select
+            variant="borderless"
+            value={profile || undefined}
+            placeholder="选择报告"
+            className="profile-switch"
+            aria-label="切换报告"
+            classNames={{ popup: { root: "profile-list" } }}
+            popupMatchSelectWidth={354}
+            virtual={false}
+            listHeight={324}
+            optionRender={({ data }) => <span className="profile-choice">
+              <FileTextOutlined />
+              <span>{data.value.startsWith("mock_") ? data.title.replace(/（虚构）$/, "") : data.title}</span>
+              {data.value === profile && <CheckOutlined />}
+            </span>}
+            menuItemSelectedIcon={null}
+            showSearch={{ optionFilterProp: "label" }}
+            notFoundContent="未找到匹配的方案"
+            options={profiles.map(({ name, description }) => ({
+              value: name, title: description || name, label: description && description !== name ? `${description}（${name}）` : name,
+            }))}
+            labelRender={() => profileTitle}
+            disabled={editingBusy || refreshing || regrouping || trialBusy}
+            onChange={changeProfile}
+          />
+          {view === "editor" && profile && !editingBusy && saveState}
+          <Dropdown trigger={["click"]} open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}
+            classNames={{ root: "document-menu" }} menu={{ items: [
+            { key: "design", label: reviewing ? "继续设计待审报告" : "AI 设计新报告", icon: <MessageOutlined />,
+              disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
+            { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
+              disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
+            { key: "import", label: "导入已有方案", icon: <PlusSquareOutlined />,
+              disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: () => setProfileImportOpen(true) },
+            { key: "rename", label: "修改方案显示名", icon: <EditOutlined />,
+              disabled: !profile || editingBusy || refreshing || loading, onClick: () => setRenameTitle(profileTitle) },
+            ...(manual || view === "catalog" ? [{ type: "divider" as const },
+            { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
+              disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
+            { type: "divider" },
+            ...(!manual && bodyView ? [{ key: "focus", label: focusMode ? "退出沉浸阅读" : "沉浸阅读",
+              icon: focusMode ? <FullscreenExitOutlined /> : <FullscreenOutlined />, onClick: () => setImmersive(!focusMode) }] : []),
+            { key: "refresh", label: "重新取数", icon: <ReloadOutlined />,
+              title: "重新取数，保留未保存的编辑，不生成报告文件",
+              disabled: !bodyView || refreshing || !refreshPreview, onClick: () => refreshPreview?.() },
+            { type: "divider" },
+            { key: "back", icon: <UndoOutlined />, label: "撤销", extra: "Ctrl+Z", title: nextUndo?.summary,
+              disabled: !bodyView || !canUndo || editingBusy, onClick: undo },
+            { key: "forward", icon: <RedoOutlined />, label: "重做", extra: "Ctrl+Shift+Z", title: nextRedo?.summary,
+              disabled: !bodyView || !canRedo || editingBusy, onClick: redo },
+            { type: "divider" },
+            { key: "business-rules", label: "业务规则", icon: <SettingOutlined />,
+              disabled: !profile || loading || editingBusy || lockedDraft, onClick: () => {setRuleSeed(undefined);setRuleProfile(profile);} },
+            { key: "metric-scope", label: "核对和切换统计口径", icon: <FileSearchOutlined />,
+              disabled: !profile || loading || ledgerMoveBlocked,
+              onClick: () => openMetricScopes(profile) },
+            { key: "latest", label: "查看上次成品", icon: <EyeOutlined />,
+              disabled: loading || !profile, onClick: () => showArtifact(null) },
+            { key: "history", label: "历史报告", icon: <HistoryOutlined />,
+              disabled: loading || !profile, onClick: () => setHistoryOpen(true) },
+          ] }}>
+            <Button ref={profileMenu} type="text" className="toolbar-btn header-menu more-menu" size="small"
+              disabled={loading} aria-haspopup="menu" aria-expanded={headerMenuOpen} aria-label="方案与更多操作" icon={<EllipsisOutlined />} />
+          </Dropdown>
+        </div>
+        {(view === "editor" || profile) && <div className="toolbar-actions">
           <div className="toolbar-cluster">
             <Dropdown
               trigger={["click"]}
@@ -1703,13 +1746,13 @@ function App() {
                 aria-description={dataTitle} aria-label={`数据来源 · ${dataLabel}`}
                 data-state={refreshing ? "loading" : previewError || previewMode === "fallback" ? "error" :
                   previewMode === "mock" ? "mock" : previewStale ? "stale" : samplePage || mixed ? "example" : previewMode}
-                icon={refreshing ? <LoadingOutlined /> : previewError || previewStale ? <ExclamationCircleOutlined /> : previewMode === "mock" ? <EyeOutlined /> : <DatabaseOutlined />}>
+                icon={refreshing ? <LoadingOutlined /> : previewError || previewStale ? <ExclamationCircleOutlined /> : undefined}>
                 <span aria-live="polite"><span key={dataLabel}>{dataLabel}</span></span> <DownOutlined />
               </Button>
             </Dropdown>
             {focusMode && <Button className="toolbar-btn is-active" icon={<FullscreenExitOutlined />}
               onClick={() => setImmersive(false)}>退出沉浸</Button>}
-            <Button className="toolbar-btn" size="small" icon={<PlayCircleOutlined />}
+            <Button className="toolbar-btn report-run" size="small"
               disabled={!profile || running || editingBusy || loading || refreshing || regrouping}
               onClick={handleRun}>{returnToDelivery ? "返回交付检查" : "生成报告"}</Button>
             {runJob?.status === "done" && <Tooltip title={`上次生成 ${runJob.outputs.length} 个文件 · 回看结果`}>
@@ -1717,37 +1760,34 @@ function App() {
                 icon={<HistoryOutlined />} onClick={reopenRun}>{runJob.outputs.length}</Button>
             </Tooltip>}
           </div>
-          <span className="toolbar-separator" aria-hidden="true" />
-          <div className="toolbar-cluster">
-            {view === "editor" && profile && !editingBusy && saveState}
-            {view === "editor" && !!changedTabs.length && !editingBusy &&
-              <Button size="small" type="text" disabled={pendingReview} onClick={discard}>放弃修改</Button>}
-            {view === "editor" && (editingBusy || saveFailed || changedTabs.length ? (
+          {view === "editor" && <span className="toolbar-separator" aria-hidden="true" />}
+          {view === "editor" && <div className="toolbar-cluster">
+            {!!changedTabs.length && !editingBusy &&
+              <Button className="toolbar-btn" size="small" type="text" disabled={pendingReview} onClick={discard}>放弃修改</Button>}
+            {editingBusy || saveFailed || changedTabs.length ? (
               <Tooltip title={saveBlocked || saveTitle}>
                 <Button ref={saveButton}
                   className={`toolbar-btn save-action ${editingBusy ? "is-saving" : saveFailed ? "is-error" : "is-dirty"}`}
                   size="small" disabled={!!saveBlocked}
-                  icon={editingBusy ? <LoadingOutlined /> : saveFailed ? <ExclamationCircleOutlined /> : <SaveOutlined />}
+                  icon={editingBusy ? <LoadingOutlined /> : saveFailed ? <ExclamationCircleOutlined /> : undefined}
                   onClick={() => void saveCurrent()}>
                   {saveLabel}
                 </Button>
               </Tooltip>
-            ) : null)}
-            {view === "editor" && <>
-              <Button className={`toolbar-btn template-switch${manual ? " is-active" : ""}`} size="small"
-                aria-pressed={manual} disabled={editingBusy || loading || (lockedDraft && !parked)} onClick={toggleTemplate}>
-                {manual ? "完成编辑" : "编辑模板"}
-              </Button>
-              <Button ref={chatButton} className={`toolbar-btn chat-switch${layout.chatOpen ? " is-active" : ""}`} size="small"
-                aria-expanded={layout.chatOpen} icon={<MessageOutlined />}
-                onKeyDown={e => { if (e.key === "Escape" && layout.chatOpen) closeChat(); }}
-                onClick={() => layout.chatOpen ? closeChat() : showPane("chat")}>
-                AI 对话{chatBusy && <span className="chat-busy-dot" aria-hidden="true" />}
-              </Button>
-            </>}
-          </div>
-        </div>
-      </div>
+            ) : null}
+            <Button className={`toolbar-btn template-switch${manual ? " is-active" : ""}`} size="small"
+              aria-pressed={manual} disabled={editingBusy || loading || (lockedDraft && !parked)} onClick={toggleTemplate}>
+              {manual ? "完成编辑" : "编辑模板"}
+            </Button>
+            <Button ref={chatButton} className={`toolbar-btn chat-switch${layout.chatOpen ? " is-active" : ""}`} size="small"
+              aria-expanded={layout.chatOpen}
+              onKeyDown={e => { if (e.key === "Escape" && layout.chatOpen) closeChat(); }}
+              onClick={() => layout.chatOpen ? closeChat() : showPane("chat")}>
+              AI 对话{chatBusy && <span className="chat-busy-dot" aria-hidden="true" />}
+            </Button>
+          </div>}
+        </div>}
+      </header>
       <Modal open={finishOpen} title="如何处理本次修改？" width={500}
         onCancel={() => setFinishOpen(false)} footer={<div className="draft-actions">
           <Button type="text" danger disabled={pendingReview || editingBusy}
@@ -1892,7 +1932,7 @@ function App() {
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
-        <div className="pane-center" ref={scrollRef} data-scroll-x={bodyView && scrollX ? "" : undefined} role="region" tabIndex={0} aria-label="报告工作区">
+        <div className="pane-center" ref={scrollRef} data-report-canvas={bodyView ? "" : undefined} data-scroll-x={bodyView && scrollX ? "" : undefined} role="region" tabIndex={0} aria-label="报告工作区">
           {!layout.chatOpen && !chatBusy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
             <div className="plan-banner" role="status">
               <b>有未完成的对话任务</b>
@@ -2141,8 +2181,6 @@ function App() {
           )}
         </div>
 
-        {bodyView && !home && !scrollX && <ScrollCue target={scrollRef} fade={false} />}
-
         {bodyView && paneWidth.dockFits && !loading && (
           <CanvasZoom zoom={effectiveZoom} fitting={canvasZoom === "fit"} onChange={setCanvasZoom} />
         )}
@@ -2225,7 +2263,7 @@ function App() {
                 const previous=previousEvidence.current;
                 if(previous?.session.profile===profile)setReadingEvidence(previous);
               } : reference.startsWith("module:") ? () => {
-                setCatalogTarget(reference.slice(7)); setView("catalog");
+                goCatalog(reference.slice(7));
               } : reference.startsWith("section:") ? () => {
                 setEditorTab("body");
                 dispatch({type:"section",id:reference.slice(8)});

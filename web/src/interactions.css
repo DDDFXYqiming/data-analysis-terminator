@@ -67,20 +67,6 @@ body .profile-list .ant-select-item-option { padding: 0 9px; height: 36px; displ
 .profile-list .ant-select-item-option-selected .profile-choice, .profile-choice .anticon-check { color: var(--primary-deep); }
 body .profile-list .ant-select-item-option-active:not(.ant-select-item-option-selected) { background: var(--surface-sunken); }
 body .profile-list .ant-select-item-option-selected { box-shadow: none; }
-.app-shell .app-header .save-state[role=status] { cursor: default; }
-.app-shell .app-header .nav-link { position: relative; font-weight: 500; }
-.app-shell .app-header .nav-link.active { font-weight: 500; }
-.app-shell .app-header .nav-link:not(.active):is(:hover,:focus-visible) { color: var(--primary-deep); }
-.app-shell .app-header .nav-link:not(.active)::before {
-  content: "";
-  position: absolute;
-  height: 2px;
-  inset: auto 12px 1px;
-  background: var(--sky-line);
-  border-radius: 1px;
-  transform: scaleX(0);
-}
-.app-shell .app-header .nav-link:not(.active):is(:hover,:focus-visible)::before { transform: scaleX(1); }
 .app-shell .right-panel[data-free] .inspector-head, .app-shell .right-panel[data-free] .right-panel-footer {
   background: transparent;
   border: none;
@@ -130,8 +116,6 @@ body .profile-list .ant-select-item-option-selected { box-shadow: none; }
       background-color .18s, color .18s, box-shadow .22s var(--ease);
   }
   .app-shell :is(.toolbar-btn,.zoom-dock button,.block-tools button,.right-panel-actions button,.add-block-row button):not(:disabled):is(:hover,:focus-visible) .anticon { scale: 1.12; }
-  .app-shell .profile-switch .ant-select-arrow { transition: rotate .2s var(--ease); }
-  .app-shell .profile-switch.ant-select-open .ant-select-arrow { rotate: 180deg; }
   .app-shell .add-block-row .add-btn:hover .anticon { transform: rotate(90deg); }
   .profile-list .ant-select-item-option-active .profile-choice > .anticon:first-child { translate: 2px 0; }
   .app-shell .right-panel[data-free] .panel-grip:hover::before { scale: 1.3 1; }

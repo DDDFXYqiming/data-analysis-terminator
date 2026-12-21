@@ -84,12 +84,6 @@
   transform: rotate(-90deg);
 }
 
-.app-header .toolbar-cluster .save-action,
-.app-header .toolbar-cluster .save-state {
-  width: 100px;
-  flex-shrink: 0;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .outline-branch {
     transition: grid-template-rows 250ms var(--ease), opacity 150ms var(--ease);
@@ -253,11 +247,6 @@
     overflow: clip;
   }
 
-  :root[data-shared-transition="report"] .report-card[data-motion-origin] strong,
-  :root[data-shared-transition="report"] .profile-switch {
-    view-transition-name: dat-report-title;
-  }
-
   :root[data-shared-transition="module"] .catalog-card[data-motion-origin] {
     view-transition-name: dat-module;
   }
@@ -272,11 +261,7 @@
     object-position: left top;
   }
 
-  :root[data-shared-transition]::view-transition-old(dat-report-title),
-  :root[data-shared-transition]::view-transition-new(dat-report-title) {
-    object-fit: none;
-    object-position: left center;
-  }
+
 }
 
 @media (prefers-reduced-motion: reduce) {
