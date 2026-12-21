@@ -443,7 +443,7 @@ class Review:
                     pair.update(source_version=self.version, anchor_row=lp, candidate_row=rp)
                 pairs.append(pair)
         incomplete = bool(limited or self.unlocated)
-        dimensions_total = 0
+        dimensions_total = None
         if self.spool and rules.summarize and not incomplete:
             dimensions_total, entries = self.spool.dimensions()
             for province, theme, month, *measurements in entries:
@@ -540,7 +540,7 @@ class Review:
             summaries.clear()
         return self._output(pairs, summaries, incomplete)
 
-    def _output(self, pairs, summaries, incomplete, partitions=None, *, limited=0, dimensions_total=0):
+    def _output(self, pairs, summaries, incomplete, partitions=None, *, limited=0, dimensions_total=None):
         counts, rules = self.counts, self.rules
         counts["display_omitted"] = counts["candidate_pairs"] - len(pairs)
         window = "逐月" if rules.month else "当前范围内合并账期"
@@ -575,7 +575,8 @@ class Review:
         if self.spool:
             total_partitions = self.spool.partitions_count
             partition_gap = total_partitions - len(partitions)
-            dimension_gap = dimensions_total - len(summaries)
+            if dimensions_total is not None:
+                dimension_gap = dimensions_total - len(summaries)
             total.update(self.spool.metrics(), uncomputed_texts=counts["compared"] - counts["completed_texts"],
                          partitions_total=total_partitions, partitions_completed=total_partitions-limited,
                          partition_offset=rules.partition_offset, partition_returned=len(partitions),

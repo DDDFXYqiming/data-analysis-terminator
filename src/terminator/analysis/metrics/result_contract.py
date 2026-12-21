@@ -353,6 +353,7 @@ def describe(module, params=None, result=None):
                 fields.update(dict.fromkeys(BUDGET_FIELDS, column("integer")))
             if params.get(SPILL):
                 fields.update(dict.fromkeys(SPILL_FIELDS, column("integer")))
+                fields["dimension_rows_total"] = column("integer", nullable=True)
             scalars.update({f"similar_review.{key}": value for key, value in fields.items()})
             rowsets["similar_review_summary"] = {**fields, **dict.fromkeys(("status", "window", "note"), label)}
             group = column("string", nullable=True, group=True)

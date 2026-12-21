@@ -791,3 +791,82 @@ def test_published_original_large_examples(monkeypatch):
         assert meta["status"] == "ok" and meta["partitions_completed"] == 50_001
         assert meta["candidate_pairs"] == appended and res["similar_partition_rows"][0]["candidate_pairs"] == appended
         assert res["similar_dimension_rows"][0]["candidate_pairs"] == appended
+
+
+def test_formal_xlsx_distinguishes_unknown_dimension_total_from_zero_rows(tmp_path, monkeypatch):
+    import csv
+    import importlib
+    import shutil
+    from io import BytesIO
+    from pathlib import Path
+    from time import monotonic, sleep
+    from urllib.parse import quote
+
+    from fastapi.testclient import TestClient
+    from openpyxl import load_workbook
+
+    from terminator.api.profiles_io import write_profile
+    from terminator.config.profile import read_profile
+    from terminator.data import dataset
+
+    api = importlib.import_module("terminator.api.app")
+    profile = tmp_path / "profiles" / "synthetic_dimension_total"
+    template = Path(__file__).resolve().parents[1] / "profiles" / "monthly_similar_sample"
+    shutil.copytree(template, profile)
+    cfg = read_profile(str(profile))
+    data = {**cfg["data"], "dataset_id": dataset.new_id()}
+    params = {**cfg["metrics"]["metrics"][0], similarity.MODE: False, similarity.SUMMARY: True,
+              similarity.BUDGETED: True, similarity.SPILL: True, similarity.ONLY: True, similarity.PARTITION_LIMIT: 0,
+              similarity.METHOD: similarity.ADJACENT, similarity.MIN_LENGTH: 10, similarity.MAX_LENGTH: 32}
+    definitions = [{**params, "id": name, similarity.WORK: work}
+                   for name, work in (("limited", 1000), ("full", 2000))]
+    report = {**cfg["report"], "outputs": {"markdown": [{"filename": "dimension-total.md", "key": "md"}]}}
+    report["chapters"][0]["sections"][0]["metrics"] = ["limited", "full"]
+    keys = ("status", "dimension_rows_total", "dimension_rows_returned", "partition_returned", "partitions_completed")
+    render = {"ledger_filename": "dimension-total.xlsx", "ledgers": {
+        metric["id"]: {"metric": metric["id"], "sheets": [{
+            "sheet_name": metric["id"], "rows": "similar_review_summary", "strict_row_source": True,
+            "columns": [{"key": k, "label": k} for k in keys],
+        }]} for metric in definitions
+    }}
+    write_profile(profile, {"data": data, "metrics": {"metrics": definitions}, "report": report, "render": render})
+    seed = tmp_path / "two-regions.csv"
+    with seed.open("w", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(data["required_fields"])
+        for i, province in enumerate(("North", "North", "South", "South")):
+            text = "synthetic-temperature-xx" + str(i % 2)
+            writer.writerow((f"ROW-{i}", "2026-02", "2026-02-02", province, "grid", "signal", text))
+    assert dataset.import_local(profile, data, seed, replace=False, expected=0)["dataset"]["rowCount"] == 4
+    shape = describe("duplicate_groups", definitions[0])
+    assert shape["rowSets"]["similar_review_summary"]["dimension_rows_total"]["nullable"] is True
+    assert shape["rowSets"]["similar_review_summary"]["dimension_rows_returned"]["nullable"] is False
+    monkeypatch.setattr(api, "PROFILES_DIR", profile.parent)
+    monkeypatch.setattr(api, "REPO_ROOT", tmp_path)
+    monkeypatch.setattr(api, "_jobs", {})
+    with TestClient(api.create_app()) as client:
+        status = client.get(f"/api/profiles/{profile.name}/metric-check").raise_for_status().json()
+        assert status["status"] == "passed"
+        low = client.post("/api/metrics/preview", json={"profile": profile.name, "metric": definitions[0]})
+        assert low.status_code == 200 and low.json()["mock"] is False, low.text
+        result = low.json()["data"]
+        assert result["rowset_coverage"]["similar_dimension_rows"] == "unavailable"
+        assert result["similar_review"]["dimension_rows_total"] is None
+        job = client.post("/api/reports/run", json={"profile": profile.name}).raise_for_status().json()["jobId"]
+        until = monotonic() + 15
+        while monotonic() < until:
+            done = client.get("/api/reports/jobs/" + job).raise_for_status().json()
+            if done["status"] not in {"queued", "running"}:
+                break
+            sleep(.04)
+        assert done["status"] == "done", done
+        xlsx = next(o["name"] for o in done["outputs"] if o["name"].endswith(".xlsx"))
+        binary = client.get(f"/api/reports/jobs/{job}/files/{quote(xlsx)}").raise_for_status().content
+    book = load_workbook(BytesIO(binary), read_only=True, data_only=True)
+    try:
+        [partial] = list(book["limited"].values)[1:]
+        assert partial[0] == "partial" and partial[1] in (None, "—") and partial[2:] == (0, 0, 1)
+        assert list(book["full"].values)[1] == ("ok", 2, 2, 0, 2)
+    finally:
+        book.close()
+    print(f"Formal DuckDB XLSX {job}: partial total blank / returned 0; complete total 2 with detail window 0")
