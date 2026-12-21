@@ -126,6 +126,14 @@ class ConversionReport:
         return "；".join(parts)
 
 
+def _mapped_columns(frame: pd.DataFrame, field_aliases: dict[str, str]) -> pd.DataFrame:
+    if field_aliases:
+        frame = frame.rename(columns=field_aliases)
+    if not frame.columns.is_unique:
+        raise ValueError("映射后的列名重复，请检查表头映射")
+    return frame
+
+
 def _blank_count(column: pd.Series) -> int:
     missing = column.isna()
     try:
@@ -166,24 +174,18 @@ def validate_excel_source(
         df = _read_import_sheet(files[0], _text_columns(field_aliases, field_types or {}), set(),
                                 _archive_options(path, input_glob), sheet_name=sheet_name or 0, nrows=rows,
                                 engine=_engine())
+        df = _mapped_columns(df, field_aliases)
         scanned_rows = len(df)
-        columns = set(df.columns)
-
         reverse_aliases = {v: k for k, v in field_aliases.items()}
 
         for field in required_fields:
-            original = reverse_aliases.get(field, field)
-            if original not in columns and field not in columns:
+            if field not in df:
+                original = reverse_aliases.get(field, field)
                 label = f"{original}（{field}）" if original != field else field
                 errors.append(f"缺少必填列「{label}」，请补上该列或重新映射表头")
 
         for field in (no_empty_fields or ()):
-            original = reverse_aliases.get(field, field)
-            actual = field if field in columns else original
-            if actual not in columns:
-                continue
-            blank = _blank_count(df[actual])
-            if blank:
+            if field in df and (blank := _blank_count(df[field])):
                 empty_hits[str(field)] = blank
 
     except Exception as e:
@@ -259,10 +261,7 @@ def load_excel_files(
     def iter_records() -> Iterable[dict[str, Any]]:
         row_offset = 0
         for df in frames:
-            if field_aliases:
-                df = df.rename(columns=field_aliases)
-            if not df.columns.is_unique:
-                raise ValueError("映射后的列名重复，请检查表头映射")
+            df = _mapped_columns(df, field_aliases)
 
             for field, type_name in field_types.items():
                 if field not in df.columns or type_name not in ("date", "datetime", "string_list", "number"):

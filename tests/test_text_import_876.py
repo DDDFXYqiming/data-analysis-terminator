@@ -81,12 +81,28 @@ def test_plain_typed_columns_and_aliases_do_not_change_other_columns(tmp_path, s
 @pytest.mark.parametrize("suffix", ["xlsx", "csv"])
 def test_literal_protection_follows_the_explicit_alias_target(tmp_path, suffix):
     path = tmp_path/f"aliases.{suffix}"
-    path.write_bytes(file_bytes(suffix, ("code", "amount"), [("NA", "NA")]))
+    path.write_bytes(file_bytes(suffix, ("code", "amount"), [(None, "NA"), ("2.5", "001")]))
+    aliases = {"code": "amount", "amount": "code"}
+    types = {"amount": "number", "code": "keyword"}
+    adapter = ExcelAdapter({"field_aliases": aliases, "field_types": types,
+                            "required_fields": list(types), "no_empty_fields": ["code"]})
+    assert adapter.validate_source(path).ok
     report = ConversionReport()
-    _, rows = load_excel_files(path, {"code": "amount", "amount": "code"},
-                               {"amount": "number", "code": "keyword"}, report=report)
-    assert list(rows) == [{"amount": None, "code": "NA"}]
+    _, rows = adapter.load(path, report=report)
+    assert list(rows) == [{"amount": None, "code": "NA"}, {"amount": 2.5, "code": "001"}]
     assert not report.has_issues
+
+    path.write_bytes(file_bytes(suffix, ("code", "amount"), [("2.5", None)]))
+    check = adapter.validate_source(path)
+    assert not check.ok and len(check.errors) == 1 and "字段「code」" in check.errors[0]
+    assert "1 个空单元格" in check.errors[0]
+    assert list(adapter.load(path)[1]) == [{"amount": 2.5, "code": None}]
+
+    conflict = ExcelAdapter({"field_aliases": {"code": "code", "amount": "code"}, "field_types": types})
+    check = conflict.validate_source(path)
+    assert not check.ok and "映射后的列名重复" in check.errors[0]
+    with pytest.raises(ValueError, match="映射后的列名重复"):
+        list(conflict.load(path)[1])
 
 
 def test_multi_file_and_existing_parts_share_literal_contract(tmp_path):
