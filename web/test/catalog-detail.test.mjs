@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { depsMeta, expandScrollDelta, outputSummary, restoreScroll } from "../src/catalogDetail.ts";
+import { depsMeta, expansionScroll, outputSummary, restoreScroll } from "../src/catalogDetail.ts";
 
 const schema = (extra = {}) => ({
   name: "x", params: [], output_fields: [], output_shape: "dynamic",
@@ -22,21 +22,25 @@ test("#173 输出字段一句话：动态 / 已声明 / 未声明", () => {
   assert.equal(outputSummary(schema({ output_shape: "undeclared", output_fields: [] })), "未声明");
 });
 
-test("#173 标题已在视口内且首屏可见：不滚动", () => {
-  assert.equal(expandScrollDelta({ headTop: 120, purposeBottom: 190, revealBottom: 300, viewTop: 65, viewBottom: 720 }), 0);
+test("每一排展开后都与模块库顶部留出同样的间距", () => {
+  for (const top of [184, 343, 511]) {
+    const { start, target, extra } = expansionScroll(top, top, 760);
+    assert.equal(start, 0);
+    assert.equal(top - target, 10);
+    assert.equal(extra, 0);
+  }
 });
 
-test("#173 标题滚到视口上方：只拉回到贴顶，不整页跳顶", () => {
-  const delta = expandScrollDelta({ headTop: -200, purposeBottom: -130, viewTop: 65, viewBottom: 720 });
-  assert.ok(delta < 0 && delta > -300, `delta=${delta}`);
-  assert.equal(delta, -200 - 65 - 8);
+test("跨列展开时抵消换行位移，兼容已滚动的列表和直接切换模块", () => {
+  assert.deepEqual(expansionScroll(343, 184, 760), { start: 159, target: 333, extra: 0 });
+  assert.deepEqual(expansionScroll(1540, 385, 2100), { start: 1155, target: 1530, extra: 0 });
+  assert.deepEqual(expansionScroll(180, 340, 420), { start: 0, target: 170, extra: 0 });
 });
 
-test("#173 卡片在视口底部展开：往下挪到首屏可见，但不超过标题贴顶", () => {
-  const delta = expandScrollDelta({ headTop: 622, purposeBottom: 712, revealBottom: 900, viewTop: 65, viewBottom: 720 });
-  assert.equal(delta, 900 - (720 - 8));
-  const capped = expandScrollDelta({ headTop: 200, purposeBottom: 300, revealBottom: 900, viewTop: 65, viewBottom: 720 });
-  assert.equal(capped, 200 - 65 - 8);
+test("最后一排和单个搜索结果只补齐所需的滚动空间", () => {
+  assert.deepEqual(expansionScroll(678, 511, 554), { start: 167, target: 668, extra: 114 });
+  assert.deepEqual(expansionScroll(183.6, 183.6, 0), { start: 0, target: 174, extra: 174 });
+  assert.deepEqual(expansionScroll(8, 8, 0), { start: 0, target: 0, extra: 0 });
 });
 
 test("#173 收起还原：夹在可滚动范围内", () => {

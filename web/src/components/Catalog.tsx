@@ -3,6 +3,7 @@ import { MiniExample, ModuleExample } from "./ModuleExample";
 import "./ModuleExample.css";
 import "./Catalog.css";
 import { requiredMetrics } from "../findings";
+import { animate, reducedMotion } from "../motion";
 import { shareSurface } from "../switchTemplateMode";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Empty, Input, Radio, Spin, Tooltip, message } from "antd";
@@ -31,7 +32,7 @@ import {
 } from "../catalogInfo";
 import { HintIcon } from "./HintIcon";
 import { descriptions } from "./blockChoices";
-import { depsMeta, expandScrollDelta, outputSummary, restoreScroll } from "../catalogDetail";
+import { depsMeta, expansionScroll, outputSummary, restoreScroll } from "../catalogDetail";
 import { outputSample } from "../catalogSample";
 import type { FieldDef } from "./FieldsTab";
 import { DownOutlined, AreaChartOutlined, PieChartOutlined, AlertOutlined, EditOutlined, FilterOutlined } from "@ant-design/icons";
@@ -219,7 +220,7 @@ export default function Catalog({
   const [forms, setForms] = useState<DisplayForm[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
-  const pendingReveal = useRef<{ name: string; saved: number } | null>(null);
+  const pendingReveal = useRef<{ name: string; saved: number; box: DOMRect } | null>(null);
   const pendingRestore = useRef<{ name: string; saved: number } | null>(null);
 
   useEffect(() => {
@@ -237,33 +238,41 @@ export default function Catalog({
       root.scrollTop = restoreScroll(restore.saved, root.scrollHeight - root.clientHeight);
       return;
     }
+    const card = root.querySelector<HTMLElement>(".catalog-card.open");
+    if (!card) return;
     const pending = pendingReveal.current;
-    if (!pending || pending.name !== expanded) return;
-    const card = root.querySelector<HTMLElement>(`.catalog-card[data-module="${pending.name}"]`);
-    const head = card?.querySelector<HTMLElement>(".catalog-card-head");
-    const purpose = card?.querySelector<HTMLElement>(".catalog-purpose");
-    const reveal = card?.querySelector<HTMLElement>(".module-lab");
-    if (!head) return;
-    const viewTop = root.getBoundingClientRect().top;
-    const delta = expandScrollDelta({
-      headTop: head.getBoundingClientRect().top,
-      purposeBottom: (purpose ?? head).getBoundingClientRect().bottom,
-      revealBottom: (reveal ?? purpose)?.getBoundingClientRect().bottom,
-      viewTop,
-      viewBottom: viewTop + root.clientHeight,
-    });
-    if (delta !== 0) root.scrollTop = Math.max(0, root.scrollTop + delta);
-  }, [expanded]);
+    const viewport = root.getBoundingClientRect();
+    const box = card.getBoundingClientRect();
+    const origin = pending?.name === expanded ? pending.box : box;
+    const { start, target, extra } = expansionScroll(
+      root.scrollTop + box.top - viewport.top, origin.top - viewport.top, root.scrollHeight - root.clientHeight,
+    );
+    if (extra) root.style.setProperty("--catalog-extra", `${extra}px`);
+    if (!reducedMotion()) {
+      root.scrollTop = start;
+      const left = Math.max(0, origin.left - box.left);
+      const right = Math.max(0, box.right - origin.right);
+      animate(card, [
+        { clipPath: `inset(0 ${right}px 0 ${left}px round var(--card-radius))` },
+        { clipPath: "inset(0 0 0 0 round var(--card-radius))" },
+      ]);
+      root.scrollTo({ top: target, behavior: "smooth" });
+    } else {
+      root.scrollTop = target;
+    }
+    return () => { root.style.removeProperty("--catalog-extra"); };
+  }, [expanded, status]);
 
-  const toggle = useCallback((name: string) => {
+  const toggle = useCallback((name: string, card?: HTMLElement) => {
     if (expanded === name) {
       pendingRestore.current = pendingReveal.current;
       pendingReveal.current = null;
       setExpanded(null);
       return;
     }
+    if (!card) return;
     const saved = pendingReveal.current?.saved ?? pageRef.current?.scrollTop ?? 0;
-    pendingReveal.current = { name, saved };
+    pendingReveal.current = { name, saved, box: card.getBoundingClientRect() };
     setExpanded(name);
   }, [expanded]);
 
@@ -342,11 +351,11 @@ export default function Catalog({
     : PURPOSE_ORDER.map(purpose => ({ purpose, items: list.filter(info => info.purpose === purpose) }))
         .filter(g => g.items.length);
   useLayoutEffect(() => {
-    if (expanded && !groups.some(group => group.items.some(info => info.schema.name === expanded))) {
+    if (status === "ready" && expanded && !groups.some(group => group.items.some(info => info.schema.name === expanded))) {
       pendingReveal.current = null;
       setExpanded(null);
     }
-  }, [expanded, list, recommended]);
+  }, [expanded, list, recommended, status]);
 
   const positions = useRef(new Map<string, DOMRect>());
   useLayoutEffect(() => {
@@ -378,6 +387,7 @@ export default function Catalog({
   }, [list, recommended, filtersOpen]);
 
   const reset = () => {
+    pendingReveal.current = null;
     setExpanded(null);
     setBrowseAll(false);
     setQ("");
@@ -620,7 +630,12 @@ export default function Catalog({
                   <div className={"catalog-card" + (open ? " open" : "")} key={m.name} data-module={m.name} data-tone={tone}>
                     <button type="button" aria-expanded={open}
                       className="catalog-card-head" aria-label={label} aria-description={demo?.[1] || sentence}
-                      onClick={event => shareSurface("module", event.currentTarget.parentElement!, () => toggle(m.name))}
+                      onClick={event => {
+                        const card = event.currentTarget.parentElement!;
+                        // A view-transition snapshot would freeze the native scroll during expansion.
+                        if (open) shareSurface("module", card, () => toggle(m.name));
+                        else toggle(m.name, card);
+                      }}
                     >
                       <span className="gallery-title"><Icon className="catalog-symbol" />
                       <span className="catalog-title">

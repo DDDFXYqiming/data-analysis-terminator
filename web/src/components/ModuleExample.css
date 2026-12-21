@@ -1,4 +1,4 @@
-.app-shell .catalog-page { padding: 18px clamp(14px,3vw,54px) 80px; scroll-padding-block:20px; overflow-anchor:none; }
+.app-shell .catalog-page { padding: 18px clamp(14px,3vw,54px) calc(80px + var(--catalog-extra, 0px)); scroll-padding-block:20px; overflow-anchor:none; }
 .app-shell .catalog-page > * { max-width: 1440px; }
 .app-shell .catalog-page .catalog-tasks { gap:12px; margin-bottom:14px; }
 .app-shell .catalog-page .catalog-tasks button { padding:10px 15px; gap:4px 10px; border-radius:var(--sheet-radius); }
