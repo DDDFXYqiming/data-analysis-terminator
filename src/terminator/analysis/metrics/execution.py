@@ -263,7 +263,8 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
 
     spill = [job for job in jobs if job.definition.module == "duplicate_groups"
              and job.definition.params.get(SPILL) is True and similar_enabled(job.definition.params)]
-    limits = [(job.definition.id, deployment_limits(job.definition.params)) for job in spill]
+    limits = [(job.definition.id, job.context.get("_review_spill_limits") or deployment_limits(job.definition.params))
+              for job in spill]
     local_exact = req.record_scope is not None and (bool(spill) or any(has_distribution(job) for job in jobs))
     requires_exact = local_exact or req.record_scope is None and any(
         getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition)
@@ -578,6 +579,14 @@ def _audited_text_reader(req):
                 and params.get(similar_review.METHOD) == similar_review.ADJACENT))
 
 
+def _mixed_similarity_limits(requests):
+    from .standalone.similar_review import SPILL, deployment_limits, enabled
+
+    return {req.definition.id: deployment_limits(req.definition.params) for req in requests
+            if req.scroll and req.definition.module == "duplicate_groups"
+            and req.definition.params.get(SPILL) is True and enabled(req.definition.params)}
+
+
 def _mixed_receipt_plan(requests, context):
     # Audit each source shape before opting it in. Other native modules can
     # read metadata, auxiliary sources, or opaque DSL outside this proof.
@@ -599,11 +608,14 @@ def _mixed_receipt_plan(requests, context):
 
     plan = [(req.definition.id, req.definition.inputs, req.body,
              asdict(req.analysis) if req.analysis is not None else None) for req in requests]
+    # Deployment capacity belongs to this sealed plan, not to the profile.
+    budget = {}
     if any(_intake_reader(req) for req in requests):
-        # Runtime row capacity is part of the trusted report receipt, not
-        # a user-controlled profile knob or a separate statistics path.
-        return digest({"metrics": plan, "intakeScanRows": _intake_settings(context).es_intake_scan_rows})
-    return digest(plan)
+        budget["intakeScanRows"] = _intake_settings(context).es_intake_scan_rows
+    similarity = _mixed_similarity_limits(requests)
+    if similarity:
+        budget["similarity"] = {mid: asdict(limit) for mid, limit in similarity.items()}
+    return digest({"metrics": plan, **budget} if budget else plan), similarity
 
 
 def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
@@ -635,8 +647,22 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
         # each separate result happens to have a matching legacy key.
         cached = {}
         if receipt is not None and (plan := _mixed_receipt_plan(requests, metric_context)):
+            seal, similarity = plan
+            if similarity:
+                scan_requests = tuple(requests)
+                for req in scan_requests:
+                    if req.definition.id in similarity:
+                        req.context["_review_spill_limits"] = similarity[req.definition.id]
+
+                def same_similarity_capacity():
+                    try:
+                        return _mixed_similarity_limits(scan_requests) == similarity
+                    except ValueError:
+                        return False
+
+                receipt.require_runtime(same_similarity_capacity)
             metric_context["_active_mixed_receipt"] = receipt
-            whole = receipt.load(plan)
+            whole = receipt.load(seal)
             snapshot_note = receipt.note
         elif receipt is None:
             snapshot_note = "当前没有可核实的同源完整快照回执"

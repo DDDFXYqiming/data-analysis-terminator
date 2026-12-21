@@ -289,7 +289,7 @@ class Module:
             if policy.attribution or joint_enabled:
                 raise ValueError("仅相似不会计算旧精确统计或归因；请使用独立的指标")
             review = Review(rules, context.get("snapshot"), min_chars, profile=context.get("profile_path"),
-                            checkpoint=context.get("_scan_checkpoint"))
+                            checkpoint=context.get("_scan_checkpoint"), limits=context.get("_review_spill_limits"))
 
             def consume_only(page):
                 for hit in page:
@@ -332,7 +332,8 @@ class Module:
                 raise ValueError("逐记录归因须配置互不相同的正文、脱敏分类、区域网格、记录号、创建时间和账期字段")
         try:
             review = Review(rules, context.get("snapshot"), min_chars, profile=context.get("profile_path"),
-                            checkpoint=context.get("_scan_checkpoint") if rules.spill else None) if rules else None
+                            checkpoint=context.get("_scan_checkpoint") if rules.spill else None,
+                            limits=context.get("_review_spill_limits")) if rules else None
         except BaseException:
             exact.close()
             raise

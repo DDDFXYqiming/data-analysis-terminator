@@ -518,3 +518,98 @@ def test_exact_intake_runtime_capacity_rejects_before_consuming_and_changes_rece
     value = execution._normalize_scanned(None, "synthetic", ready, {}, None, 0, 1, snapshot=view)
     assert value["intake_summary_rows"][0]["global_distinct_ids"] == 3
     assert exhausted == ["closed", "closed"] and not list(tmp_path.rglob("keys.sqlite3"))
+
+
+def test_mixed_similarity_receipt_rechecks_effective_deployment_capacity(monkeypatch, tmp_path):
+    from terminator.analysis.metrics.standalone import similar_review as sim
+
+    reader = Authorized()
+    profile = tmp_path / "profiles" / "case"
+    profile.mkdir(parents=True)
+    store = ResultStore(profile, {"data": {}, "metrics": {}}, None, None)
+    key = ResultKey("legacy", "similarity-deployment")
+    metrics = [
+        {"id": "similar", "module": "duplicate_groups", sim.ONLY: True, sim.SPILL: True,
+         sim.SUMMARY: True, sim.BUDGETED: True, sim.METHOD: sim.ADJACENT},
+        {"id": "facts", "module": "aggregate", "measures": [{"key": "n", "op": "count"}]},
+    ]
+    data = {"field_types": {"region": "keyword", "entity_id": "keyword", "topic": "keyword", "content": "text"}}
+    budget = {"DAT_SIMILAR_MAX_SCAN_ROWS": "8", "DAT_SIMILAR_MAX_DISTINCT_TEXTS": "8",
+              "DAT_SIMILAR_MAX_SPOOL_MIB": "4"}
+    for name, value in budget.items():
+        monkeypatch.setenv(name, value)
+
+    def inspect():
+        receipt = MixedReceipt(store, key, observe=lambda: observable_revision(reader, "synthetic"),
+                               verify_key=lambda: True)
+        work = inspect_metric_work(reader, ("similar", "facts"), metrics, {
+            "es_index": "synthetic", "data_profile": data, "_mixed_es_receipt": receipt,
+        })
+        return receipt, work
+
+    old, work = inspect()
+    assert [x["work"] for x in work] == ["scan", "query"]
+    old.capture({"similar": {"similar_review": {"status": "ok", "observed": 8},
+                             "rowset_coverage": {"similar_dimension_rows": "complete"}},
+                 "facts": {"total": 8}})
+    old.publish()
+    for name, value in budget.items():
+        reused, work = inspect()
+        assert [x["work"] for x in work] == ["reuse", "reuse"]
+        # Formatting variations represent the same *effective* numeric capacity.
+        monkeypatch.setenv(name, "0" + value)
+        reused.check_reuse()
+        monkeypatch.setenv(name, str(int(value) - 1))
+        with pytest.raises(ValueError, match="未发布"):
+            reused.check_reuse()
+        assert [x["work"] for x in inspect()[1]] == ["scan", "query"]
+        monkeypatch.setenv(name, value)
+
+
+def test_prepared_similarity_uses_same_budget_for_reader_reducer_and_receipt(monkeypatch, tmp_path):
+    from terminator.analysis.metrics import execution
+    from terminator.analysis.metrics.standalone import similar_review as sim
+
+    reader = Authorized()
+    profile = tmp_path / "profiles" / "tiny"
+    profile.mkdir(parents=True)
+    store = ResultStore(profile, {"data": {}, "metrics": {}}, None, None)
+    key = ResultKey("legacy", "frozen-similarity-budget")
+    data = {"field_types": {"region": "keyword", "entity_id": "keyword", "topic": "keyword", "content": "text"}}
+    metrics = [
+        {"id": "similar", "module": "duplicate_groups", sim.ONLY: True, sim.SPILL: True,
+         sim.SUMMARY: True, sim.BUDGETED: True, sim.METHOD: sim.ADJACENT},
+        {"id": "facts", "module": "aggregate", "measures": [{"key": "n", "op": "count"}]},
+    ]
+
+    def prepare():
+        receipt = MixedReceipt(store, key, observe=lambda: observable_revision(reader, "synthetic"),
+                               verify_key=lambda: True)
+        requests, *_ = execution._prepared_requests(reader, ("similar", "facts"), metrics, {
+            "profile_path": str(profile), "es_index": "synthetic", "data_profile": data,
+            "_mixed_es_receipt": receipt,
+        }, False)
+        return requests[0], receipt
+
+    def pages(*args):
+        yield {"hits": {"total": {"value": 4, "relation": "eq"}, "hits": [
+            {"_source": {"region": "A", "entity_id": "B", "topic": "C", "content": "synthetic device note " + x}}
+            for x in "abcd"
+        ]}}
+
+    monkeypatch.setenv("DAT_SIMILAR_MAX_SCAN_ROWS", "4")
+    monkeypatch.setenv("DAT_SIMILAR_MAX_DISTINCT_TEXTS", "4")
+    monkeypatch.setenv("DAT_SIMILAR_MAX_SPOOL_MIB", "1")
+    first, old = prepare()
+    monkeypatch.setenv("DAT_SIMILAR_MAX_SCAN_ROWS", "3")
+    monkeypatch.setenv("DAT_SIMILAR_MAX_DISTINCT_TEXTS", "3")
+    snapshot = SimpleNamespace(pages=pages)
+    result = execution._normalize_scanned(reader, "synthetic", first, {}, None, 0, 1, snapshot=snapshot)
+    assert result["similar_review"]["status"] == "ok" and result["similar_review"]["completed_texts"] == 4
+    old.capture({"similar": result, "facts": {"total": 4}})
+    old.publish()
+    assert not store.mixed_report.exists()
+    second, _ = prepare()
+    with pytest.raises(ValueError, match="相似落盘扫描上限 3 行"):
+        execution._normalize_scanned(reader, "synthetic", second, {}, None, 0, 1, snapshot=snapshot)
+    assert not list(profile.rglob("ordered.sqlite"))

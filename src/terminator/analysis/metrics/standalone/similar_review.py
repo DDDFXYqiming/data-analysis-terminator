@@ -177,7 +177,7 @@ class _WorkLimit(Exception):
 
 
 class Review:
-    def __init__(self, rules, snapshot, min_chars, *, profile=None, checkpoint=None):
+    def __init__(self, rules, snapshot, min_chars, *, profile=None, checkpoint=None, limits=None):
         fields = {*rules.partition, rules.content, *((rules.month,) if rules.month else ())}
         if (snapshot is None and rules.locations) or (snapshot is not None and not fields <= snapshot.schema.keys()):
             raise ValueError("固定的数据版本缺相似核对字段，未产生全量结论")
@@ -193,7 +193,7 @@ class Review:
             from .similar_spool import SimilarSpool
 
             self.spool = SimilarSpool(profile, rules.text_budget, in_order=not (rules.summarize or rules.adjacent),
-                                      limits=deployment_limits({ONLY: rules.only}))
+                                      limits=limits or deployment_limits({ONLY: rules.only}))
 
     def close(self):
         if self.spool is not None:
