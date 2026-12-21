@@ -659,11 +659,27 @@ textarea,
   margin-top: 10px;
 }
 
-.outline-chapter-title {
-  display: flex;
+/* The same tracks place both chapter and section controls. Empty fold
+   and detail cells never change the title, grip or menu positions. */
+:is(.outline-chapter-title, .outline-section) {
+  display: grid;
+  grid-template-columns: [fold] 18px [grip] 24px [title] minmax(0, 1fr) [detail] max-content [menu] 20px;
   align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
+  column-gap: 4px;
+  padding-inline: 8px;
+}
+
+:is(.outline-chapter-title, .outline-section) > .outline-fold { grid-column: fold; }
+:is(.outline-chapter-title, .outline-section) > .sort-handle { grid-column: grip; }
+:is(.outline-chapter-title, .outline-section) > :is(.outline-title-text, .outline-rename-field) { grid-column: title; }
+:is(.outline-chapter-title, .outline-section) > :is(.outline-blocks, .outline-new) {
+  grid-column: detail;
+  white-space: nowrap;
+}
+:is(.outline-chapter-title, .outline-section) > .outline-more { grid-column: menu; }
+
+.outline-chapter-title {
+  padding-block: 6px;
   font-size: 12px;
   font-weight: 600;
   letter-spacing: -0.2px;
@@ -708,16 +724,11 @@ textarea,
 .outline-grip { display: inline-flex; }
 
 .outline-section {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 7px 10px 7px 13px;
+  padding-block: 7px;
   font-size: 13px;
   color: var(--ink-secondary);
   cursor: pointer;
   border-radius: 3px;
-  border-left: 2px solid transparent;
-  margin-left: 1px;
   line-height: 1.45;
   transition: background 0.15s var(--ease), color 0.15s var(--ease);
 }
@@ -1622,11 +1633,17 @@ textarea,
 }
 
 .outline-title-text {
-  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.outline-rename-field {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 4px;
 }
 
 .outline-rename {
@@ -1656,6 +1673,12 @@ textarea,
   font-size: 12px;
   border-radius: 4px;
   padding: 2px;
+}
+
+.outline-fold, .outline-more {
+  display: grid;
+  place-items: center;
+  min-height: 24px;
 }
 
 .outline-more {

@@ -131,7 +131,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
         }}>{text}</button>
     );
     return (
-      <>
+      <div className="outline-rename-field">
       {prefix && <span className="outline-number" aria-hidden="true">{prefix.trimEnd()}</span>}
       <input className="outline-rename" aria-label={key.startsWith("ch:") ? "章节名称" : "小节名称"}
         defaultValue={headingTitle} autoFocus onFocus={e => e.target.select()}
@@ -150,7 +150,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
             e.currentTarget.blur();
           }
         }} />
-      </>
+      </div>
     );
   }
 
@@ -217,11 +217,11 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
                   </button>
                 ) : (
                 <div data-chapter={ch.id} className={"outline-chapter-title" + (selectedChapter === ch.id ? " active" : "")}>
-                  <SortHandle label={`章节：${ch.title}`} />
-                  <button className="outline-fold" aria-label={(folded ? "展开" : "收起") + ch.title}
+                  <button type="button" className="outline-fold" aria-label={(folded ? "展开" : "收起") + ch.title}
                     aria-expanded={!folded} onClick={toggle}>
                     <DownOutlined />
                   </button>
+                  <SortHandle label={`章节：${ch.title}`} />
                   {title("ch:" + ch.id, ch.title, ch.headingTitle ?? ch.title, chapterPrefix(ch.number), () => {
                     setSelectedChapter(ch.id);
                     if (folded) setCollapsed(prev => ({ ...prev, [ch.id]: false }));
