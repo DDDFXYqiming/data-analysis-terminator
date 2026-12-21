@@ -274,7 +274,6 @@ class Module:
         joint_themes=joint_signals.allowed_labels(params,"duplicate_joint_public_themes") if joint_enabled else ()
         min_chars = policy.min_chars
         rules = Rules.parse(params, policy, context.get("data_profile") or {})
-        review = Review(rules, context.get("snapshot"), min_chars) if rules else None
         exclusions: Counter[str] = Counter()
         theme_buckets: dict[tuple, list[list[Any]]] = {}
         bucket_cap = int(params.get("similar_bucket", 40))
@@ -301,6 +300,12 @@ class Module:
                     or any(f not in types for f in fields)):
                 exact.close()
                 raise ValueError("逐记录归因须配置互不相同的正文、脱敏分类、区域网格、记录号、创建时间和账期字段")
+        try:
+            review = Review(rules, context.get("snapshot"), min_chars, profile=context.get("profile_path"),
+                            checkpoint=context.get("_scan_checkpoint") if rules.spill else None) if rules else None
+        except BaseException:
+            exact.close()
+            raise
         province_totals: Counter[str] = Counter()
         province_eligible: Counter[str] = Counter()
         as_text = scalar if policy.raw else lambda value: str(value or "")
@@ -398,7 +403,14 @@ class Module:
             result = self._build(definition, state, context)
             return self.complete_preview(definition, result, context)
 
-        return RecordCollector(consume, finish)
+        def close():
+            try:
+                exact.close()
+            finally:
+                if review is not None:
+                    review.close()
+
+        return RecordCollector(consume, finish, close)
 
     def _build(
         self,
@@ -678,6 +690,14 @@ class Module:
                 row.update(unmatched_duplicate_rows=missed,
                            unmatched_duplicate_pct=round(missed / amount * 100, 2) if amount else None)
         reviewed = review.finish(_cluster_candidates) if review else {}
+        if review:
+            reviewed["rowset_coverage"] = {**reviewed.get("rowset_coverage", {}),
+                                           "similar_rows": "unavailable", "similar_province_rows": "unavailable"}
+            reviewed["legacy_result_status"] = {
+                "semantic": "not_computed", "similarity": "not_computed", "meaning": "not_computed",
+            }
+            for row in (*theme_rows, *display_theme_rows, *province_rows):
+                row["meaning"] = None
         return {
             **reviewed,
             **({
@@ -708,10 +728,10 @@ class Module:
             "similar_reducible": None if review else sum(row["reducible"] for row in similar_rows),
             "similarity_threshold": float(params.get("similarity_threshold", 0.9)),
             "group_count": sum(1 for row in rows if row["type_id"] == "exact"),
-            "semantic_group_count": sum(1 for row in rows if row["type_id"] == "semantic"),
+            "semantic_group_count": None if review else sum(1 for row in rows if row["type_id"] == "semantic"),
             "exact_reducible": exact_reducible,
-            "semantic_reducible": semantic_reducible,
-            "semantic_covered": semantic_reducible + sum(1 for row in rows if row["type_id"] == "semantic"),
+            "semantic_reducible": None if review else semantic_reducible,
+            "semantic_covered": None if review else semantic_reducible + sum(1 for row in rows if row["type_id"] == "semantic"),
             "reduction_pct": round(exact_reducible / sample_size * 100, 2) if sample_size else 0,
             "sample_size": sample_size,
             "province_rows": province_rows,
@@ -723,7 +743,7 @@ class Module:
             "province_reducible_total": sum(row["reducible"] for row in province_summary_rows),
             "province_max_group_count": max((row["max_group_count"] for row in province_summary_rows), default=0),
             "similar_province_rows": similar_province_rows,
-            "similar_province_count": len(similar_province_rows),
+            "similar_province_count": None if review else len(similar_province_rows),
             "fallback_provinces": fallback_provinces,
             "fallback_count": len(fallback_provinces),
             "province_repeat_total": sum(row["count"] for row in province_rows),
