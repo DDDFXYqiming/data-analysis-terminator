@@ -29,27 +29,116 @@
 }
 
 .app-body[data-read-edge] .pane-center {
-  padding-right: calc(clamp(24px, 3vw, 48px) + var(--right-pane-w, 44px));
+  padding-right: calc(var(--canvas-inset) + var(--right-pane-w, 44px));
 }
 
 .app-body[data-read-edge] .zoom-dock {
   right: 20px;
-  max-width: calc(100% - 260px - 20px);
+  max-width: calc(100% - var(--outline-width) - 20px);
 }
 
-.pane-outline .outline-head {
-  min-height: 56px;
-  letter-spacing: .02em;
+.pane-outline .editor-tabs { margin-top: 12px; }
+.outline-actions {
+  display: grid;
+  gap: 7px;
+  flex: none;
+  padding: 10px 11px;
+  border-top: 1px solid var(--hairline);
 }
-
-[data-mode="read"] .outline-tools { height: 0; opacity: 0; visibility: hidden; }
-.outline-tools { flex: none; height: 56px; overflow: clip; }
-[data-mode="read"] .pane-outline .editor-tabs { margin-top: 12px; }
-
-.outline-section, .outline-chapter-title { min-height: 36px; }
-[data-mode="read"] :is(.outline-chapter-title, .outline-section) {
-  grid-template-columns: [fold] 32px [title] minmax(0, 1fr);
+.outline-tools, .outline-footer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
 }
+.outline-actions :is(.outline-settings, .structure-legend-trigger) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 32px;
+  padding: 0;
+  color: var(--ink-secondary);
+  font: 500 12px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1px solid var(--panel-edge);
+  border-radius: var(--radius-sm);
+  background: var(--canvas);
+}
+/* Keep label and icon starts aligned across rows, including the split help button. */
+.outline-actions .outline-settings {
+  justify-content: flex-start;
+  padding-inline-start: clamp(6px, calc((var(--outline-width) - 233px) / 2.5), 14px);
+}
+.outline-actions .anticon { font-size: 14px; flex: none; }
+.outline-actions .outline-create {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) 26px;
+  grid-column: 1;
+}
+.outline-tools > .outline-create:only-child { grid-column: 1 / -1; }
+.outline-actions .outline-create .outline-settings { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.outline-actions .structure-legend-trigger { border-left: none; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.outline-actions :is(.outline-settings,.structure-legend-trigger):not([aria-disabled=true]):is(:hover,:focus-visible,.ant-popover-open) {
+  color: var(--primary-deep);
+  background: var(--selection);
+}
+.outline-actions .outline-settings[aria-disabled=true] {
+  cursor: not-allowed;
+  background: var(--surface-sunken);
+  color: var(--ink-tertiary);
+}
+@media (max-width: 760px) {
+  .outline-actions { padding-inline: 6px; }
+  .outline-actions .outline-settings { padding: 0; justify-content: center; }
+  .outline-actions .outline-settings .anticon { display: none; }
+  .outline-tools, .outline-footer { gap: 4px; }
+}
+.pane-outline .outline-chapter-title .outline-new,
+.pane-outline .outline-more {
+  display: inline-grid;
+  place-items: center;
+  width: 23px;
+  height: 25px;
+  border-radius: 5px;
+  color: var(--ink-secondary);
+}
+.pane-outline :is(.outline-section, .outline-chapter-title):has(.outline-rename) > .outline-rename-field { grid-column: title / -1; }
+.pane-outline :is(.outline-section, .outline-chapter-title):has(.outline-rename) > :is(.outline-new,.outline-blocks,.outline-more) { display: none; }
+.pane-outline .outline-rename { width: 0; height: 27px; padding: 0 6px; border-radius: 5px; background: var(--canvas); }
+.pane-outline .outline-rename-field { align-items: center; }
+.pane-outline .outline-scroll .outline-more:is(:hover,:focus-visible,[aria-expanded=true]),
+.pane-outline .outline-scroll .outline-new:is(:hover,:focus-visible) { color: var(--primary-deep); background: var(--selection); }
+/* Mode-specific tools may shorten the label, never move its leading edge. */
+.pane-outline :is(.outline-chapter-title, .outline-section) {
+  grid-template-columns: [fold] 16px [grip] 20px [title] minmax(0, 1fr) [detail] max-content [menu] max-content;
+  height: 38px;
+  padding-block: 0;
+  column-gap: 2px;
+}
+.pane-outline .outline-section.active { font-weight: 600; }
+.pane-outline .outline-chapter-title .outline-title-text { font-weight: 600; font-size: 12px; line-height: 20px; }
+.pane-outline .sort-handle { width: 20px; }
+.app-body[data-read-edge] .pane-inspector-empty {
+  position: absolute;
+  z-index: 3;
+  right: 0;
+  top: 0;
+  bottom: 64px;
+  padding-top: 12px;
+  background: transparent;
+  border: 0;
+  pointer-events: none;
+}
+.pane-inspector-empty .empty-rail-main { pointer-events: auto; }
+.canvas-chapter-overview { position: relative; }
+.canvas-chapter-overview h2 { padding-right: 108px; }
+.canvas-chapter-overview > button { position: absolute; right: 8px; top: 8px; }
+.add-block-row[aria-hidden=true] { visibility: hidden; }
+.add-block-row .ant-btn { display: inline-flex; flex: none; align-items: center; gap: 5px; }
+.add-block-row .ant-btn:not(.add-btn) { border-color: var(--panel-edge); color: var(--ink-secondary); }
+.add-block-row .ant-btn:not(.add-btn):hover { border-color: var(--sky-line); color: var(--primary-deep); }
 [data-mode="read"] .outline-chapter-title { color: var(--ink); }
 [data-mode="read"] .outline-section.active {
   color: var(--primary);
@@ -60,8 +149,8 @@
 .canvas-eyebrow {
   flex-wrap: nowrap;
   font-size: 12px;
-  margin-bottom: 6px;
-  min-height: 20px;
+  margin-bottom: 3px;
+  min-height: 18px;
 }
 
 .canvas-eyebrow > span {
@@ -70,17 +159,25 @@
   text-overflow: ellipsis;
 }
 
-.canvas-title { font-weight: 500; font-size: 29px; }
+.canvas-title { font-weight: 500; font-size: 24px; }
 .report-sheet .block-scroll { overflow-x: auto; }
 .report-sheet .block-table { min-width: min(720px, 100%); }
-.report-sheet .block-card > :not(.block-sample, .block-tag) { padding-inline: 10px; }
-.block-tag .type-name {
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+/* ECharts reads pointer offsets before CSS zoom. Keep the SVG in its own
+   coordinates and scale it with a transform so hit testing follows the plot. */
+.canvas-zoom .chart-frame {
+  height: clamp(260px, 36vh, 340px);
+  overflow: clip;
+  --plot-size: calc(100% / var(--canvas-zoom));
 }
-
+.canvas-zoom .chart-frame > .echarts-for-react {
+  zoom: calc(1 / var(--canvas-zoom));
+  transform: scale(var(--canvas-zoom));
+  transform-origin: top left;
+}
+.canvas-zoom .chart-frame:is(.mixed-chart, .hierarchical-chart, .dense-chart) {
+  height: clamp(320px, 42vh, 420px);
+}
+.report-sheet .block-card > :not(.block-sample, .block-tag) { padding-inline: 10px; }
 [data-mode="read"] .report-sheet .block-card {
   border-color: transparent;
   outline: none;
@@ -170,3 +267,18 @@
   from { mask-position: 0% 100%; background-position: 0% 100%; }
   to { mask-position: 100% 0%; background-position: 100% 0%; }
 }
+
+.review-marker {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  border: 0;
+  background: transparent;
+  color: var(--warn);
+  padding: 3px 5px;
+  font-size: 13px;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.review-marker:hover { background: color-mix(in srgb, var(--warn) 10%, transparent); }
+.reference-review { list-style: none; font-size: 13px; margin: 0; padding: 0; }

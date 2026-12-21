@@ -4,7 +4,7 @@ import { ConfigProvider, type ConfigProviderProps } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
-import { skins, cssVars, type Palette } from "./palette";
+import { alpha, chrome, skins, cssVars, type Palette, type Skin } from "./palette";
 import { useAppearance } from "./appearance";
 import { installFocusModality } from "./focusModality";
 import "./index.css";
@@ -12,6 +12,8 @@ import "./canvasMode.css";
 import "./motion.css";
 import "./workspace.css";
 import "./appearance.css";
+import "./interactions.css";
+import { installGlassLight } from "./glassLight";
 
 import "@fontsource/sora/400.css";
 import "@fontsource/sora/500.css";
@@ -20,8 +22,10 @@ import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 
 installFocusModality();
+const stopGlassLight = installGlassLight();
+if (import.meta.hot) import.meta.hot.dispose(stopGlassLight);
 
-const themeFor = (palette: Palette): ConfigProviderProps => ({
+const themeFor = (palette: Palette, ui: (typeof chrome)[Skin]): ConfigProviderProps => ({
   locale: zhCN,
   wave: { disabled: true },
   theme: {
@@ -68,9 +72,14 @@ const themeFor = (palette: Palette): ConfigProviderProps => ({
       lineWidthFocus: 2,
       controlOutlineWidth: 0,
       controlTmpOutline: palette.primaryDeep,
-      borderRadius: 8,
-      borderRadiusSM: 4.8,
-      borderRadiusLG: 12,
+      borderRadius: ui.radius,
+      borderRadiusSM: Math.max(4, ui.radius - 2),
+      borderRadiusLG: ui.popupRadius,
+      colorBgMask: alpha(palette.inkDeep, .26),
+      colorFillSecondary: palette.surfaceSunken,
+      colorFillTertiary: palette.surface,
+      controlItemBgHover: palette.surfaceSunken,
+      boxShadowSecondary: `0 10px 32px ${alpha(palette.primaryDeep, .14)}`,
       fontSize: 13,
       fontFamily:
         'Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif',
@@ -89,9 +98,17 @@ const themeFor = (palette: Palette): ConfigProviderProps => ({
         defaultActiveBorderColor: palette.inkSecondary,
         defaultActiveBg: palette.surfaceSunken,
       },
-      Input: { activeShadow: "none", errorActiveShadow: "none" },
-      InputNumber: { activeShadow: "none", errorActiveShadow: "none" },
-      Select: { activeOutlineColor: "transparent", optionSelectedBg: palette.selection },
+      Input: { activeShadow: `0 0 0 3px ${palette.selection}`, errorActiveShadow: "none" },
+      InputNumber: { activeShadow: `0 0 0 3px ${palette.selection}`, errorActiveShadow: "none" },
+      Select: { activeOutlineColor: palette.selection, optionSelectedBg: palette.selection,
+        optionActiveBg: palette.surfaceSunken, optionSelectedColor: palette.primaryDeep },
+      Tabs: { inkBarColor: palette.primary, itemActiveColor: palette.primaryDeep,
+        itemHoverColor: palette.primary, itemSelectedColor: palette.primaryDeep },
+      Segmented: { trackBg: palette.surfaceSunken, itemSelectedBg: palette.selection,
+        itemSelectedColor: palette.primaryDeep, itemHoverBg: palette.surface },
+      Menu: { itemHoverBg: palette.surfaceSunken, itemSelectedBg: palette.selection,
+        itemSelectedColor: palette.primaryDeep, itemBorderRadius: ui.radius },
+      Modal: { titleColor: palette.inkDeep, headerBg: "transparent" },
       Table: {
         headerBg: palette.surface,
         headerColor: palette.inkSecondary,
@@ -106,7 +123,7 @@ const themeFor = (palette: Palette): ConfigProviderProps => ({
 
 function Workbench({ children }: React.PropsWithChildren) {
   const { skin, frost } = useAppearance();
-  const provider = React.useMemo(() => themeFor(skins[skin]), [skin]);
+  const provider = React.useMemo(() => themeFor(skins[skin], chrome[skin]), [skin]);
   React.useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.skin = skin;

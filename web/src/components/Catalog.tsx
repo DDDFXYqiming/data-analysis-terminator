@@ -421,9 +421,17 @@ export default function Catalog({
     }}>
       <div className="catalog-tasks">
         {tasks.map(([value, label, hint, Icon]) => (
-          <button key={value} data-tone={value} type="button" aria-pressed={purposes.includes(value)}
+          <button key={value} data-tone={value} aria-description={hint} type="button" aria-pressed={purposes.includes(value)}
             onClick={() => setPurposes(purposes.length === 1 && purposes[0] === value ? [] : [value])}>
-            <Icon /><strong>{label}</strong><span>{hint}</span>
+            <Icon /><strong>{label}</strong>
+            <svg aria-hidden="true" className="task-plot" viewBox="0 0 72 36" fill="none" stroke="currentColor" strokeWidth="2">
+              {value === "trend" && <path d="M2 30 15 21 26 25 43 9 55 15 70 4" pathLength="1" />}
+              {value === "distribution" && [10,21,16,28,22,10,6].map((n,i) =>
+                <path key={i} d={`M${6+i*10} 34v-${n}`} strokeWidth="6" opacity={.35+n/54} />)}
+              {value === "anomaly" && <><path d="M1 21h15l4-6 6 11 7-22 7 24 6-11 5 4h20" pathLength="1" />
+                <circle cx="33" cy="5" r="4" fill="currentColor" stroke="none" /></>}
+              {value === "narrative" && <path d="M7 8h58M7 18h46M7 28h27" strokeWidth="4" strokeLinecap="round" pathLength="1" />}
+            </svg>
           </button>
         ))}
       </div>
@@ -611,7 +619,7 @@ export default function Catalog({
                 return (
                   <div className={"catalog-card" + (open ? " open" : "")} key={m.name} data-module={m.name} data-tone={tone}>
                     <button type="button" aria-expanded={open}
-                      className="catalog-card-head" aria-label={`${label} ${m.name}`}
+                      className="catalog-card-head" aria-label={label} aria-description={demo?.[1] || sentence}
                       onClick={event => shareSurface("module", event.currentTarget.parentElement!, () => toggle(m.name))}
                     >
                       <span className="gallery-title"><Icon className="catalog-symbol" />
@@ -621,7 +629,7 @@ export default function Catalog({
                       </span>
                       {!!instances.length && <small title="本方案的指标数">{instances.length} 项</small>}
                       <span className="gallery-arrow" aria-hidden="true"><DownOutlined /></span></span>
-                      <span className="catalog-purpose">{demo?.[1] || sentence}</span>
+                      {(open || !demo) && <span className="catalog-purpose">{demo?.[1] || sentence}</span>}
                       {!open && demo && <MiniExample kind={demo[0]} />}
                     </button>
                     {open && <>

@@ -2,7 +2,7 @@ import { memo, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { Button, Dropdown, message } from "antd";
 import { hasRoomForDrop, NO_ROOM, readableCanvasWidth } from "../canvasRowLayout";
 import { rowChildrenOf } from "../blockRows";
-import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, MoreOutlined, ReloadOutlined } from "@ant-design/icons";
+import { ArrowDownOutlined, ArrowUpOutlined, CopyOutlined, DeleteOutlined, MoreOutlined, ReloadOutlined, SwapOutlined, BarChartOutlined, SplitCellsOutlined, AppstoreOutlined } from "@ant-design/icons";
 import { blockId } from "../selection";
 import { chartAvailability, chartShapeOf } from "../chartCapabilities";
 import type { Block, ReportPreview } from "../types";
@@ -130,13 +130,7 @@ const CanvasCard = memo(function CanvasCard({
       onClick={() => events.current.focusBlock(idx)}
     >
       {manual && <div className="block-tag">
-        <SortHandle className="drag-dots" label={block.type === "row" ? `整行 ${idx + 1}` : `内容块 ${idx + 1}：${block.metric || block.type}`} />
-        <span className="type-name" title={[block.type, block.metric].filter(Boolean).join(" · ")}>
-          {blockNames[block.type] || "内容块"}
-          {block.metric && block.metric !== (block.config?.title ?? "") && (
-            <span className="metric-name"> · {block.metric}</span>
-          )}
-        </span>
+        <SortHandle className="drag-dots" label={block.type === "row" ? `整行 ${idx + 1}` : `内容块 ${idx + 1}：${label || blockNames[block.type] || "内容块"}`} />
         <span className="block-tools" role="group" aria-label={`第 ${idx + 1} 块操作`} onClick={e => e.stopPropagation()}>
           <Button type="text" size="small" icon={<ArrowUpOutlined />} title="上移" aria-label="上移"
             disabled={previous === undefined} onClick={() => events.current.moveBlockTo(idx, idx - 1)} />
@@ -150,22 +144,26 @@ const CanvasCard = memo(function CanvasCard({
             block.type === "row" || previous !== undefined || next !== undefined) && <Dropdown trigger={["click"]} onOpenChange={open => {
             const id = blockId(block);
             setOpenMenu(previous => open ? id : previous === id ? null : previous);
-          }} menu={{ items: [
-            ...(canTransfer ? [{ key: "transfer", label: "移动或复制内容块",
+          }} menu={{
+            // These menus start on the right edge of the report. Open nested
+            // choices toward the page, with the library's viewport fallback.
+            builtinPlacements: { rightTop: { points: ["tr", "tl"], offset: [-8, 0], overflow: { adjustX: 1, adjustY: 1 } } },
+            items: [
+            ...(canTransfer ? [{ key: "transfer", icon: <SwapOutlined />, label: "移动或复制内容块",
               onClick: () => events.current.openTransfer?.(block) }] : []),
             ...(canRefresh ? [{ key: "refresh", label: "取真实数据", icon: <ReloadOutlined />, onClick: () => events.current.refreshPreview?.() }] : []),
-            ...(convertible ? [{ key: "shape", label: "图表转换", onClick: () => {
+            ...(convertible ? [{ key: "shape", icon: <BarChartOutlined />, label: "图表转换", onClick: () => {
               if (more.current) setAnchor(more.current);
             } }] : []),
             ...(block.type === "row" ? [
-              { key: "ungroup", label: "拆分并排", onClick: () => events.current.ungroupRow(idx) },
+              { key: "ungroup", icon: <SplitCellsOutlined />, label: "拆分并排", onClick: () => events.current.ungroupRow(idx) },
             ] : [
-              ...(existingRows.length ? [{ key: "insert", label: "插入并排组", children: existingRows }] : []),
+              ...(existingRows.length ? [{ key: "insert", icon: <AppstoreOutlined />, label: "插入并排组", children: existingRows }] : []),
               ...(previous !== undefined && previous !== "row" ? [
-                { key: "group-up", label: fits(idx - 1) ? "与上一块并排" : NO_ROOM, disabled: !fits(idx - 1), onClick: () => place(idx - 1, "right") },
+                { key: "group-up", icon: <ArrowUpOutlined />, label: fits(idx - 1) ? "与上一块并排" : NO_ROOM, disabled: !fits(idx - 1), onClick: () => place(idx - 1, "right") },
               ] : []),
               ...(next !== undefined && next !== "row" ? [
-                { key: "group-down", label: fits(idx + 1) ? "与下一块并排" : NO_ROOM, disabled: !fits(idx + 1), onClick: () => place(idx + 1, "left") },
+                { key: "group-down", icon: <ArrowDownOutlined />, label: fits(idx + 1) ? "与下一块并排" : NO_ROOM, disabled: !fits(idx + 1), onClick: () => place(idx + 1, "left") },
               ] : []),
             ]),
           ] }}>

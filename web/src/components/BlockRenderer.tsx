@@ -1,3 +1,4 @@
+import { DownOutlined } from "@ant-design/icons";
 import { EvidenceParagraphBlock } from "./EvidenceParagraphFields";
 import { chartAxes, chartMarks, markBinding } from "../chartMarks";
 import { rankingTable, sampleTable } from "../businessRules";
@@ -8,7 +9,8 @@ import {
   ARCHIVE_ORDER_BINDING_INVALID, archiveOrderBinding, orderBindingLabel, orderNumberAmount, storedOrderNumber,
 } from "../archiveOrderBinding";
 const ORDER_STORES = "history_store_complaints", ORDER_TREND = "archive_rollforward_series";
-import { findingItems, findingText, numberedPreview, numberedToken, pendingProse, prosePreview, type ReferenceIssue } from "../findings";
+import { findingItems, findingText, numberedPreview, numberedToken, pendingProse, prosePreview } from "../findings";
+import { previewCopy, ReferenceNotes } from "./ReferenceNotes";
 import { METRIC_OPTIONAL_TYPES } from "./blockChoices";
 import { matrixRows } from "../matrixRows";
 import { floatingTooltip } from "../floatingTooltip";
@@ -56,7 +58,7 @@ function DataChart({ option, block, onClick }: {
     <ReactEChartsCore
       key={JSON.stringify([block.metric, shape, series, option.yAxis?.length])}
       echarts={echarts} option={{ ...option, ...motion, tooltip: floatingTooltip(option.tooltip) }} onEvents={onClick ? { click: onClick } : undefined}
-      style={{ height: "100%", width: "100%" }} opts={{ renderer: "svg" }}
+      style={{ height: "var(--plot-size, 100%)", width: "var(--plot-size, 100%)" }} opts={{ renderer: "svg" }}
     />
   );
 }
@@ -304,7 +306,8 @@ function BlockRowLayout({
               title="移除此块，剩下的一块恢复独占一行"
               onClick={(event) => { event.stopPropagation(); onRemoveChild(index); }}>×</button>
           )}
-          {renderBlock(child, theme, loading, columnNotes)}
+          {/* Wait for column widths so ECharts never initializes at full-row width. */}
+          {width > 0 && renderBlock(child, theme, loading, columnNotes)}
         </div>
       ))}
       {split && positions.map((position, index) => (
@@ -386,18 +389,17 @@ function TableSpark({ points, latest, title }: { points: SparkPoint[]; latest: s
 
 export const TableEditing = createContext(false);
 
-function OmittedRows({ count }: { count: number }) {
-  return useContext(TableEditing) ? <p className="muted">还有 {count} 行未展示</p> : null;
-}
-
 function LedgerOnlyTable({ block, children }: { block: Block; children: React.ReactNode }) {
   const editing = useContext(TableEditing);
+  const [expanded, setExpanded] = useState(false);
   return <div className="ledger-only-table">
     <div className="ledger-only-notice">
       <strong>仅台账 · {String(block.config.ledger_sheet || "未指定工作表")}</strong>
-      <div className="muted">{editing ? "这张表不进正文" : String(block.config.title || block.metric) + "（不进正文）"}</div>
+      {!!block.config.title && <span>{String(block.config.title)}</span>}
+      {editing && children && <button type="button" aria-expanded={expanded} aria-label="台账预览"
+        onClick={event => { event.stopPropagation(); setExpanded(!expanded); }}><DownOutlined /></button>}
     </div>
-    {editing && children}
+    {expanded && children}
   </div>;
 }
 
@@ -587,7 +589,6 @@ function TableBlock({ block, columnNotes }: { block: Block; columnNotes?: Record
       {omitted > 0 && cfg.show_limit_note !== false && <p className="table-notes" role="note">
         共 {sourceRows.length} 条，{table.orderNote}展示前 {limit} 条。
       </p>}
-      {omitted > 0 && <OmittedRows count={omitted} />}
       {autoBars && <p className="table-notes">数据条自动范围按本表当前显示的数值行计算（含显示的小计）。</p>}
       {legends.length > 0 && <div className="table-notes" role="note">{legends}</div>}
       {trendLegend.length > 0 && <div className="table-notes" role="note">{trendLegend}</div>}
@@ -623,7 +624,7 @@ function HeatBlock({ block, theme }: { block: Block; theme?: Theme }) {
       itemStyle: { borderColor: "#fff", borderWidth: 1 } }],
   };
   return <>{title}<div className="muted share-chart-note">{matrix.note}</div>
-    <div className="chart-frame"><DataChart option={option} block={block} /></div></>;
+    <div className="chart-frame dense-chart"><DataChart option={option} block={block} /></div></>;
 }
 
 function FacetLines({ block, labels, groups, values, colors, unit }: {
@@ -1200,7 +1201,8 @@ function ChartBlock({
               ))}
             </div>
           )}
-          <div className="chart-frame" ref={chartEvidence} tabIndex={orderMonths.length?-1:undefined}>
+          <div className={dualAxis || (isBarh && labels.length > 8) ? "chart-frame dense-chart" : "chart-frame"}
+            ref={chartEvidence} tabIndex={orderMonths.length?-1:undefined}>
             <DataChart option={option} block={block} onClick={orderMonths.length ? event=>{
               if(event.componentType==="series" && chartEvidence.current)knowMonth(String(event.name),chartEvidence.current);
             } : undefined}/>
@@ -1318,7 +1320,7 @@ function TextBlock({ block }: { block: Block }) {
     {content}
     <ReferenceNotes issues={prose?.issues ?? numbered?.issues ?? []} />
   </div>;
-  if(!archive)return renderBody(prose?.text ?? body(text));
+  if(!archive)return renderBody(previewCopy(prose) ?? body(text));
   const bound=archiveOrderBinding(block);
   if(bound)return renderBody(bound.map((part,i)=>{
     if(part.state==="literal")return part.text.replace(numberedToken(), numberLabel);
@@ -1328,7 +1330,7 @@ function TextBlock({ block }: { block: Block }) {
       expected:{field:part.field,value:part.amount}}}>{part.text}</OrderEvidenceLink>;
   }));
   const typed=storedOrderNumber(block);
-  if(!typed.attached)return renderBody(prose?.text ?? body(text));
+  if(!typed.attached)return renderBody(previewCopy(prose) ?? body(text));
   const b=typed.binding;
   if(!b)return renderBody(<>{body(text)} <span role="status">{ARCHIVE_ORDER_BINDING_INVALID}</span></>);
   return renderBody(<>{body(text.slice(0,b.start))}<OrderEvidenceLink target={{
@@ -1450,17 +1452,9 @@ function StatsBlock({ block }: { block: Block }) {
   </>;
 }
 
-function ReferenceNotes({ issues, at }: { issues: ReferenceIssue[]; at?: string }) {
-  if (!issues.length) return null;
-  return <ul className="reference-notes" aria-label={issues.some(issue => issue.kind === "manual_review") ? "内容待核对" : "引用待核对"}>
-    {issues.map(({ metric, ref, reason }, index) => <li key={index}>{at ? at + "：" : ""}
-      {metric ? metric + " · " : ""}{ref} · {reason}</li>)}
-  </ul>;
-}
-
 function FindingsBlock({ block }: { block: Block }) {
   const rows = findingItems(block).map((item, index) => findingText(block, item, index));
-  const texts = rows.map(row => row.text).filter(Boolean);
+  const texts = rows.map(previewCopy).filter(Boolean);
   return <div className="findings-box">
     <strong>{String(block.config.title || "核心发现")}</strong>
     {block.config.paragraph ? <div>{texts.join(" ")}</div> :
@@ -1484,7 +1478,7 @@ function ScopeBlock({ block }: { block: Block }) {
   });
   return <div className="scope-copy">
     <span>数据范围与口径</span>
-    <p>{(prose?.text ?? pendingProse(text)) || "本节暂无口径说明。"}</p>
+    <p>{(previewCopy(prose) ?? pendingProse(text)) || "本节暂无口径说明。"}</p>
     {prose ? <ReferenceNotes issues={prose.issues} /> :
       unresolved && <small>部分引用暂无结果，修改引用后保存并重新取数。</small>}
   </div>;
@@ -1530,7 +1524,7 @@ function AuthoredNote({ block, slot }: { block: Block; slot: "lead" | "note" | "
   if (block.type === "table" && slot === "note" && tableNoteIsRepeated(block))
     return <ReferenceNotes issues={prose?.issues ?? []} />;
   return <div className="table-notes" role="note">
-    {slot === "note" && "注："}{prose?.text ?? pendingProse(source)}
+    {slot === "note" && "注："}{previewCopy(prose) ?? pendingProse(source)}
     <ReferenceNotes issues={prose?.issues ?? []} />
   </div>;
 }

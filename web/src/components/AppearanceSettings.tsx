@@ -1,4 +1,5 @@
 import { Switch } from "antd";
+import { CheckOutlined } from "@ant-design/icons";
 import { setAppearance, useAppearance } from "../appearance";
 import { skins } from "../palette";
 
@@ -7,19 +8,22 @@ const choices = [["sky", "晴空蓝"], ["mist", "薄雾蓝"], ["lake", "湖天�
 export default function AppearanceSettings() {
   const { skin, frost, temporary } = useAppearance();
   return <section className="appearance" aria-label="工作台外观">
-    <div className="skin-heading">
-      <strong>外观</strong>
-      {temporary && <span role="status">浏览器存储不可用，仅本页生效</span>}
+    <strong>外观</strong>
+    <div className="skin-options" role="group" aria-label="工作台配色">
+      <span className="skin-current" aria-hidden="true"
+        style={{ transform: `translateX(${100 * choices.findIndex(([id]) => id === skin)}%)` }} />
+      {choices.map(([id, title]) => (
+        <button key={id} type="button" aria-pressed={skin === id} onClick={() => setAppearance({ skin: id })}>
+          <span className="skin-dot" aria-hidden="true" style={{ backgroundColor: skin === id ? skins[id].primary : skins[id].skyLine }}>
+            {skin === id && <CheckOutlined />}
+          </span>
+          {title}
+        </button>
+      ))}
     </div>
-    <div className="skin-controls">
-      <div className="skin-options" role="group" aria-label="工作台配色">
-        {choices.map(([id, title]) =>
-          <button key={id} type="button" aria-pressed={skin === id} onClick={() => setAppearance({ skin: id })}>
-            <span aria-hidden="true" style={{ backgroundColor: skins[id].skyLine }} />{title}
-          </button>)}
-      </div>
-      <label className="skin-toggle"><Switch checked={frost} aria-label="磨砂浮层" onChange={value => setAppearance({ frost: value })} />磨砂浮层</label>
-    </div>
-    {frost && <small className="glass-fallback">受浏览器支持或系统偏好限制，当前使用不透明底色。</small>}
+    <label className="skin-toggle">
+      <Switch checked={frost} aria-label="磨砂浮层" onChange={value => setAppearance({ frost: value })} />磨砂浮层
+    </label>
+    {temporary && <span role="status">浏览器存储不可用，仅本页生效</span>}
   </section>;
 }

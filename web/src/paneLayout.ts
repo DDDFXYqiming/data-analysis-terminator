@@ -21,12 +21,16 @@ export function paneGeometry(viewportWidth: number, preference: number, expanded
   };
 }
 
-export function fitZoom(width: number, height: number) {
-  if (width <= 0) return 1;
-  const paperWidth = 1180;
-  const chartWithHeader = 420 + 195;
-  const byHeight = height > 120 ? height / chartWithHeader : 1;
-  return Math.min(1, Math.max(0.5, Math.min(width / paperWidth, byHeight)));
+export const ZOOM_MIN = 0.5;
+export const ZOOM_MAX = 2;
+const PAPER_WIDTH = 1180;
+
+// Keep the unscaled layout independent of the slider, including on wide screens.
+export function canvasGeometry(contentWidth: number, zoom: number | "fit", immersive: boolean) {
+  const paperWidth = immersive ? PAPER_WIDTH : Math.max(PAPER_WIDTH, contentWidth);
+  const fit = contentWidth > 0 ? Math.min(1, contentWidth / paperWidth) : 1;
+  const effectiveZoom = zoom === "fit" ? Math.max(ZOOM_MIN, fit) : zoom;
+  return { paperWidth, effectiveZoom, scrollX: contentWidth > 0 && paperWidth * effectiveZoom > contentWidth + 1 };
 }
 
 type PaneContext = {

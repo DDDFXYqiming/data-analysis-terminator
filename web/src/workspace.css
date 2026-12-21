@@ -10,8 +10,8 @@
 .app-shell .app-header {
   flex-wrap: wrap;
   height: auto;
-  min-height: 65px;
-  padding-block: 8px;
+  min-height: 52px;
+  padding-block: 5px;
   border-bottom: 1px solid var(--hairline-soft);
   box-shadow: 0 1px 5px rgb(13 22 47 / 3%);
 }
@@ -35,10 +35,6 @@
 .app-body[data-sample-page] .report-sheet .block-sample-badge { display: none; }
 .app-body[data-focus-mode] .pane-outline { display: none; }
 .app-shell .app-body[data-focus-mode] .pane-center { padding-inline: clamp(20px, 5vw, 88px); }
-.app-body[data-focus-mode] .pane-center > .canvas-zoom {
-  max-width: 1180px;
-  margin-inline: auto;
-}
 .app-body[data-focus-mode] .zoom-dock { max-width: calc(100% - 40px); }
 .app-shell .outline-scroll > .outline-selection-surface { background: var(--primary-soft); }
 .app-shell .pane-outline { border-color: var(--hairline-soft); }
@@ -65,7 +61,6 @@
 .report-sheet .block-table tbody tr:hover > td { background-color: color-mix(in srgb, var(--primary-soft) 48%, transparent); }
 .report-sheet .block-table tbody td[colspan] { text-align: left; color: var(--ink-tertiary); white-space: normal; }
 .report-sheet :is(.block-text,.block-summary,.block-template) { max-width: 68em; line-height: 1.85; }
-.report-sheet .block-tag .metric-name { color: var(--ink-tertiary); }
 .app-shell .right-panel {
   border-color: var(--hairline-soft);
   box-shadow: -5px 0 18px rgb(13 22 47 / 4%);
@@ -123,31 +118,10 @@
 .right-panel .chat-input-wrap:focus-within { box-shadow: 0 0 0 2px var(--primary-soft); }
 .reply-details { font-size: 12px; line-height: 1.75; overflow-wrap: anywhere; }
 .reply-details[open] span { display: block; }
-.app-shell .reports-home, .app-shell .catalog-page {
+.app-shell .catalog-page {
   background: radial-gradient(ellipse 600px 280px at 92% 0%, var(--mist), transparent), var(--surface);
   scrollbar-gutter: stable;
 }
-.app-shell .reports-home .app-header { background-color: var(--canvas); }
-.reports-home .reports-intro { align-items: center; margin-bottom: 22px; }
-.reports-main .report-entry { position: relative; min-width: 0; }
-.reports-main .report-entry .report-card {
-  width: 100%;
-  height: 100%;
-  grid-template-rows: auto 1fr auto auto;
-  padding: 20px;
-  border-color: var(--hairline-soft);
-  box-shadow: 0 2px 4px rgb(13 22 47 / 2%);
-}
-.report-entry .report-sample { margin-right: 38px; color: var(--primary-deep); background: var(--primary-soft); }
-.report-entry .report-more { position: absolute; right: 13px; top: 16px; font-size: 17px; }
-.reports-main .report-entry[data-current] .report-card { border-color: var(--tool-edge); }
-.report-entry .report-id time { font: 12px var(--font-ui); color: var(--ink-tertiary); }
-.reports-main .report-entry:is(:hover,:focus-within) .report-card {
-  border-color: var(--tool-edge);
-  box-shadow: var(--paper-edge);
-}
-.report-entry .report-mark { background: var(--primary-soft); color: var(--primary); }
-.app-shell .report-shelf > p { font-size: 12px; color: var(--ink-tertiary); }
 .app-shell .catalog-card { background-color: var(--canvas); border-color: var(--hairline-soft); }
 .app-shell .catalog-page .catalog-grid { gap: 14px; }
 .app-shell .catalog-card-head { align-items: center; padding: 16px 16px 9px; }
@@ -211,13 +185,11 @@
   .app-shell .app-body .pane-outline { width: 192px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .app-shell :is(.report-entry,.report-mark,.catalog-symbol,.chat-hint,.hint-icon,.ins-disclosure,.reading-tools button,.report-link .anticon,.chat-hint .anticon,.catalog-tasks button,.nav-link) {
+  .app-shell :is(.catalog-symbol,.chat-hint,.hint-icon,.ins-disclosure,.reading-tools button,.chat-hint .anticon,.catalog-tasks button,.nav-link) {
     transition: color 150ms var(--ease), background-color 150ms var(--ease), border-color 150ms var(--ease), rotate 150ms var(--ease), translate 150ms var(--ease);
   }
   .app-shell :is(.report-card,.catalog-card-head,.chat-hint,.reading-tools button,.toolbar-btn,.sort-handle):active:not(:disabled) { translate: 0 1px; }
-  .report-entry:is(:hover,:focus-within) .report-link .anticon,
   .chat-hint:is(:hover,:focus-visible) .anticon { translate: 3px 0; }
-  .report-entry:is(:hover,:focus-within) .report-mark { translate: 0 -2px; }
   .app-shell :is(.data-source-trigger [aria-live] > span,.reading-tools,.reply-details[open] > span,.ins-tech[open] > code,.catalog-filters,.chat-review-state,.chat-notice) {
     animation: dat-reveal-control 150ms var(--ease);
   }
@@ -325,8 +297,6 @@
   .right-panel[data-free]:not([data-dragging]) {
     transition: left .3s ease, top .3s ease, width .3s ease, height .3s ease, box-shadow .2s ease;
   }
-  .outline-tools { transition: height .32s ease, opacity .23s ease, visibility .32s; }
-  .pane-outline .editor-tabs { transition: margin-top .32s ease; }
 }
 .right-panel .chat-input-wrap {
   padding: 8px;

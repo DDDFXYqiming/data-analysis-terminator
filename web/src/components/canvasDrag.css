@@ -100,21 +100,35 @@
   }
 }
 
-.report-sheet .block-card[data-kind="row"] > .block-tag {
-  bottom: 0;
+/* Handles and commands float in the existing gutters. */
+.report-sheet .block-card > .block-tag {
+  inset: 0;
   height: auto;
-  align-items: flex-start;
-  padding-top: 6px;
   pointer-events: none;
 }
-.report-sheet .block-card[data-kind="row"] > .block-tag > * { pointer-events: auto; }
-.report-sheet .block-card[data-kind="row"] .drag-dots {
+.report-sheet .block-card .drag-dots {
   position: absolute;
+  left: -19px;
+  width: 20px;
   top: 50%;
-  left: -28px;
-  width: 24px;
   transform: translateY(-50%);
+  pointer-events: auto;
 }
+.report-sheet .block-tools {
+  position: absolute;
+  right: 6px;
+  top: -14px;
+  z-index: 6;
+  background: var(--float-background);
+  backdrop-filter: var(--float-filter);
+  border: 1px solid var(--float-border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--panel-shadow);
+}
+.report-sheet .block-tools .ant-btn:not(:disabled) { color: var(--ink-secondary); }
+.report-sheet .block-tools .ant-btn-dangerous:not(:disabled) { color: var(--danger); }
+.report-sheet .block-tools .ant-btn:disabled { color: color-mix(in srgb, var(--ink-tertiary) 45%, transparent); }
+.report-sheet .block-card:is(:hover,:focus-within,.selected) .block-tools { border-color: var(--tool-edge); box-shadow: var(--shadow-flat); }
 .report-sheet .block-card[data-kind="row"]:has(.drag-dots:is(:hover, :focus-visible)),
 .block-row-cell:has(.row-child-handle:is(:hover, :focus-visible)) {
   outline: 1px solid var(--primary);
@@ -122,16 +136,16 @@
   border-radius: 6px;
 }
 
-.block-row-cell:has(.row-child-handle) {
-  padding-top: 26px;
-}
 .block-row-cell .row-child-handle {
   position: absolute;
-  top: 1px;
+  top: -20px;
   left: 0;
+  z-index: 4;
   width: 24px;
+  height: 20px;
 }
-.block-row-cell:has(.row-child-handle) .block-row-remove { top: 0; right: 0; }
+.block-row-cell:has(.row-child-handle) .block-row-remove { top: -20px; right: 0; opacity: 1; width: 19px; height: 19px; }
+.block-row-cell:last-of-type:has(.row-child-handle) .block-row-remove { right: 128px; }
 .block-row-layout.interactive .block-row-splitter {
   width: 16px;
   touch-action: none;

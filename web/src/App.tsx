@@ -31,11 +31,13 @@ import { chatReferences, type ScopeItem } from "./chat/ReferencePicker";
 import PaneSplitter from "./components/PaneSplitter";
 import { RightPanelEmpty } from "./components/RightPanel";
 import { paneLayout } from "./paneLayout";
+import { AppstoreOutlined, ExportOutlined, FileTextOutlined } from "@ant-design/icons";
 import { switchPane, switchTemplateMode } from "./switchTemplateMode";
 import { reducedMotion, useWorkspaceMotion } from "./motion";
 import { usePaneWidth } from "./usePaneWidth";
 import type { RightPanelTab } from "./components/RightPanel";
 import { useCanvas } from "./useCanvas";
+import CanvasZoom from "./components/CanvasZoom";
 import { useEditorStructure } from "./useEditorStructure";
 import { useProfile } from "./useProfile";
 import { useModuleCatalog } from "./useModuleCatalog";
@@ -60,7 +62,6 @@ import {
   Dropdown,
   Modal,
   Select,
-  Slider,
   Spin,
   Tooltip,
   message,
@@ -82,6 +83,11 @@ import {
   EditOutlined,
   PlusOutlined,
   PlusSquareOutlined,
+  LinkOutlined,
+  PaperClipOutlined,
+  UndoOutlined,
+  RedoOutlined,
+  FileSearchOutlined,
 } from "@ant-design/icons";
 import {
   fetchProfile,
@@ -255,7 +261,8 @@ function App() {
   } | null>(null);
   const liveLedgerProposal = useRef(ledgerProposal);
   liveLedgerProposal.current = ledgerProposal;
-  const { scrollRef, canvasZoom, setCanvasZoom, effectiveZoom, stepZoom, ZOOM_MIN, ZOOM_MAX, ZOOM_STEP } = useCanvas(!home && view === "editor");
+  const { scrollRef, canvasZoom, setCanvasZoom, effectiveZoom, paperWidth, scrollX } =
+    useCanvas(!home && view === "editor" && editorTab === "body", immersive && !manual);
   const { chapters, flatSections, activeSec, blocksOf, currentBlock, dirty, saving, refreshing, trialBusy, trialRun, cancelTrial, changeCount,
     regrouping, groupDraft, setGroupDraft, groupMetric, groupKey, groupDisabled, blockLoading, resetEditor,
     addChapter, addSection, addBlock, renameNode, setChapterOverview, deleteChapter, deleteSection, deleteBlock, duplicateBlock, updateBlock,
@@ -1481,10 +1488,17 @@ function App() {
     : parked ? "有草稿" : recovery.at || changedTabs.length ? "草稿已保存" : "已保存";
   const statusRows = parked ? Object.keys(parked.changes) as (keyof Changes)[] : changedTabs;
   const draftInfo = statusRows.map(k => tabNames[k]).join("、");
-  const saveState = <Popover trigger="click" placement="bottomRight" content={<div className="draft-info">
+  const saveState = !draftTime && !changedTabs.length && !parked ? (
+    <span className={`save-state is-saved${saveReceipt ? " is-confirmed" : ""}`} role="status"
+      onAnimationEnd={event => { if (event.animationName === "dat-saved") setSaveReceipt(false); }}>
+      {recovery.state === "pending" || recovery.state === "loading" ? <LoadingOutlined />
+        : ["conflict", "failed"].includes(recovery.state) ? <ExclamationCircleOutlined /> : <CheckOutlined />}
+      {statusText}
+    </span>
+  ) : <Popover arrow={false} trigger="click" placement="bottomRight" content={<div className="draft-info">
     <strong>{statusText}</strong>
     {draftTime > 0 && <div>{new Date(draftTime).toLocaleString()} · {draftInfo}</div>}
-    <div>{recovery.lastSaved ? "最近正式保存 " + recovery.lastSaved : "本浏览器暂无正式保存记录"}</div>
+    {recovery.lastSaved && <div>最近正式保存 {recovery.lastSaved}</div>}
     {draftTime > 0 && <div>草稿用于恢复，不会替换正式版本。</div>}
     {parked && <Button size="small" onClick={() => hideDraft(false)}>查看草稿提示</Button>}
   </div>}>
@@ -1565,11 +1579,20 @@ function App() {
           value={profile}
           className="profile-switch"
           aria-label="查找方案"
-          popupMatchSelectWidth={false}
+          classNames={{ popup: { root: "profile-list" } }}
+          popupMatchSelectWidth={354}
+          virtual={false}
+          listHeight={324}
+          optionRender={({ data }) => <span className="profile-choice">
+            <FileTextOutlined />
+            <span>{data.value.startsWith("mock_") ? data.title.replace(/（虚构）$/, "") : data.title}</span>
+            {data.value === profile && <CheckOutlined />}
+          </span>}
+          menuItemSelectedIcon={null}
           showSearch={{ optionFilterProp: "label" }}
           notFoundContent="未找到匹配的方案"
           options={profiles.map(({ name, description }) => ({
-            value: name, label: description && description !== name ? `${description}（${name}）` : name,
+            value: name, title: description || name, label: description && description !== name ? `${description}（${name}）` : name,
           }))}
           labelRender={({ value }) => profiles.find(p => p.name === value)?.description || String(value ?? "")}
           disabled={editingBusy || refreshing || regrouping || trialBusy}
@@ -1597,23 +1620,23 @@ function App() {
           onOpenChange={open => setHeaderMenu(current => open ? "more" : current === "more" ? null : current)} menu={{ items: [
           ...(!manual && bodyView ? [{ key: "focus", label: focusMode ? "退出沉浸阅读" : "沉浸阅读",
             icon: focusMode ? <FullscreenExitOutlined /> : <FullscreenOutlined />, onClick: () => setImmersive(!focusMode) }] : []),
-          { key: "refresh", label: "重新取数（不生成文件）", icon: <ReloadOutlined />,
+          { key: "refresh", label: "重新取数", icon: <ReloadOutlined />,
             title: "重新取数，保留未保存的编辑，不生成报告文件",
             disabled: !bodyView || refreshing || !refreshPreview, onClick: () => refreshPreview?.() },
           { type: "divider" },
-          { key: "back", label: "退回上一步　Ctrl+Z", title: nextUndo?.summary,
+          { key: "back", icon: <UndoOutlined />, label: "撤销", extra: "Ctrl+Z", title: nextUndo?.summary,
             disabled: !bodyView || !canUndo || editingBusy, onClick: undo },
-          { key: "forward", label: "恢复刚才的修改　Ctrl+Shift+Z", title: nextRedo?.summary,
+          { key: "forward", icon: <RedoOutlined />, label: "重做", extra: "Ctrl+Shift+Z", title: nextRedo?.summary,
             disabled: !bodyView || !canRedo || editingBusy, onClick: redo },
           { type: "divider" },
           { key: "business-rules", label: "业务规则", icon: <SettingOutlined />,
             disabled: !profile || loading || editingBusy || lockedDraft, onClick: () => {setRuleSeed(undefined);setRuleProfile(profile);} },
-          { key: "metric-scope", label: "核对和切换统计口径", icon: <SettingOutlined />,
+          { key: "metric-scope", label: "核对和切换统计口径", icon: <FileSearchOutlined />,
             disabled: !profile || loading || ledgerMoveBlocked,
             onClick: () => openMetricScopes(profile) },
           { key: "latest", label: "查看上次成品", icon: <EyeOutlined />,
             disabled: loading || !profile, onClick: () => showArtifact(null) },
-          { key: "history", label: "历史报告（查找以前的文件）", icon: <HistoryOutlined />,
+          { key: "history", label: "历史报告", icon: <HistoryOutlined />,
             disabled: loading || !profile, onClick: () => setHistoryOpen(true) },
         ] }}>
           <Button type="text" className="toolbar-btn header-menu more-menu" size="small" disabled={loading} aria-haspopup="menu" aria-expanded={headerMenu === "more"} title="更多" aria-label="更多" icon={<EllipsisOutlined />} />
@@ -1644,13 +1667,13 @@ function App() {
                     icon: <CloudUploadOutlined />,
                     disabled: !profile || editingBusy || refreshing || loading || fieldDraft.dirty || source.sourceReadOnly,
                     onClick: () => setImportOpen(true) },
-                  ...(source.dataset ? [{key:"linked",label:"数据源与辅助字典",onClick:()=>setLinkedSourcesOpen(true)}] : []),
-                  {key:"auxiliary-evidence",label:"同方案辅助资料",disabled:!profile||loading,onClick:()=>setMaterialOpen(true)},
+                  ...(source.dataset ? [{key:"linked",icon:<LinkOutlined />,label:"数据源与辅助字典",onClick:()=>setLinkedSourcesOpen(true)}] : []),
+                  {key:"auxiliary-evidence",icon:<PaperClipOutlined />,label:"同方案辅助资料",disabled:!profile||loading,onClick:()=>setMaterialOpen(true)},
                   { key: "refresh", label: dataAction,
                     icon: <ReloadOutlined />, title: "只更新画布数据，不生成报告文件",
                     disabled: !bodyView || !profile || loading || refreshing || editingBusy || regrouping || !refreshPreview,
                     onClick: () => refreshPreview?.() },
-                  { key: "reuse", label: "载入上次取数结果",
+                  { key: "reuse", icon: <HistoryOutlined />, label: "载入上次取数结果",
                     title: "仅核对数据版本并载入匹配的结果，不重新计算指标。",
                     disabled: !bodyView || !refreshPreview,
                     onClick: () => void handleRefreshPreview(true, true) },
@@ -1662,20 +1685,22 @@ function App() {
                   { key: "sample", label: <span className="data-source-option"><span>示例数据</span>{mockPreview && <CheckOutlined />}</span>,
                     disabled: !profile || loading || refreshing || editingBusy || regrouping,
                     onClick: () => setMockPreview(true) },
-                  { type: "divider" },
-                  { key: "note", disabled: true, label: (
-                    <div className="data-source-note">
-                      <strong>最近成功取数 · {fetchedAtLabel(fetchedAt)}</strong>
-                      <span>{dataNote}</span>
-                      {previewError && <span className="data-source-error">{previewError}</span>}
-                    </div>
-                  ) },
+                  ...(fetchedAt || previewError || refreshing || previewStale || mixed || previewMode === "fallback" ? [
+                    { type: "divider" as const },
+                    { key: "note", disabled: true, label: (
+                      <div className="data-source-note">
+                        {fetchedAt && <span>最近取数 · {fetchedAtLabel(fetchedAt)}</span>}
+                        {(previewError || refreshing || previewStale || mixed || previewMode === "fallback") && <span>{dataNote}</span>}
+                        {previewError && <span className="data-source-error">{previewError}</span>}
+                      </div>
+                    ) },
+                  ] : []),
                 ],
               }}
             >
               <Button ref={dataButton} className="toolbar-btn data-source-trigger" size="small" aria-haspopup="menu"
                 disabled={!profile || loading || editingBusy || regrouping}
-                title={dataTitle} aria-label={`数据来源 · ${dataLabel}`}
+                aria-description={dataTitle} aria-label={`数据来源 · ${dataLabel}`}
                 data-state={refreshing ? "loading" : previewError || previewMode === "fallback" ? "error" :
                   previewMode === "mock" ? "mock" : previewStale ? "stale" : samplePage || mixed ? "example" : previewMode}
                 icon={refreshing ? <LoadingOutlined /> : previewError || previewStale ? <ExclamationCircleOutlined /> : previewMode === "mock" ? <EyeOutlined /> : <DatabaseOutlined />}>
@@ -1803,7 +1828,7 @@ function App() {
         data-pane-overlay={paneWidth.overlay || dockedChatOverlay ? "" : undefined}
         data-focus-mode={focusMode ? "" : undefined}
         data-sample-page={samplePage ? "" : undefined}
-        data-read-edge={!manual && layout.right === "inspector-empty" ? "" : undefined}
+        data-read-edge={layout.right === "inspector-empty" ? "" : undefined}
         style={{
           "--right-pane-w": `${paneWidth.width}px`,
           "--chat-overlay-w": `${paneWidth.openWidth}px`,
@@ -1857,17 +1882,17 @@ function App() {
             }
             setEditorTab(next);
           }}
-          outputSettings={<>
-            <OutputSettings key={profile} profile={profile} disabled={lockedDraft || loading || refreshing || saving || running || !!changedTabs.length} onSaved={display => {
+          outputSettings={<OutputSettings key={profile} profile={profile}
+            disabled={lockedDraft || loading || refreshing || saving || running || !!changedTabs.length}
+            pendingChanges={!!changedTabs.length}
+            onSaved={display => {
               if (display) applyDisplayPolicy(display.policy);
               else { void recovery.refreshBase().catch(() => {}); void handleRefreshPreview(); }
-            }} openSignal={outputSettingsSignal} />
-            {dirty && <div className="output-lock">请先保存，再修改正文输出设置。</div>}
-          </>}
+            }} openSignal={outputSettingsSignal} />}
           onOpenSettings={() => setSettingsOpen(true)}
         />
 
-        <div className="pane-center" ref={scrollRef} role="region" tabIndex={0} aria-label="报告工作区">
+        <div className="pane-center" ref={scrollRef} data-scroll-x={bodyView && scrollX ? "" : undefined} role="region" tabIndex={0} aria-label="报告工作区">
           {!layout.chatOpen && !chatBusy && chat.messages[chat.messages.length - 1]?.status === "stopped" && (
             <div className="plan-banner" role="status">
               <b>有未完成的对话任务</b>
@@ -2054,12 +2079,7 @@ function App() {
           ) : (
             <div
               className="canvas-zoom" data-section={activeSec.section.id}
-              style={
-                {
-                  zoom: effectiveZoom,
-                  "--canvas-zoom": String(effectiveZoom),
-                } as React.CSSProperties
-              }
+              style={{ "--canvas-zoom": effectiveZoom, zoom: effectiveZoom, width: paperWidth } as React.CSSProperties}
             >
               {canvasChapter && <ChapterOverviewHeading chapter={canvasChapter} values={overviewValues} stale={previewStale}
                 onEdit={manual && !lockedDraft ? () => openChapterOverview(canvasChapter.id) : undefined}/>}
@@ -2072,33 +2092,11 @@ function App() {
                       ? `画布 v${preview.dataset.version} · 最新 v${source.dataset.version}，请重新取数`
                       : source.dataset.version ? `本地数据 v${source.dataset.version} · ${source.dataset.rowCount} 行` : "本地文件 · 待导入"}
                   </span>}
-                  {manual && <>
-                  {preview?.title && <span className="dot">·</span>}
-                  <span className="mono" title={activeSec.section.renderer}>
-                    {blocksOf(activeSec.section).length} 个块
-                  </span>
-                  </>}
                 </div>
                 <div className="section-heading">
                   <div className="section-title-group">
                     <h1 className="canvas-title">{activeSec.section.title}</h1>
                   </div>
-                  {canTransfer && activeSec.section.renderer === "table_section" && !!blocksOf(activeSec.section).length &&
-                    <Button size="small" type="text" onClick={() => setDeliveryRoute({ profile,
-                      initial: blockId(currentBlock || blocksOf(activeSec.section)[0]) })}>交付去向</Button>}
-                  {canTransfer && activeSec.section.renderer === "table_section" && blocksOf(activeSec.section).length > 1 &&
-                    <Button size="small" type="text"
-                      onClick={() => setTransfer({ profile, source: activeSec.section.id, initial: [] })}>批量编排</Button>}
-                  {manual && !!blocksOf(activeSec.section).length && (
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<PlusOutlined />}
-                      aria-label="在本节添加块"
-                      title="在本节添加块"
-                      onClick={() => showPane("picker")}
-                    />
-                  )}
                 </div>
               </header>
 
@@ -2127,72 +2125,26 @@ function App() {
                   <Button type="primary" className="add-btn" onClick={() => showPane("picker")}>添加第一个块</Button>
                 </> : <Button onClick={() => showPane("chat")}>让 AI 补充内容</Button>}
                 </div>
-              ) : manual && <div className="add-block-row">
+              ) : <div className="add-block-row" inert={!manual} aria-hidden={!manual}>
                 <span className="line" />
-                <button
-                  className="add-btn"
-                  onClick={() => showPane("picker")}
-                >
-                  + 添加块
-                </button>
+                <Button className="add-btn" size="small" icon={<PlusOutlined />} aria-label="在本节添加块"
+                  onClick={() => showPane("picker")}>添加块</Button>
+                {canTransfer && activeSec.section.renderer === "table_section" && <>
+                  {blocksOf(activeSec.section).length > 1 && <Button size="small" icon={<AppstoreOutlined />}
+                    onClick={() => setTransfer({ profile, source: activeSec.section.id, initial: [] })}>批量编排</Button>}
+                  <Button size="small" icon={<ExportOutlined />} onClick={() => setDeliveryRoute({ profile,
+                    initial: blockId(currentBlock || blocksOf(activeSec.section)[0]) })}>交付去向</Button>
+                </>}
                 <span className="line" />
               </div>}
             </div>
           )}
         </div>
 
-        {bodyView && !home && <ScrollCue target={scrollRef} fade={false} />}
+        {bodyView && !home && !scrollX && <ScrollCue target={scrollRef} fade={false} />}
 
         {bodyView && paneWidth.dockFits && !loading && (
-          <div
-            className="zoom-dock"
-          >
-            <Button
-              size="small"
-              type="text"
-              disabled={effectiveZoom <= ZOOM_MIN}
-              onClick={() => setCanvasZoom(stepZoom(effectiveZoom, -ZOOM_STEP))}
-              aria-label="缩小"
-            >
-              −
-            </Button>
-            <Tooltip title={canvasZoom === "fit" ? "当前是「适宽」，拖动可固定比例" : undefined}>
-              <Slider
-                className="zoom-slider"
-                min={ZOOM_MIN * 100}
-                max={ZOOM_MAX * 100}
-                step={5}
-                value={Math.round(effectiveZoom * 100)}
-                onChange={(v) => setCanvasZoom(v / 100)}
-                tooltip={{ formatter: (v) => `${v}%` }}
-              />
-            </Tooltip>
-            <span className="zoom-pct">{Math.round(effectiveZoom * 100)}%</span>
-            <Button
-              size="small"
-              type="text"
-              disabled={effectiveZoom >= ZOOM_MAX}
-              onClick={() => setCanvasZoom(stepZoom(effectiveZoom, ZOOM_STEP))}
-              aria-label="放大"
-            >
-              +
-            </Button>
-            <Tooltip title="缩放到能看全整页（当前 100% 是像素保真）">
-              <Button
-                size="small"
-                type="text"
-                className="zoom-fit"
-                aria-pressed={canvasZoom === "fit"}
-                icon={<svg width="17" height="17" viewBox="0 0 24 24" aria-hidden="true" fill="none"
-                  stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M3 7V4h5m8 0h5v3m0 10v3h-5m-8 0H3v-3M3 12h18m-3-3 3 3-3 3M6 9l-3 3 3 3" />
-                </svg>}
-                onClick={() => setCanvasZoom("fit")}
-              >
-                适宽
-              </Button>
-            </Tooltip>
-          </div>
+          <CanvasZoom zoom={effectiveZoom} fitting={canvasZoom === "fit"} onChange={setCanvasZoom} />
         )}
 
         {layout.expanded && !dockedChatOverlay && paneWidth.canSideBySide && (

@@ -7,7 +7,7 @@
 }
 
 @media screen and (min-width: 1081px) and (forced-colors: none) {
-  .reports-home, .catalog-page {
+  .catalog-page {
     background-image: radial-gradient(ellipse 340px 174px at right top, var(--mist), transparent);
     background-position: right top;
     background-size: 340px 174px;
@@ -15,11 +15,10 @@
     background-attachment: local;
   }
 
-  .reports-home { background-position: right top 65px; }
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .reports-home, .catalog-page { background-image: none; }
+  .catalog-page { background-image: none; }
 }
 
 .catalog-page > * {
@@ -110,7 +109,7 @@
 }
 
 .catalog-multi button:hover {
-  border-color: #d8dae0;
+  border-color: var(--sky-line);
 }
 
 .catalog-multi button[aria-pressed="true"] {
@@ -211,7 +210,7 @@
 }
 
 .catalog-card:hover {
-  border-color: #d8dae0;
+  border-color: var(--sky-line);
   box-shadow: var(--shadow-card);
 }
 

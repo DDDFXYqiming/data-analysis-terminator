@@ -9,9 +9,10 @@ import {
   Select,
   Spin,
   Tabs,
+  Tooltip,
   message,
 } from "antd";
-import { DeleteOutlined, PlusOutlined, RightOutlined, SettingOutlined } from "@ant-design/icons";
+import { DeleteOutlined, PlusOutlined, RightOutlined, SettingOutlined, ControlOutlined, LockOutlined } from "@ant-design/icons";
 import { fetchProfile, saveProfile } from "../api";
 import { NumberDisplayFields } from "./NumberDisplayFields";
 import { displayRuleProblem, type DisplayCategory, type DisplayPolicy } from "../numberDisplay";
@@ -414,11 +415,13 @@ function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) 
 export default function OutputSettings({
   profile,
   disabled,
+  pendingChanges,
   onSaved,
   openSignal,
 }: {
   profile: string;
   disabled: boolean;
+  pendingChanges?: boolean;
   onSaved: (display?: { policy: DisplayPolicy | undefined }) => void;
   openSignal?: number;
 }) {
@@ -516,9 +519,12 @@ export default function OutputSettings({
   };
   return (
     <>
-      <button type="button" className="outline-settings output-trigger" disabled={disabled || !profile} onClick={show}>
-        正文输出设置
-      </button>
+      <Tooltip arrow={false} placement="top" title={pendingChanges ? "请先保存，再修改正文输出设置。" : undefined}>
+        <button type="button" className="outline-settings output-trigger"
+          aria-disabled={disabled || !profile} onClick={disabled || !profile ? undefined : show}>
+          {pendingChanges ? <LockOutlined /> : <ControlOutlined />}正文输出设置
+        </button>
+      </Tooltip>
       <Modal
         title="正文输出设置"
         open={open}

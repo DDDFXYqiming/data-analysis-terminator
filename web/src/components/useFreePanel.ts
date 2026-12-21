@@ -16,8 +16,8 @@ function read(): Rect | null {
 
 function fit(bounds:Bounds, saved:Rect|null, full:boolean): Rect {
   const w = bounds.width - margin*2, h = bounds.height - margin*2;
-  const width = full ? w : clamp(saved?.width ?? 430, 336, w);
-  const height = full ? h : clamp(saved?.height ?? Math.round(h*.86), 340, h);
+  const width = full ? w : clamp(saved?.width ?? 396, 336, w);
+  const height = full ? h : clamp(saved?.height ?? Math.min(548, h-58), 340, h);
   return {
     width, height,
     left:clamp(saved?.left ?? bounds.width-width-margin,margin,bounds.width-width-margin),
