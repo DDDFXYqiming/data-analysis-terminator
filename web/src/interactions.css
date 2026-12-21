@@ -1,7 +1,12 @@
+/* Animate the rim itself, without updating the slider or its layout. */
+@property --rim-x { syntax: "<length-percentage>"; inherits: false; initial-value: 50%; }
+@property --rim-bottom { syntax: "<length-percentage>"; inherits: false; initial-value: 50%; }
+@property --rim-reach { syntax: "<length>"; inherits: false; initial-value: 180px; }
+
 /* The inset ring catches pointer light without washing out the content. */
 @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
   @media (forced-colors: none) and (update: fast) {
-    :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel[data-free],.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu)::after {
+    :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel:where([data-free]),.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu)::after {
       content: "";
       position: absolute;
       inset: 0;
@@ -16,7 +21,7 @@
       mask-composite: exclude;
       opacity: .38;
     }
-    :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel[data-free],.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu):hover::after { opacity: .88; }
+    :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel:where([data-free]),.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu):hover::after { opacity: .88; }
     /* Keep the reflection on the rim. The long vertical radius catches
        horizontal pointer travel across the middle of the controls. */
     :root[data-frost=on] .zoom-dock {
@@ -32,7 +37,10 @@
       --rim-color: color-mix(in srgb, var(--sky-line) 48%, white);
     }
     :root[data-frost=on] .zoom-dock::after {
-      background: radial-gradient(var(--rim-width) 180px at var(--light-x, 24%) calc(100% - var(--light-bottom, 20px)),
+      --rim-x: var(--light-x, 50%);
+      --rim-bottom: var(--light-bottom, 50%);
+      --rim-reach: var(--light-reach, 180px);
+      background: radial-gradient(var(--rim-width) var(--rim-reach) at var(--rim-x) calc(100% - var(--rim-bottom)),
           var(--rim-color) 11%, white 45%, transparent 82%),
         linear-gradient(140deg, white, transparent 38%, color-mix(in srgb, var(--sky-line) 16%, transparent) 82%, white);
     }
@@ -40,7 +48,7 @@
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel[data-free],.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu)::after { content: none; }
+  :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel:where([data-free]),.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu)::after { content: none; }
 }
 
 /* Match the selected report by name, without exposing implementation IDs. */
@@ -104,7 +112,16 @@ body .profile-list .ant-select-item-option-selected { box-shadow: none; }
   .block-card:not(:hover,:focus-within,.selected) > .block-tag .drag-dots { opacity: .42; }
 }
 @media (prefers-reduced-motion:no-preference) {
-  :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel[data-free],.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu)::after { transition: opacity .3s var(--ease); }
+  :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel:where([data-free]),.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu)::after { transition: opacity .3s var(--ease); }
+  :root[data-frost=on] .app-shell .zoom-dock::after {
+    transition-property: opacity, --rim-x, --rim-bottom, --rim-reach;
+    transition-duration: .45s;
+    transition-timing-function: cubic-bezier(.25,.65,.25,1);
+  }
+  :root[data-frost=on] .app-shell .zoom-dock:hover::after {
+    transition-duration: .15s, 65ms, 65ms, 65ms;
+    transition-timing-function: ease-out;
+  }
   .app-header .nav-link::before, .app-header .toolbar-btn .anticon, .zoom-dock button .anticon,
   .right-panel-actions .anticon, .outline-title-text, .outline-section .sort-handle, .block-card .sort-handle,
   .add-block-row button .anticon, .block-tools .anticon, .chat-hint .anticon, .panel-grip::before, .profile-choice .anticon,
