@@ -119,9 +119,9 @@
     transform: scaleX(0);
   }
   .app-header .nav-link:not(.active):is(:hover,:focus-visible)::before { transform: scaleX(1); }
-  .app-header :is(.anticon-down,.ant-select-suffix) { transition: rotate .2s var(--ease); }
+  .app-header .anticon-down { transition: rotate .2s var(--ease); }
   .app-header .data-source-trigger.ant-dropdown-open .anticon-down,
-  .app-header .profile-switch.ant-select-open .ant-select-suffix { rotate: 180deg; }
+  .app-header .profile-switch.ant-select-open .anticon-down { rotate: 180deg; }
 }
 @media (max-width: 1250px) {
   .app-header { --header-pad: 8px; gap: 9px; padding-inline: 12px; }
