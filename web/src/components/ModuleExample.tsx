@@ -1,5 +1,5 @@
 import { memo, useState } from "react";
-import { Button, Input, InputNumber, Radio } from "antd";
+import { Button } from "antd";
 import { ReloadOutlined, ArrowRightOutlined } from "@ant-design/icons";
 import { calculate, exampleInput, genres, libraries, periods, totalOf, wordInput, type ExampleKind, type Example } from "../catalogExamples";
 
@@ -107,22 +107,36 @@ export function ModuleExample({kind,onUse,chat}:{kind:ExampleKind;onUse:()=>void
     : kind==="burst"?values.map((_,i)=>"发生时间 "+(i+1)+"（分钟）"):kind==="problem"?["排队","缺书","噪声"]:kind==="sentiment"?["正向","中性","负向"]
     : kind==="bands"||kind==="filter"?values.map((_,i)=>`借期 ${i+1}（天）`):demo.labels;
   const choices=switches[kind];
+  const min = kind === "range" ? 1 : 0;
+  const max = kind === "range" ? 28 : kind === "weighted" ? 100 : 999999;
+  // Keep a blank edit local until blur. The demo always gets bounded integers.
+  const [blank, setBlank] = useState<number | null>(null);
   const wordLabels=kind==="latest"?["08:15","11:40","16:05"]:kind==="terms"?["原文","待核词"]:[];
   return <section className="module-lab" aria-label="独立示例">
     <div>
       <header><strong>示例输入</strong>
-        <Button size="small" type="text" icon={<ReloadOutlined/>} onClick={()=>{setValues(exampleInput(kind));setWords(wordInput(kind));setOption(0)}}>还原</Button>
+        <Button size="small" type="text" icon={<ReloadOutlined/>} onClick={()=>{setValues(exampleInput(kind));setWords(wordInput(kind));setOption(0);setBlank(null)}}>还原</Button>
       </header>
-      {choices && <Radio.Group size="small" optionType="button" value={option} onChange={e=>setOption(e.target.value)}
-        options={choices.map((label,value)=>({label,value}))}/>}
-      <div className="lab-fields">{words.length?words.map((value,i)=>{
-        const label=wordLabels[i]||"记录 "+(i+1);
-        return <label key={i}>{label}<Input size="small" aria-label={label} maxLength={60} value={value}
-          onChange={e=>setWords(words.map((w,j)=>j===i?e.target.value:w))}/></label>;
-      }):values.map((value,i)=><label key={i}>{labels[i]}
-        <InputNumber min={kind==="range"?1:0} max={kind==="range"?28:kind==="weighted"?100:999999} precision={0}
-          size="small" aria-label={labels[i]} value={value} onChange={n=>setValues(values.map((v,j)=>i===j?Number(n??0):v))}/>
-      </label>)}</div>
+      {choices && <div className="lab-choices">
+        {choices.map((label, index) => <button key={label} type="button" aria-pressed={option === index}
+          onClick={() => setOption(index)}>{label}</button>)}
+      </div>}
+      <div className="lab-fields">
+        {words.length ? words.map((value,i) => {
+          const label = wordLabels[i] || "记录 " + (i+1);
+          return <label key={i}>{label}<input aria-label={label} maxLength={60} value={value}
+            onChange={e => setWords(words.map((w,j) => i === j ? e.target.value : w))}/></label>;
+        }) : values.map((value,i) => <label key={i}>{labels[i]}
+          <input type="number" min={min} max={max} step={1} aria-label={labels[i]}
+            value={blank === i ? "" : value} onBlur={() => setBlank(null)}
+            onChange={e => {
+              const n = e.currentTarget.valueAsNumber;
+              setBlank(Number.isFinite(n) ? null : i);
+              const bounded = Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : min;
+              setValues(values.map((v,j) => i === j ? bounded : v));
+            }} />
+        </label>)}
+      </div>
       {kind==="rolling" && <div className="lab-window">
         <Plot demo={{...demo,rows:undefined}}/>
         <span>移动均值 · 至少 {option+2} 个有效月份</span>
