@@ -4,6 +4,7 @@ import { Button, Checkbox, Input, InputNumber, Modal, Radio, Select } from "antd
 import { fetchOpeningLedgers, type Ledger } from "../api";
 import { rowChildrenOf } from "../blockRows";
 import { isRow } from "../chartData";
+import { joinRankLayout } from "../tableRankWindow";
 import type { Block } from "../types";
 
 export type TableOutputContext = { profile: string; ledgers?: Ledger[]; blocks: Block[] };
@@ -188,14 +189,18 @@ export function TableDisplayEditor({ block, columns, provinceMetrics, update, Fi
   const window = isRow(cfg.table_rank_window) ? cfg.table_rank_window : null;
   const rawRows = block.data?.[String(cfg.rows || "")];
   const sourceColumns = block.data?.columns;
-  const choices = [...new Set([
+  const join = cfg.rows === "rows" ? joinRankLayout(block.data?._join_view) : null;
+  const joinKeys = Array.isArray(join?.keys) ? join.keys : [];
+  const joinMeasures = Array.isArray(join?.measures) ? join.measures : [];
+  const joinCanRank = !join || joinKeys.length === 1 && joinMeasures.includes(order.key);
+  const choices = [...new Set(join ? joinKeys.length === 1 ? joinKeys : [] : [
     ...columns.map(c => c.key),
     ...(Array.isArray(sourceColumns) ? sourceColumns.flatMap(c => isRow(c) && typeof c.key === "string" ? [c.key] : []) : []),
     ...(Array.isArray(rawRows) ? rawRows.slice(0, 20).flatMap(row => isRow(row) ? Object.keys(row) : []) : []),
     ...(window?.identity ? [String(window.identity)] : []),
   ])].filter(key => key !== order.key && /^[A-Za-z_][A-Za-z0-9_-]*$/.test(key))
     .map(value => ({value,label:String(columns.find(c=>c.key===value)?.label || value)}));
-  const canChooseWindow = !!cfg.rows && !!order.key && !grouped && !mode && !cfg.ledger_only && !cfg.province_column
+  const canChooseWindow = !!cfg.rows && !!order.key && joinCanRank && !grouped && !mode && !cfg.ledger_only && !cfg.province_column
     && !cfg.business_rank && !cfg.business_sample_id && !(Array.isArray(cfg.detail_fields) && cfg.detail_fields.length)
     && !block.data?.pivotSeries && !block.data?.calendarSeries && !block.data?.scopeSeries;
   const editWindow = (patch: Record<string,unknown>) => update({table_rank_window:{...window,...patch}});
@@ -227,10 +232,13 @@ export function TableDisplayEditor({ block, columns, provinceMetrics, update, Fi
     {grouped && <p className="ins-hint ins-table-hint">仅限制明细行，组内排序和小计按表格展示设置。</p>}
     {!mode && <Field label="正文排名区间">
       <Checkbox checked={!!window} disabled={!window && !canChooseWindow} onChange={e => update({
-        table_rank_window:e.target.checked ? {start:1,stop:null,ties:"position",identity:""} : undefined
+        table_rank_window:e.target.checked ? {start:1,stop:null,ties:"position",identity:joinKeys[0] ?? ""} : undefined
       })}>只显示排名区间</Checkbox>
     </Field>}
-    {!mode && !window && !canChooseWindow && !cfg.ledger_only &&
+    {join && !joinCanRank && <p className="ins-hint">{joinKeys.length !== 1 ?
+      "此关联使用多列身份；排名区间不能省略父键，请改用完整单一编号的上游。" :
+      "选择该关联公开的数值排序列后才能配置排名区间。"}</p>}
+    {!join && !mode && !window && !canChooseWindow && !cfg.ledger_only &&
       <p className="ins-hint">先选明确结果集和数值排序列。分组小计、跨期明细与下钻不使用排名区间。</p>}
     {window && <>
       <Field label="区间首位"><InputNumber aria-label="排名区间首位" size="small" min={1} max={100000} precision={0}
