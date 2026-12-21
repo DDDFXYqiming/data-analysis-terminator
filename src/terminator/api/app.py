@@ -3554,7 +3554,9 @@ def create_app() -> FastAPI:
 
         base = (REPO_ROOT / "outputs").resolve()
         target_dir = (base / name).resolve()
-        if base not in target_dir.parents or not target_dir.is_dir():
+        staging = base / ".report-writing"
+        if (base not in target_dir.parents or target_dir == staging or staging in target_dir.parents
+                or not target_dir.is_dir()):
             raise HTTPException(404, "产物目录不存在")
         manifest = read_manifest(target_dir) or {}
         return {"name": target_dir.name, "files": list_files(target_dir),
@@ -3661,7 +3663,9 @@ def create_app() -> FastAPI:
 
         base = (REPO_ROOT / "outputs").resolve()
         target_dir = (base / name).resolve()
-        if base not in target_dir.parents or not target_dir.is_dir():
+        staging = base / ".report-writing"
+        if (base not in target_dir.parents or target_dir == staging or staging in target_dir.parents
+                or not target_dir.is_dir()):
             raise HTTPException(404, "产物目录不存在")
 
         wanted = history_profile(req.profile)
@@ -3689,7 +3693,9 @@ def create_app() -> FastAPI:
     def history_file_path(name: str, path: str) -> Path:
         base = (REPO_ROOT / "outputs").resolve()
         target_dir = (base / name).resolve()
-        if base not in target_dir.parents or not target_dir.is_dir():
+        staging = base / ".report-writing"
+        if (base not in target_dir.parents or target_dir == staging or staging in target_dir.parents
+                or not target_dir.is_dir()):
             raise HTTPException(404, "产物目录不存在")
         candidate = (target_dir / path).resolve()
         if target_dir not in candidate.parents and candidate != target_dir:
@@ -3964,6 +3970,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                        updatedAt=time.time(), progress=percent_for(stage, done, total))
         logger.info("report job=%s stage=%s %s/%s %s", job_id, stage, done, total, message)
 
+    staging = None
     try:
         started = time.monotonic()
         with _jobs_lock:
@@ -3998,7 +4005,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         from terminator.output_naming import build_output_path
 
         dated_path = build_output_path(str(REPO_ROOT / "outputs"))
-        out = dated_path.with_name(f"{dated_path.name}-{job_id}")
+        destination = dated_path.with_name(f"{dated_path.name}-{job_id}")
 
         cfg = {}
         try:
@@ -4025,11 +4032,14 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 raise ValueError("本地数据版本与确认时不一致，请重新生成")
             log(f"本地 DuckDB · {pinned.dataset} · v{pinned.version} · {pinned.rows} 行")
 
-        # 一秒内可以运行多个正式任务；每个任务只写自己的成品目录。
-        try:
-            out.mkdir(parents=True, exist_ok=False)
-        except FileExistsError:
-            raise ValueError("该任务的成品目录已存在，未覆盖原成品") from None
+        # Keep incomplete files out of history and other jobs' paths. The
+        # staging parent shares the destination filesystem for atomic rename.
+        staging_root = destination.parent / ".report-writing"
+        staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if staging_root.is_symlink() or os.path.lexists(destination):
+            raise ValueError("该任务的成品目录不可用，未覆盖原成品")
+        staging = TemporaryDirectory(prefix="job-", dir=staging_root)
+        out = Path(staging.name)
         business_rule_usage = []
         finding_review = None
         order_capture = None
@@ -4037,7 +4047,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             log("使用方案内置的虚构示例数据" if story else "ES 不可达 → 走 mock 数据（产物结构与真实跑一致，内容为虚构）")
             progress("metrics", message="加载示例数据")
             report_data = _build_mock_report_data(profile_path)
-            log(f"渲染 → 输出目录 {out.name}")
+            log(f"渲染 → 输出目录 {destination.name}")
             produced = _render_with_report_data(report_data, out, profile_path, progress)
         else:
             agent = TerminatorAgent()
@@ -4061,7 +4071,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
 
                 order_capture = Capture.prepare(Path(profile_path), REPO_ROOT / "data", cfg, start, end)
                 agent.archive_order_capture = order_capture
-            log(f"分析指标 → 输出目录 {out.name}")
+            log(f"分析指标 → 输出目录 {destination.name}")
             produced = agent.generate_report(out, start, end, profile_path, on_progress=progress,
                                              checkpoint_for_render=True)
             business_rule_usage = agent.last_rule_usage
@@ -4077,10 +4087,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             if name in seen:
                 name = f"{key}-{name}"
             seen.add(name)
-            try:
-                rel = str(p.relative_to(out))
-            except ValueError:
-                rel = name
+            rel = str(p.relative_to(out))
             outputs.append(
                 {
                     "name": name,
@@ -4102,31 +4109,40 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                     timing = timing_sample(timing_scope, produced_at, elapsed)
             except (OSError, ValueError, RuntimeError):
                 pass
-        try:
-            from terminator.report_history import archive_month, write_manifest
+        if not outputs:
+            raise ValueError("没有完整成品可发布")
+        from terminator.report_history import archive_month, write_manifest
 
-            report_month = archive_month((cfg.get("data") or {}).get("target_month")) if not (use_mock or start or end) else ""
-            write_manifest(
-                Path(out),
-                profile=Path(profile_path).name,
-                title=_report_display_title(cfg, Path(profile_path).name),
-                generated_at=produced_at,
-                outputs=produced or {},
-                extra={"job_id": job_id, "engine": engine_of(cfg.get("data", {})), "mock": use_mock,
-                       **({"timing": timing} if timing else {}),
-                       **({"report_month": report_month} if report_month else {}),
-                       **({"dataset": pinned.info()} if pinned else {}),
-                       **({"finding_review": finding_review} if finding_review else {}),
-                       **({"business_rule_usage": business_rule_usage} if not use_mock else {})},
-            )
-        except Exception as exc:
-            log(f"manifest 写入失败（不影响产物）: {exc}")
-        else:
-            if order_capture and outputs:
-                try:
-                    order_capture.save(job_id, out, produced or {}, produced_at)
-                except Exception:
-                    logger.warning("Historical order evidence could not be retained; report is unchanged")
+        report_month = archive_month((cfg.get("data") or {}).get("target_month")) if not (use_mock or start or end) else ""
+        write_manifest(
+            out,
+            profile=Path(profile_path).name,
+            title=_report_display_title(cfg, Path(profile_path).name),
+            generated_at=produced_at,
+            outputs=produced or {},
+            extra={"job_id": job_id, "engine": engine_of(cfg.get("data", {})), "mock": use_mock,
+                   **({"timing": timing} if timing else {}),
+                   **({"report_month": report_month} if report_month else {}),
+                   **({"dataset": pinned.info()} if pinned else {}),
+                   **({"finding_review": finding_review} if finding_review else {}),
+                   **({"business_rule_usage": business_rule_usage} if not use_mock else {})},
+        )
+        if not use_mock:
+            agent.check_mixed_publication()
+        published = {key: destination / Path(path).relative_to(out) for key, path in (produced or {}).items()}
+        with _jobs_lock:
+            if os.path.lexists(destination):
+                raise ValueError("该任务的成品目录已存在，未覆盖原成品")
+            out.rename(destination)
+        for item in outputs:
+            item["path"] = str(destination / item["rel"])
+        if not use_mock:
+            agent.publish_mixed_receipt()
+        if order_capture:
+            try:
+                order_capture.save(job_id, destination, published, produced_at)
+            except Exception:
+                logger.warning("Historical order evidence could not be retained; report is unchanged")
 
         with _jobs_lock:
             job["outputs"] = outputs
@@ -4145,6 +4161,9 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             job["finishedAt"] = time.time()
             job["error"] = str(exc)
         log(f"失败: {exc}")
+    finally:
+        if staging is not None:
+            staging.cleanup()
 
 
 app = create_app()

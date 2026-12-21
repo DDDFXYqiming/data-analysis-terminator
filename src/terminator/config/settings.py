@@ -26,6 +26,11 @@ class Settings(BaseSettings):
     )
     es_password: str | None = Field(default=None, alias="ES_PASSWORD")
     es_verify_certs: bool = Field(default=True, alias="ES_VERIFY_CERTS")
+    es_intake_page_rows: int = Field(default=4096, ge=1, le=10_000, alias="ES_INTAKE_PAGE_ROWS")
+    es_intake_page_bytes: int = Field(default=4 * 1024**2, ge=256 * 1024, le=32 * 1024**2,
+                                     alias="ES_INTAKE_PAGE_BYTES")
+    es_intake_row_bytes: int = Field(default=1024**2, ge=64 * 1024, le=8 * 1024**2,
+                                    alias="ES_INTAKE_ROW_BYTES")
 
     llm_base_url: str | None = Field(default=None, alias="LLM_BASE_URL")
     llm_model: str = Field(default="", alias="LLM_MODEL")

@@ -25,7 +25,7 @@ from terminator.analysis.portable.query import Query, bind
 from terminator.config.schema import MetricDefinition
 from terminator.data.source import local
 from terminator.data.es_client import IncompleteSearch, check_search_result, exact_hit_count, scroll_pages
-from terminator.data.es_snapshot import PointInTime
+from terminator.data.es_snapshot import PageBudget, PointInTime
 from terminator.logger import get_logger
 from terminator.progress import ProgressCallback, PreviewCancelled, emit
 
@@ -100,6 +100,26 @@ def _scroll(es: Elasticsearch, index: str, body: dict[str, Any], snapshot=None) 
         return result
 
 
+def _intake_reader(req):
+    if req.record_scope is not None or req.definition.module != "duplicate_groups" or not req.scroll:
+        return False
+    from .standalone.duplicate_intake import enabled
+
+    return enabled(req.definition.params)
+
+
+def _legacy_intake_selector(index):
+    # Standalone, deployment-configured native scans already accepted local
+    # index selectors. This is not a fallback from a failed PIT or an alias probe.
+    return isinstance(index, str) and (
+        index == "_all" or (
+            any(c in index for c in "*?,")
+            and all(index.split(","))
+            and not any(c in ":/\\" or c.isspace() for c in index)
+        )
+    )
+
+
 # These consumers read explicit, flat projections and do not mutate page input.
 # Other collectors must opt in after their source and lifecycle are audited.
 _SHARED_SCAN_MODULES = frozenset(("elapsed_duration_audit", "duplicate_groups"))
@@ -128,7 +148,7 @@ def _scan_groups(requests):
             key = (json.dumps(body, ensure_ascii=False, separators=(",", ":")),
                    None if scope is None else (scope.where, scope.timezone),
                    id(req.context.get("data_profile")), id(req.context.get("snapshot")), id(req.context.get("es")),
-                   req.definition.params.get("scope") or "default")
+                   req.definition.params.get("scope") or "default", _intake_reader(req))
             candidates.setdefault(key, []).append(req)
         except (TypeError, ValueError):
             continue
@@ -161,16 +181,25 @@ def _consume_shared_scan(page, consumers):
 
 
 def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total, *, partners=(),
-                       snapshot=None, collector_stack=None):
+                       snapshot=None, collector_stack=None, legacy_intake_scroll=False):
     """Read once, preserve each original projection, publish at the requested positions."""
     jobs = (req, *partners)
     mid = " + ".join(job.definition.id for job in jobs)
     fields = list(dict.fromkeys(field for job in jobs for field in job.body["_source"])) if partners else None
     scan_body = {**req.body, "_source": fields} if partners else req.body
+    page_budget = None
+    if legacy_intake_scroll:
+        scan_body = {**scan_body, "size": min(scan_body["size"], 256)}
+    elif _intake_reader(req):
+        from terminator.config.settings import get_settings
+
+        settings = req.context.get("_metric_settings") or get_settings()
+        page_budget = PageBudget(min(scan_body["size"], settings.es_intake_page_rows),
+                                 settings.es_intake_page_bytes, settings.es_intake_row_bytes)
     started = monotonic()
     last_update = started
     wait = 0.0
-    pages_seen = scanned = processed = 0
+    pages_seen = scanned = processed = nonempty_pages = 0
     exact = None
     from .standalone.duration_distribution import EDGES
     from .standalone.similar_review import SPILL, deployment_limits, enabled as similar_enabled
@@ -201,7 +230,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
              f"{mid}：{state} · 已扫描 {count} 条明细 · 本地已处理 {processed:,} 条")
 
     def read_hits(pages, pool=None):
-        nonlocal wait, exact, pages_seen, scanned, processed, exhausted
+        nonlocal wait, exact, pages_seen, scanned, processed, exhausted, nonempty_pages
         pending_page = None
         while True:
             before = monotonic()
@@ -230,6 +259,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             pages_seen += 1
             scanned += len(rows)
             if rows:
+                nonempty_pages += 1
                 report("正在处理当前页", force=pages_seen == 1)
                 if pool is not None and exact is not None and scanned < exact:
                     pending_page = pool.submit(next, pages, None)
@@ -242,6 +272,10 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
         if req.record_scope is not None:
             source = (runtime.record_pages(req.record_scope, req.context, scan_body["_source"], exact_total=True)
                       if local_exact else runtime.record_pages(req.record_scope, req.context, scan_body["_source"]))
+        elif page_budget is not None:
+            if snapshot is None:
+                raise RuntimeError("自适应入库扫描需要单一 ES 快照")
+            source = snapshot.pages(scan_body, budget=page_budget, checkpoint=lambda: report("正在缩小分页"))
         elif snapshot is not None:
             source = snapshot.pages(scan_body)
         else:
@@ -273,7 +307,9 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
                 consumers = [(collector, frozenset(job.body["_source"]),
                               key if key is not None and keys.count(key) > 1 else None)
                              for job, collector, key in zip(jobs, collectors, keys, strict=True)]
-                with (ThreadPoolExecutor(max_workers=1) if req.record_scope is None else nullcontext()) as pool:
+                # Native intake admits at most one bounded page at a time.
+                with (ThreadPoolExecutor(max_workers=1) if req.record_scope is None and page_budget is None
+                      else nullcontext()) as pool:
                     for page in read_hits(pages, pool):
                         _consume_shared_scan(page, consumers)
         if not exhausted or (requires_exact and (exact is None or scanned != exact)):
@@ -295,11 +331,16 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             }
         return mark(req, result)
     finally:
+        if page_budget is not None:
+            wait = page_budget.wait
         logger.info(
-            "Metric scan %s %s pages=%d scanned=%d processed=%d matched=%s page_wait=%.3fs processing=%.3fs consumers=%d",
+            "Metric scan %s %s pages=%d scanned=%d processed=%d matched=%s page_wait=%.3fs processing=%.3fs consumers=%d nonempty_pages=%d",
             mid, "finished" if complete else "incomplete", pages_seen, scanned, processed,
-            exact if exact is not None else "unknown", wait, max(0, monotonic() - started - wait), len(jobs),
+            exact if exact is not None else "unknown", wait, max(0, monotonic() - started - wait), len(jobs), nonempty_pages,
         )
+        if page_budget is not None:
+            logger.info("Intake pages %s peak_admitted_bytes=%d resize_retries=%d max_rows=%d",
+                        mid, page_budget.peak_bytes, page_budget.retries, page_budget.max_rows)
 
 
 def _parallel_searches(es, index, requests, stack):
@@ -398,6 +439,29 @@ def _mixed_es(requests, context):
             and any(req.scroll for req in requests))
 
 
+def _mixed_receipt_plan(requests, context):
+    # Audit each source shape before opting it in. Other native modules can
+    # read metadata, auxiliary sources, or opaque DSL outside this proof.
+    if context.get("archive_order_capture") or context.get("auxiliary_evidence") or context.get("_shared_elastic_source"):
+        return None
+    approved = all(
+        (req.definition.module == "aggregate" and req.analysis is not None)
+        or (req.definition.module == "elapsed_duration_audit" and req.scroll)
+        or _intake_reader(req)
+        or (req.definition.module in ("row_formula", "result_key_join", "result_projection")
+            and req.body is None and req.analysis is None and bool(req.definition.inputs))
+        for req in requests
+    )
+    if not approved or any(metric_uses_llm({**req.definition.params, "module": req.definition.module})
+                           for req in requests):
+        return None
+    from dataclasses import asdict
+    from terminator.data.revisions import digest
+
+    return digest([(req.definition.id, req.definition.inputs, req.body,
+                    asdict(req.analysis) if req.analysis is not None else None) for req in requests])
+
+
 def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
     definitions = required_definitions(metric_ids, metrics_config)
     by_id = {m["id"]: m for m in metrics_config}
@@ -418,11 +482,24 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
     cached = metric_context.pop("_verified_preview", None) or {}
     evidence = metric_context.pop("_summary_input_es_evidence", None)
     requests = [_request(definition, metric_context) for definition in definitions.values()]
-    mixed_cache = _mixed_es(requests, metric_context) and bool(cached)
-    if mixed_cache:
-        # The old ES receipt does not attest that every result was read under
-        # one PIT. Do not combine a cached observation with a new snapshot.
+    mixed = _mixed_es(requests, metric_context)
+    snapshot_note = "方案当前包含不能用同一份完整快照核实的统计"
+    receipt = metric_context.pop("_mixed_es_receipt", None)
+    if mixed:
+        whole = None
+        # Never combine ordinary cached observations with this PIT, even if
+        # each separate result happens to have a matching legacy key.
         cached = {}
+        if receipt is not None and (plan := _mixed_receipt_plan(requests, metric_context)):
+            metric_context["_active_mixed_receipt"] = receipt
+            whole = receipt.load(plan)
+            snapshot_note = receipt.note
+        elif receipt is None:
+            snapshot_note = "当前没有可核实的同源完整快照回执"
+        if (receipt is not None and isinstance(whole, dict) and set(whole) == set(definitions)
+                and all(reusable_result(value) for value in whole.values())):
+            receipt.reused = True
+            cached = whole
     portable = {req.definition.id for req in requests if req.analysis is not None}
     for req in requests:
         if portable.intersection(req.definition.inputs.values()) and req.body is not None:
@@ -435,7 +512,7 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
         mid = definition.id
         needs_model = metric_uses_llm({**definition.params, "module": definition.module})
         model = not skip_llm and needs_model
-        reason = "snapshot_recompute" if mixed_cache else "not_verified"
+        reason = "snapshot_recompute" if mixed else "not_verified"
         if definition.module == "sample_records":
             reason = "raw_sample"
         elif needs_model and not hasattr(req.module, "complete_preview"):
@@ -445,7 +522,7 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
         elif not independent.issuperset(definition.inputs.values()):
             reason = "dependency"
         elif mid in cached:
-            reason = "verified"
+            reason = "snapshot_verified" if mixed else "verified"
             reused[mid] = cached[mid]
             if not needs_model:
                 independent.add(mid)
@@ -455,19 +532,41 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
             "work": ("reuse" if mid in reused else "scan" if req.scroll else
                      "query" if req.body is not None or req.analysis is not None or req.local_scope is not None else "derive"),
             "model": model, "reason": reason,
+            **({"snapshotNote": snapshot_note} if reason == "snapshot_recompute" else {}),
         })
     return requests, portable, metric_context, evidence, reused, independent, work
 
 
 def inspect_metric_work(es, metric_ids, metrics_config, context):
-    """Use the same selection and built requests as execution, without running queries."""
-    return _prepared_requests(es, metric_ids, metrics_config, context, False)[-1]
+    """Preview actual work selection; a bounded ES count never fetches detail rows."""
+    requests, _, prepared, _, _, _, work = _prepared_requests(es, metric_ids, metrics_config, context, False)
+    if _mixed_es(requests, prepared) and es is not None:
+        estimated = {}
+        for req, item in zip(requests, work, strict=True):
+            if item["work"] != "scan":
+                continue
+            query = req.body.get("query") or {"match_all": {}}
+            signature = json.dumps(query, ensure_ascii=False, sort_keys=True)
+            if signature not in estimated and len(estimated) < 4:
+                try:
+                    reply = es.options(request_timeout=2, max_retries=0).count(index=prepared["es_index"], query=query)
+                    shards = reply.get("_shards") or {}
+                    total = reply.get("count")
+                    exact = (not reply.get("terminated_early") and not shards.get("failed")
+                             and shards.get("total") and shards.get("successful") == shards.get("total"))
+                    estimated[signature] = total if exact and type(total) is int and total >= 0 else None
+                except Exception:
+                    estimated[signature] = None
+            if (estimate := estimated.get(signature)) is not None:
+                item["estimatedRows"] = estimate
+    return work
 
 
 def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progress, model_name):
     requests, portable, metric_context, evidence, reused, independent, work = _prepared_requests(
         es, metric_ids, metrics_config, context, skip_llm)
     context["_verified_preview_used"] = bool(reused)
+    active_receipt = metric_context.get("_active_mixed_receipt")
     if not skip_llm:
         logger.info("Report metric work: %s", json.dumps(work, ensure_ascii=False, separators=(",", ":")))
     if reused:
@@ -481,13 +580,26 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
         logger.info("Shared record scan groups=%d consumers=%d", len(groups), sum(map(len, groups.values())))
     deferred = {}
     snapshot = None
-    if _mixed_es(requests, metric_context):
+    mixed_es = _mixed_es(requests, metric_context)
+    if mixed_es:
         snapshot = stack.enter_context(PointInTime(es, index))
         scoped = SimpleNamespace(search=snapshot.read, count=snapshot.count,
                                  indices=SimpleNamespace(get_field_mapping=snapshot.field_mapping))
         for req in requests:
             req.context["es"] = scoped
         logger.info("Metric plan: mixed ES scans and aggregations share one data snapshot")
+    intake_snapshot = snapshot
+    legacy_intake_scroll = False
+    if intake_snapshot is None and any(_intake_reader(req) for req in requests):
+        # Except for an established local index selector, only this reader
+        # needs a PIT on an otherwise native plan. Connected read-only and
+        # mixed plans keep the existing strict concrete-index boundary.
+        data = metric_context.get("data_profile") or {}
+        legacy_intake_scroll = not data.get("connected_read_only") and _legacy_intake_selector(index)
+        if legacy_intake_scroll:
+            logger.info("ES native intake uses legacy selector pagination (ceiling 256)")
+        else:
+            intake_snapshot = stack.enter_context(PointInTime(es, index))
     if portable.difference(reused):
         execute = (runtime.open_executor(stack, metric_context, index, snapshot=snapshot)
                    if snapshot else runtime.open_executor(stack, metric_context, index))
@@ -567,6 +679,9 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 continue
             streaming = req.scroll and hasattr(req.module, "normalize_pages")
             if streaming:
+                intake = _intake_reader(req)
+                record_snapshot = intake_snapshot if intake else snapshot
+                scroll_selector = intake and legacy_intake_scroll
                 if evidence and req.record_scope is None:
                     evidence(mid, req.body, {})
                 if mid in deferred:
@@ -574,12 +689,14 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 elif mid in groups:
                     results[mid], pending_finishes = _normalize_scanned(
                         es, index, req, inputs, on_progress, position, total_metrics,
-                        partners=groups[mid][1:], snapshot=snapshot, collector_stack=stack,
+                        partners=groups[mid][1:], snapshot=record_snapshot, collector_stack=stack,
+                        legacy_intake_scroll=scroll_selector,
                     )
                     deferred.update(pending_finishes)
                 else:
                     results[mid] = _normalize_scanned(
-                        es, index, req, inputs, on_progress, position, total_metrics, snapshot=snapshot
+                        es, index, req, inputs, on_progress, position, total_metrics, snapshot=record_snapshot,
+                        legacy_intake_scroll=scroll_selector,
                     )
                 continue
             if req.analysis is not None:
@@ -628,6 +745,14 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
             if mid in results:
                 emit(on_progress, "metrics", position + 1, total_metrics,
                      f"第 {position + 1}/{total_metrics} 个指标：{mid} · {elapsed:.2f} 秒")
+    if intake_snapshot is not None and intake_snapshot is not snapshot:
+        intake_snapshot.check()
     if snapshot:
         snapshot.check()
+        if active_receipt and set(results) == {req.definition.id for req in requests}:
+            blockers = [f"{mid}:{reason}" for mid, value in results.items() if (reason := _reuse_blocker(value))]
+            if not blockers:
+                active_receipt.capture(results)
+            else:
+                logger.info("ES mixed receipt not sealed: %s", ", ".join(blockers))
     return results
