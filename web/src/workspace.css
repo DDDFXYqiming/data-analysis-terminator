@@ -438,10 +438,6 @@
   border-radius: 3px;
 }
 
-.outline-section > .outline-title-text::after {
-  left: -2px;
-}
-
 :is(.outline-chapter-title, .outline-section) > :is(.sort-handle, .outline-fold, .outline-more, .outline-new) {
   position: relative;
   z-index: 1;
