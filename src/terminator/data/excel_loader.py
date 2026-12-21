@@ -14,6 +14,8 @@ from terminator.logger import get_logger
 
 logger = get_logger()
 ARCHIVE_PARTS = "part-*.csv"
+_TEXT_TYPES = frozenset(("keyword", "string", "text"))
+_EMPTY_STRING_ONLY = {"keep_default_na": False, "na_values": [""]}
 
 
 @dataclass(frozen=True)
@@ -49,9 +51,31 @@ def _clean_datetime_string(val: Any) -> Any:
 
 
 def _archive_options(path: Path, pattern: str | None) -> dict[str, Any]:
-    if path.is_dir() and pattern == ARCHIVE_PARTS:
-        return {"keep_default_na": False, "na_values": [""]}
-    return {}
+    return _EMPTY_STRING_ONLY if path.is_dir() and pattern == ARCHIVE_PARTS else {}
+
+
+def _text_columns(field_aliases, field_types, types=_TEXT_TYPES):
+    text = {name for name, kind in field_types.items() if kind in types}
+    return (text - field_aliases.keys()) | {source for source, target in field_aliases.items() if target in text}
+
+
+def _literal_text(value):
+    # Pandas applies its NA vocabulary to strings even with dtype=str and,
+    # for Excel, after conversion. Wrap only declared text as parser-opaque
+    # bytes, then unwrap before validation or export. Never change NA handling
+    # for other columns, including undeclared columns in a partial schema.
+    return None if pd.isna(value) or value == "" else str(value).encode("utf-8")
+
+
+def _read_import_sheet(path, text_columns, list_columns, options, **kwargs):
+    if options:
+        return read_sheet(path, dtype=dict.fromkeys(text_columns | list_columns, str) or None,
+                          **options, **kwargs)
+    frame = read_sheet(path, converters=dict.fromkeys(text_columns, _literal_text) or None,
+                       dtype=dict.fromkeys(list_columns, str) or None, **kwargs)
+    for name in text_columns.intersection(frame.columns):
+        frame[name] = frame[name].map(lambda value: value.decode("utf-8") if isinstance(value, bytes) else value)
+    return frame
 
 
 def _excel_files(path: Path, input_glob: str | None) -> list[Path]:
@@ -102,6 +126,14 @@ class ConversionReport:
         return "；".join(parts)
 
 
+def _mapped_columns(frame: pd.DataFrame, field_aliases: dict[str, str]) -> pd.DataFrame:
+    if field_aliases:
+        frame = frame.rename(columns=field_aliases)
+    if not frame.columns.is_unique:
+        raise ValueError("映射后的列名重复，请检查表头映射")
+    return frame
+
+
 def _blank_count(column: pd.Series) -> int:
     missing = column.isna()
     try:
@@ -121,6 +153,8 @@ def validate_excel_source(
     input_glob: str | None = None,
     no_empty_fields: Collection[str] | None = None,
     sample_rows: int = 200,
+    *,
+    field_types: dict[str, str] | None = None,
 ) -> ValidationResult:
     errors: list[str] = []
     warnings: list[str] = []
@@ -137,25 +171,21 @@ def validate_excel_source(
 
     try:
         rows = max(1, sample_rows) if no_empty_fields else 1
-        df = read_sheet(files[0], sheet_name=sheet_name or 0, nrows=rows, **_archive_options(path, input_glob))
+        df = _read_import_sheet(files[0], _text_columns(field_aliases, field_types or {}), set(),
+                                _archive_options(path, input_glob), sheet_name=sheet_name or 0, nrows=rows,
+                                engine=_engine())
+        df = _mapped_columns(df, field_aliases)
         scanned_rows = len(df)
-        columns = set(df.columns)
-
         reverse_aliases = {v: k for k, v in field_aliases.items()}
 
         for field in required_fields:
-            original = reverse_aliases.get(field, field)
-            if original not in columns and field not in columns:
+            if field not in df:
+                original = reverse_aliases.get(field, field)
                 label = f"{original}（{field}）" if original != field else field
                 errors.append(f"缺少必填列「{label}」，请补上该列或重新映射表头")
 
         for field in (no_empty_fields or ()):
-            original = reverse_aliases.get(field, field)
-            actual = field if field in columns else original
-            if actual not in columns:
-                continue
-            blank = _blank_count(df[actual])
-            if blank:
+            if field in df and (blank := _blank_count(df[field])):
                 empty_hits[str(field)] = blank
 
     except Exception as e:
@@ -200,23 +230,22 @@ def load_excel_files(
 
     files = _excel_files(path, input_glob)
 
-    text_columns = {
-        name for name, type_name in field_types.items()
-        if type_name in {"keyword", "string", "text", "string_list"}
-    }
-    text_columns.update({original for original, internal in field_aliases.items() if internal in text_columns})
-    read_dtype = dict.fromkeys(text_columns, str) if text_columns else None
+    text_columns = _text_columns(field_aliases, field_types)
+    list_columns = _text_columns(field_aliases, field_types, {"string_list"})
 
     options = _archive_options(path, input_glob)
 
     def read(path: Path) -> pd.DataFrame:
         logger.info(f"Loading {path}")
-        return read_sheet(path, sheet_name=sheet_name or 0, engine=_engine(), dtype=read_dtype, **options)
+        return _read_import_sheet(path, text_columns, list_columns, options,
+                                  sheet_name=sheet_name or 0, engine=_engine())
 
     if isinstance(reviewed_rows, ReviewedRows):
         total = reviewed_rows.total
         field_aliases = {}
-        options = {"keep_default_na": False, "na_values": [""]}
+        options = _EMPTY_STRING_ONLY
+        read_dtype = dict.fromkeys(_text_columns({}, field_types, _TEXT_TYPES | {"string_list"}), str) or None
+
         def stream_frames():
             reviewed_rows.stream.seek(0)
             with pd.read_csv(reviewed_rows.stream, header=None, names=reviewed_rows.columns, dtype=read_dtype,
@@ -232,10 +261,7 @@ def load_excel_files(
     def iter_records() -> Iterable[dict[str, Any]]:
         row_offset = 0
         for df in frames:
-            if field_aliases:
-                df = df.rename(columns=field_aliases)
-            if not df.columns.is_unique:
-                raise ValueError("映射后的列名重复，请检查表头映射")
+            df = _mapped_columns(df, field_aliases)
 
             for field, type_name in field_types.items():
                 if field not in df.columns or type_name not in ("date", "datetime", "string_list", "number"):
@@ -267,8 +293,7 @@ def load_excel_files(
                         for pos in lost[lost].index:
                             report.note(field, reason, row=row_offset + int(pos) + 2)
 
-            if options:
-                row_offset += len(df)
+            row_offset += len(df)
             columns = tuple(df.columns)
             matrix = df.values
             if (isinstance(reviewed_rows, ReviewedRows) and matrix.dtype.kind == "O"
