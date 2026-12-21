@@ -22,12 +22,15 @@ MAX_LENGTH = "duplicate_adjacent_max_chars"
 BUDGETED = "duplicate_similar_budgeted"
 MEMORY = "duplicate_similar_text_kib"
 WORK = "duplicate_similar_work_limit"
+SPILL = "duplicate_similar_spill"
+SPILL_FIELDS = ("spool_disk_bytes", "spool_cache_bytes", "uncomputed_texts")
 BUDGET_FIELDS = ("retained_text_bytes", "work_units", "work_limit", "limited_partitions", "unlocated_limit_rows",
                  "completed_texts")
 PARAMS = {
     BUDGETED: {"type": "boolean", "desc": "使用文本内存及比较工作预算（不使用旧每组／总条数上限）"},
     MEMORY: {"type": "integer", "desc": "预算模式估算文本内存 KiB（64–32768，默认 8192）"},
-    WORK: {"type": "integer", "desc": "预算模式比较工作单位（1000–100000000，默认 20000000）"},
+    WORK: {"type": "integer", "desc": "比较工作单位（默认 20000000；有界落盘允许至 1000000000）"},
+    SPILL: {"type": "boolean", "desc": "在预算模式用受限临时盘按分区完整排序去重；不提高内存缓存"},
     METHOD: {"type": "enum", "options": ["representative", ADJACENT], "desc": "旧组代表或稳定排序相邻的严格编辑距离"},
     MIN_LENGTH: {"type": "integer", "desc": "相邻法正文最短长度（包含，默认 12）"},
     MAX_LENGTH: {"type": "integer", "desc": "相邻法正文最长长度（包含，默认 90）"},
@@ -64,6 +67,7 @@ class Rules:
     budgeted: bool = False
     text_budget: int = 8192 * 1024
     work_budget: int = 20_000_000
+    spill: bool = False
 
     @classmethod
     def parse(cls, params, policy, data):
@@ -75,9 +79,12 @@ class Rules:
             raise ValueError("请先开启相似比较预算模式")
         if budgeted and any(k in params for k in ("similar_bucket", "similar_limit")):
             raise ValueError("预算模式不使用旧每组／总条数上限，请先清除这两项")
+        spill = params.get(SPILL, False)
+        if type(spill) is not bool or (spill and not budgeted):
+            raise ValueError("有界落盘需开启相似比较预算模式")
         text_budget, work_budget = params.get(MEMORY, 8192), params.get(WORK, 20_000_000)
         if (type(text_budget) is not int or not 64 <= text_budget <= 32768
-                or type(work_budget) is not int or not 1000 <= work_budget <= 100_000_000):
+                or type(work_budget) is not int or not 1000 <= work_budget <= (1_000_000_000 if spill else 100_000_000)):
             raise ValueError("相似比较的文本内存或比较工作预算超出可配置范围")
         method = params.get(METHOD, "representative")
         adjacent = method == ADJACENT
@@ -120,7 +127,7 @@ class Rules:
             if type(cap) is not int or not low <= cap <= high:
                 raise ValueError(f"脱敏核对的每组／总比较量／展示上限须在 {low} 至 {high}（当前项）")
         return cls(partition, content, month, threshold, *caps, locations, summarize, adjacent, minimum, maximum,
-                   budgeted, text_budget * 1024, work_budget)
+                   budgeted, text_budget * 1024, work_budget, spill)
 
 
 def _label(value, *, numeric=False):
@@ -137,7 +144,7 @@ class _WorkLimit(Exception):
 
 
 class Review:
-    def __init__(self, rules, snapshot, min_chars):
+    def __init__(self, rules, snapshot, min_chars, *, profile=None, checkpoint=None):
         fields = {*rules.partition, rules.content, *((rules.month,) if rules.month else ())}
         if (snapshot is None and rules.locations) or (snapshot is not None and not fields <= snapshot.schema.keys()):
             raise ValueError("固定的数据版本缺相似核对字段，未产生全量结论")
@@ -147,8 +154,23 @@ class Review:
         self.buckets = {}
         self.partial_keys = set()
         self.retained = self.work = self.unlocated = 0
+        self.checkpoint = checkpoint
+        self.spool = None
+        if rules.spill:
+            from .similar_spool import SimilarSpool
+
+            self.spool = SimilarSpool(profile, rules.text_budget, in_order=not (rules.summarize or rules.adjacent))
+
+    def close(self):
+        if self.spool is not None:
+            self.spool.close()
 
     def _hold(self, key, text, pos):
+        if self.spool is not None:
+            added = self.spool.add(key, text, pos, self.counts["observed"])
+            if added is not None:
+                self.counts["compared" if added else "exact_copies"] += 1
+            return
         bucket = self.buckets.get(key)
         if bucket is not None and text is not None and text in bucket:
             self.counts["exact_copies"] += 1
@@ -177,11 +199,19 @@ class Review:
     def _charge(self, units):
         if self.work + units > self.rules.work_budget:
             raise _WorkLimit
+        previous = self.work
         self.work += units
+        if self.checkpoint is not None and self.work // 262144 != previous // 262144:
+            self.checkpoint()
 
     def add(self, hit, source):
         rules = self.rules
         self.counts["observed"] += 1
+        if self.spool is not None:
+            from .similar_spool import MAX_ROWS
+
+            if self.counts["observed"] > MAX_ROWS:
+                raise ValueError(f"相似落盘核对超过 {MAX_ROWS} 条授权输入；未发布不完整统计")
         province, grid, theme = (_label(source.get(key), numeric=i < 2) for i, key in enumerate(rules.partition))
         month = calendar_month(source.get(rules.month)) if rules.month else None
         pos = hit.get("_source_row")
@@ -252,29 +282,114 @@ class Review:
                     accepted(cluster[0][1], pos, scores[member], i == 0)
         return result, samples
 
+    def _spilled_partition(self, key, sample_limit):
+        result = {**dict.fromkeys(SUMMARY_COUNTS, 0), "max_similarity": None}
+        samples = []
+        seen = 0
+
+        def accept(left_pos, right_pos, score, starts):
+            result["group_count"] += starts
+            result["involved_count"] += 1 + starts
+            result["candidate_pairs"] += 1
+            result["leave_one_excess"] += 1
+            value = float(score)
+            highest = result["max_similarity"]
+            result["max_similarity"] = value if highest is None else max(value, highest)
+            if len(samples) < sample_limit:
+                samples.append((left_pos, right_pos, value))
+
+        with_items = self.spool.items(key)
+        try:
+            if self.rules.adjacent:
+                previous = None
+                connected = False
+                threshold = Fraction(str(self.rules.threshold))
+                for text, pos in with_items:
+                    seen += 1
+                    if previous is not None:
+                        left, lp = previous
+                        self._charge(1 + len(left) * len(text))
+                        score = _edit_similarity(left, text)
+                        if score > threshold:
+                            accept(lp, pos, score, not connected)
+                            connected = True
+                        else:
+                            connected = False
+                    previous = text, pos
+            else:
+                from .duplicate_groups import _can_reach_threshold
+
+                self.spool.clear_representatives()
+                threshold = self.rules.threshold
+                for text, pos in with_items:
+                    seen += 1
+                    length = len(text)
+                    counts = None
+                    match = None
+                    heads = self.spool.representatives()
+                    try:
+                        for idx, head, hp, used in heads:
+                            self._charge(1 + length + len(head))
+                            total = length + len(head)
+                            if 2.0 * min(length, len(head)) / total < threshold:
+                                continue
+                            if counts is None:
+                                counts = Counter(text)
+                            if not _can_reach_threshold(counts, Counter(head), length, total, threshold):
+                                continue
+                            self._charge(length * len(head))
+                            score = SequenceMatcher(None, text, head).ratio()
+                            if score >= threshold:
+                                match = idx, hp, used, score
+                                break
+                    finally:
+                        heads.close()
+                    if match is None:
+                        self.spool.add_representative(text, pos)
+                    else:
+                        idx, hp, used, score = match
+                        accept(hp, pos, score, not used)
+                        if not used:
+                            self.spool.mark_representative(idx)
+        finally:
+            with_items.close()
+        return result, samples, seen
+
     def _finish_bounded(self, cluster_candidates):
         rules = self.rules
         groups, pairs, dimensions = [], [], {}
         # Queryable grid values are not public labels. Alias the whole partition,
         # so the display label cannot link the same raw grid across scopes.
-        aliases = display_labels(self.buckets, frozenset())
-        for key, bucket in sorted(self.buckets.items()):
-            if key in self.partial_keys:
+        aliases = display_labels(self.buckets, frozenset()) if not self.spool else {}
+        partitions = self.spool.partitions() if self.spool else (
+            (key, key in self.partial_keys) for key in sorted(self.buckets))
+        limited = 0
+        for number, (key, already_limited) in enumerate(partitions, 1):
+            if self.checkpoint is not None and number % 128 == 0:
+                self.checkpoint()
+            alias = f"未公开组 {number:03d}" if self.spool else aliases[key]
+            if already_limited:
                 result = None
             else:
                 try:
-                    result, samples = self._bounded_partition(bucket, cluster_candidates, rules.display_limit - len(pairs))
+                    remaining = rules.display_limit - len(pairs)
+                    if self.spool:
+                        result, samples, seen = self._spilled_partition(key, remaining)
+                    else:
+                        bucket = self.buckets[key]
+                        result, samples = self._bounded_partition(bucket, cluster_candidates, remaining)
+                        seen = len(bucket)
                 except _WorkLimit:
-                    self.partial_keys.add(key)
                     result = None
             keys = dict(zip(GROUP, key, strict=True))
             window = "per_month" if rules.month else "combined"
-            groups.append({**keys, "grid": aliases[key], "window": window,
+            groups.append({**keys, "grid": alias, "window": window,
                            "status": "partial" if result is None else "ok" if result["candidate_pairs"] else "no_match",
                            **(result if result is not None else dict.fromkeys((*SUMMARY_COUNTS, "max_similarity")))})
             if result is None:
+                limited += 1
                 continue
-            self.counts["completed_texts"] += len(bucket)
+            self.counts["completed_texts"] += seen
             self.counts["candidate_groups"] += result["group_count"]
             self.counts["candidate_pairs"] += result["candidate_pairs"]
             scope = tuple(keys[k] for k in SUMMARY_KEYS)
@@ -288,16 +403,23 @@ class Review:
             if value is not None and (summary["max_similarity"] is None or value > summary["max_similarity"]):
                 summary["max_similarity"] = value
             for lp, rp, score in samples:
-                pair = {**keys, "grid": keys["grid"] if rules.locations else aliases[key], "similarity": score}
+                pair = {**keys, "grid": keys["grid"] if rules.locations else alias, "similarity": score}
                 if rules.locations:
                     pair.update(source_version=self.version, anchor_row=lp, candidate_row=rp)
                 pairs.append(pair)
-        incomplete = bool(self.partial_keys or self.unlocated)
-        return self._output(pairs, {} if incomplete else dimensions, incomplete, groups)
+        incomplete = bool(limited or self.unlocated)
+        return self._output(pairs, {} if incomplete else dimensions, incomplete, groups, limited=limited)
 
     def finish(self, cluster_candidates):
         if self.rules.budgeted:
-            return self._finish_bounded(cluster_candidates)
+            import sqlite3
+
+            try:
+                return self._finish_bounded(cluster_candidates)
+            except sqlite3.Error as exc:
+                from .similar_spool import _LIMIT
+
+                raise ValueError(_LIMIT) from exc
         pairs, summaries = [], {}
         counts, rules = self.counts, self.rules
         incomplete = bool(counts["comparison_omitted"] or (counts["long_content"] and not rules.adjacent))
@@ -372,7 +494,7 @@ class Review:
             summaries.clear()
         return self._output(pairs, summaries, incomplete)
 
-    def _output(self, pairs, summaries, incomplete, partitions=None):
+    def _output(self, pairs, summaries, incomplete, partitions=None, *, limited=0):
         counts, rules = self.counts, self.rules
         counts["display_omitted"] = counts["candidate_pairs"] - len(pairs)
         window = "逐月" if rules.month else "当前范围内合并账期"
@@ -401,8 +523,10 @@ class Review:
                  "empty" if not counts["observed"] else "ok", "window": window, "note": note}
         if rules.budgeted:
             total.update(retained_text_bytes=self.retained, work_units=self.work, work_limit=rules.work_budget,
-                         limited_partitions=len(self.partial_keys), unlocated_limit_rows=self.unlocated,
+                         limited_partitions=limited, unlocated_limit_rows=self.unlocated,
                          completed_texts=counts["completed_texts"])
+        if self.spool:
+            total.update(self.spool.metrics(), uncomputed_texts=counts["compared"] - counts["completed_texts"])
         out = {"similar_review": total, "similar_review_summary": [total]}
         if partitions is not None:
             out["similar_partition_rows"] = partitions

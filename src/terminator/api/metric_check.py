@@ -22,11 +22,14 @@ def _field_params(metric: dict[str, Any]) -> list[tuple[str, str]]:
     return out
 
 
-def _referenced_metrics(profile: dict[str, Any]) -> dict[str, list[str]]:
+def _referenced_metrics(profile: dict[str, Any], *, invalid=None) -> dict[str, list[str]]:
+    from terminator.analysis.metrics.result_contract import unavailable_duplicate_path
     from terminator.config.fact_references import EXPLICIT_FIELDS, FINDING_FIELDS, OVERVIEW_REF, PROSE_SLOTS, parts
     from terminator.render.ledger_reconciliation import configured_control_metrics, sheet_bindings
+    from terminator.render.xlsx_ledger import section_sheet_positions
 
     required = metric_requirements_from_profile(profile, include_reconciliation=False)
+    definitions = {str(m["id"]): m for m in (profile.get("metrics") or {}).get("metrics", []) if m.get("id")}
     used: dict[str, list[str]] = {mid: [] for mid in required.ids if mid}
 
     def add(mid, path):
@@ -35,16 +38,49 @@ def _referenced_metrics(profile: dict[str, Any]) -> dict[str, list[str]]:
             if path not in paths:
                 paths.append(path)
 
-    def touches(text, regex, location):
+    def unavailable(mid, path, where):
+        if invalid is None or not isinstance(mid, str) or not isinstance(path, str) or not path:
+            return False
+        if message := unavailable_duplicate_path(definitions.get(mid), path):
+            item = {"kind": "duplicate_mode_binding", "severity": "blocking", "target": mid,
+                    "message": f"指标「{mid}」的「{path}」在当前模式未计算",
+                    "where": [f"{where} / 字段「{path}」"], "fix": message}
+            if item not in invalid:
+                invalid.append(item)
+            return True
+        return False
+
+    def touches(text, regex, location, default=None):
         if isinstance(text, str):
             for match in regex.finditer(text):
                 mid, field, _ = parts(match)
-                if mid in used:
+                mid = mid or default
+                if isinstance(mid, str) and mid in used:
                     add(mid, f"{location} / 字段「{field}」")
+                    unavailable(mid, field, location)
+
+    def check_columns(mid, rows, fields, where):
+        if isinstance(rows, str) and not unavailable(mid, rows, where):
+            for field in fields:
+                if isinstance(field, str):
+                    unavailable(mid, f"{rows}.{field}", where)
+
+    def array(value):
+        return value if isinstance(value, list) else ()
+
+    def table(config, mid, where):
+        values = config.get("value")
+        fields = [config.get(key) for key in ("label", "group", "row_key", "col_key")]
+        fields.extend(values if isinstance(values, list) else [values])
+        fields.extend(col.get("key") for col in array(config.get("columns")) if isinstance(col, dict))
+        for key in ("row_filter", "table_order"):
+            if isinstance(spec := config.get(key), dict):
+                fields.append(spec.get("key"))
+        check_columns(mid, config.get("rows") or "rows", fields, where)
 
     def blocks(items, location):
         for index, block in enumerate(items, 1):
-            if not isinstance(block, dict) or block.get("ledger_only"):
+            if not isinstance(block, dict) or block.get("ledger_only") or block.get("delivery_mode") == "hidden":
                 continue
             kind = block.get("type", "table")
             title = f"「{block['title']}」" if block.get("title") else ""
@@ -54,8 +90,10 @@ def _referenced_metrics(profile: dict[str, Any]) -> dict[str, list[str]]:
             elif kind == "findings":
                 for number, item in enumerate(block.get("items") or (), 1):
                     if isinstance(item, dict):
-                        touches(item.get("text"), FINDING_FIELDS, f"{where} / 发现第 {number} 条")
+                        touches(item.get("text"), FINDING_FIELDS, f"{where} / 发现第 {number} 条", block.get("metric"))
             else:
+                if kind in {"table", "chart", "evidence_paragraphs"}:
+                    table(block, block.get("metric"), where)
                 for key in PROSE_SLOTS.get(kind, ()):
                     touches(block.get(key), EXPLICIT_FIELDS, f"{where} / {dict(text='正文',lead='导语',note='注释',tail='收束段')[key]}")
                 if (mid := block.get("aux_evidence_metric")) in used:
@@ -89,26 +127,71 @@ def _referenced_metrics(profile: dict[str, Any]) -> dict[str, list[str]]:
 
     for key, ledger in (render.get("ledgers") or {}).items():
         add(ledger.get("metric"), f"台账「{key}」")
-    for (ledger, index), (metric, title, _) in sheet_bindings(render, validate_ids=False)[1].items():
-        add(metric, f"台账「{ledger}」/ 工作表「{title}」(第 {index + 1} 张)")
+    for (ledger, index), (metric, title, block) in sheet_bindings(render, validate_ids=False)[1].items():
+        where = f"台账「{ledger}」/ 工作表「{title}」(第 {index + 1} 张)"
+        add(metric, where)
+        table(block, metric, where)
+    for section, _, _, block in section_sheet_positions({**render, "report": profile.get("report")}):
+        table(block, block["metric"], f"小节「{section}」/ 工作表「{block['ledger_sheet']}」")
     for ids, label in ((required.report, "报告级指标"), (required.narrative, "叙事指标")):
         for mid in ids:
             add(mid, label)
 
-    definitions = {str(m["id"]): m for m in (profile.get("metrics") or {}).get("metrics", []) if m.get("id")}
     pending, visited = list(used), set()
     while pending:
         mid = pending.pop()
         if mid in visited:
             continue
         visited.add(mid)
-        inputs = definitions.get(mid, {}).get("inputs") or {}
+        metric = definitions.get(mid, {})
+        inputs = metric.get("inputs") or {}
         if not isinstance(inputs, dict):
             continue
         for name, dep in inputs.items():
             if isinstance(dep, str) and dep in definitions:
                 add(dep, f"指标「{mid}」/ 上游「{name}」")
                 pending.append(dep)
+        if invalid is None:
+            continue
+        module = metric.get("module")
+        if module in {"metric_formula", "row_formula"}:
+            from terminator.analysis.metrics.standalone.formulas import bindings
+
+            try:
+                refs = bindings(metric.get("formula_bindings"))
+            except ValueError:
+                continue  # the existing formula validator reports an invalid definition
+            if module == "metric_formula":
+                for alias, path in refs.items():
+                    unavailable(inputs.get(alias), path, f"指标「{mid}」/ 公式「{alias}」")
+            else:
+                check_columns(inputs.get("source"), metric.get("formula_result_rows"),
+                              [*refs.values(), *array(metric.get("formula_result_grain"))], f"指标「{mid}」/ 逐行公式")
+        elif module == "action_plan":
+            from terminator.analysis.metrics.standalone.action_plan import _PLACEHOLDER
+
+            for row in array(metric.get("rows")):
+                if isinstance(row, dict) and isinstance(row.get("cells"), dict):
+                    dep = inputs.get(str(row.get("source") or ""))
+                    for name, text in row["cells"].items():
+                        for path in _PLACEHOLDER.findall(str(text)):
+                            unavailable(dep, path, f"指标「{mid}」/ 行动列「{name}」")
+        elif module == "result_projection":
+            fields = [metric.get("key_column"), metric.get("value_column")]
+            fields.extend(col.get("source_key", col.get("key"))
+                          for col in array(metric.get("projection_columns")) if isinstance(col, dict))
+            check_columns(inputs.get("source"), metric.get("row_set"), fields, f"指标「{mid}」/ 投影")
+        elif module == "result_key_join":
+            for slot in ("left", "right"):
+                prefix = "join_" + slot + "_"
+                fields = [*array(metric.get(prefix + "keys"))]
+                fields.extend(value.split("=", 1)[0].strip() for value in array(metric.get(prefix + "columns"))
+                              if isinstance(value, str) and "=" in value)
+                check_columns(inputs.get(slot), metric.get(prefix + "rows"), fields, f"指标「{mid}」/ 上游「{slot}」")
+        elif module in {"within_group_rank", "rank_movement"}:
+            fields = [metric.get("rank_result_object"), metric.get("rank_result_value"),
+                      metric.get("rank_result_period_key"), *array(metric.get("rank_result_groups"))]
+            check_columns(inputs.get("source"), metric.get("rank_result_rows"), fields, f"指标「{mid}」/ 排名")
     return used
 
 
@@ -163,7 +246,7 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
     by_id = {str(m.get("id")): m for m in metrics_list if m.get("id")}
 
     findings: list[dict[str, Any]] = []
-    used = _referenced_metrics(cfg)
+    used = _referenced_metrics(cfg, invalid=findings)
     from terminator.render.ledger_reconciliation import ReconciliationConfigurationError, plan_rules
     from terminator.render.xlsx_ledger import configured_route_names
 

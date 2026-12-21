@@ -230,7 +230,10 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
         else:
             source = scroll_pages(es, index, scan_body)
         with closing(source) as pages:
-            context = {**req.context, "metric_inputs": inputs}
+            def checkpoint():
+                report("正在归并结果")
+
+            context = {**req.context, "metric_inputs": inputs, "_scan_checkpoint": checkpoint}
             if not partners:
                 result = req.module.normalize_pages(req.definition, read_hits(pages), context)
             else:
@@ -245,8 +248,9 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
                         collector_stack.enter_context(collector)
                     return collector
 
-                collectors = [register(job, context if job is req else {**job.context, "metric_inputs": {}})
-                              for job in jobs]
+                collectors = [register(job, context if job is req else {
+                    **job.context, "metric_inputs": {}, "_scan_checkpoint": checkpoint,
+                }) for job in jobs]
                 keys = [collector.shared_page.key if getattr(collector, "shared_page", None) else None
                         for collector in collectors]
                 consumers = [(collector, frozenset(job.body["_source"]),

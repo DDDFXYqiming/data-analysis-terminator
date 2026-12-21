@@ -48,6 +48,23 @@ def composition_coverage(result, row_set):
     return "unknown"
 
 
+def unavailable_duplicate_path(definition, path):
+    """Only an explicit legacy reference disabled by the new review mode."""
+    from .standalone.similar_review import enabled
+
+    if not definition or definition.get("module") != "duplicate_groups" or not enabled(definition):
+        return None
+    fields = path.split(".")
+    key = fields[0]
+    if key in {"semantic_group_count", "semantic_reducible", "semantic_covered"}:
+        return "当前相似核对没有运行原有语义分组；请保留原模式指标供此引用使用"
+    if key in {"similar_rows", "similar_reducible", "similar_province_rows", "similar_province_count"}:
+        return "当前相似核对不计算旧口径；请改用 similar_dimension_rows 或保留原指标"
+    if key in {"theme_rows", "display_theme_rows", "all_theme_rows", "province_rows", "province_top"} and fields[-1] == "meaning":
+        return "当前相似核对不生成主题说明；请引用独立人工说明或保留原模式指标"
+    return None
+
+
 def names(params):
     values = []
     for param, default in (("key_name", "key"), ("value_name", "value")):
@@ -319,7 +336,7 @@ def describe(module, params=None, result=None):
             scalars["exact_attribution_group_omitted"] = count
             rowsets["province_overview_rows"].update(unmatched_duplicate_rows=nullable_count, unmatched_duplicate_pct=share)
         from .standalone.similar_review import (
-            BUDGETED, BUDGET_FIELDS, COUNTS, GROUP, MODE, SUMMARY, SUMMARY_COUNTS, SUMMARY_KEYS, enabled,
+            BUDGETED, BUDGET_FIELDS, COUNTS, GROUP, MODE, SPILL, SPILL_FIELDS, SUMMARY, SUMMARY_COUNTS, SUMMARY_KEYS, enabled,
         )
 
         if params and enabled(params):
@@ -328,6 +345,8 @@ def describe(module, params=None, result=None):
             fields = {**dict.fromkeys(COUNTS, count), "source_version": nullable_count, "threshold": number}
             if params.get(BUDGETED):
                 fields.update(dict.fromkeys(BUDGET_FIELDS, column("integer")))
+            if params.get(SPILL):
+                fields.update(dict.fromkeys(SPILL_FIELDS, column("integer")))
             scalars.update({f"similar_review.{key}": value for key, value in fields.items()})
             rowsets["similar_review_summary"] = {**fields, **dict.fromkeys(("status", "window", "note"), label)}
             group = column("string", nullable=True, group=True)
@@ -350,6 +369,12 @@ def describe(module, params=None, result=None):
                     **dict.fromkeys(SUMMARY_COUNTS, count),
                     "max_similarity": column("number", nullable=True),
                 }
+        # Keep the type so a saved formula survives a mode switch. The formal
+        # preflight checks availability separately, and previews return null.
+        scalars.update(dict.fromkeys((
+            "semantic_group_count", "semantic_reducible", "semantic_covered",
+            "similar_reducible", "similar_province_count",
+        ), nullable_count if params and enabled(params) else count))
         status = "dynamic"
     elif module == "topic_facts" and params and params.get("topic_text_review") is True:
         from .standalone.topic_text_review import AXES, COUNTS, WORDS

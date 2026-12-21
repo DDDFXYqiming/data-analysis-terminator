@@ -24,10 +24,13 @@ def run(records, **opts):
     policy = ExactPolicy.parse(params)
     rules = similarity.Rules.parse(params, policy, {"field_types": FIELDS})
     collector = similarity.Review(rules, None, policy.min_chars)
-    for start in range(0, len(records), 7):
-        for source in records[start:start+7]:
-            collector.add({}, source)
-    return collector.finish(_cluster_candidates)
+    try:
+        for start in range(0, len(records), 7):
+            for source in records[start:start+7]:
+                collector.add({}, source)
+        return collector.finish(_cluster_candidates)
+    finally:
+        collector.close()
 
 
 def distant(a, b):
@@ -160,6 +163,17 @@ def test_text_retention_cap_and_total_partition_guard_never_publish_full(monkeyp
     assert len(r["similar_partition_rows"])==2
     assert r["similar_review"]["compared"]==r["similar_review"]["completed_texts"]==2
 
+    # All three limits can coexist: no retained index for the fourth key,
+    # only part of a skewed key retained, and one other key runs out of work.
+    monkeypatch.setattr(similarity,"BUCKET_LIMIT",3)
+    crowded = [row("work","x"*70+str(i)) for i in range(8)] + fixture + [row("unlocated","abcdefghijk")]
+    combined = run(crowded, **{similarity.MEMORY:64, similarity.WORK:1000})
+    assert combined["similar_review"]["unlocated_limit_rows"]==1
+    assert combined["similar_review"]["comparison_omitted"]>1
+    assert combined["similar_review"]["limited_partitions"]==2
+    assert [r["status"] for r in combined["similar_partition_rows"]]==["partial","partial","no_match"]
+    assert combined["similar_dimension_rows"]==[]
+
 
 def test_raw_grid_reuse_gets_distinct_aliases_across_regions_and_months():
     raw = "PRIVATE-GRID-854-SHARED"
@@ -260,7 +274,8 @@ def test_real_local_preview_save_formal_workbook_with_cross_page_pairs(tmp_path,
         check=overlap.json()["data"]
         assert check["similar_review"]["status"]=="partial"
         assert check["rowset_coverage"]=={"similar_partition_rows":"limited","similar_dimension_rows":"unavailable",
-                                         "exact_attribution_rows":"complete","exact_attribution_groups":"complete"}
+                                         "exact_attribution_rows":"complete","exact_attribution_groups":"complete",
+                                         "similar_rows":"unavailable","similar_province_rows":"unavailable"}
         assert check["similar_dimension_rows"]==[] and check["exact_attribution_rows"]
         pages.clear()
         start=client.post("/api/reports/run",json={"profile":profile.name})
@@ -316,3 +331,309 @@ def test_local_positioning_with_representatives_keeps_the_old_first_match_order(
     assert old["similar_evidence_rows"]==new["similar_evidence_rows"]
     assert {r["grid"] for r in new["similar_evidence_rows"]}=={"G"}
     assert {r["grid"] for r in new["similar_partition_rows"]}=={"未公开组 001"}
+
+
+@pytest.mark.parametrize("adjacent",[True,False])
+def test_spill_matches_independent_groups_and_updates_cross_page_neighbours(adjacent):
+    texts = [row("01", s, region="X") for s in
+             ("aaaaaaaabb","aaaaaaaaaa","aaaaaaaaab","aaaaaaaaab")]
+    texts += [row("02", s, region="X") for s in ("aaaaaaaaaa","aaaaaaaabb")]
+    texts += [row("01", s, region="Y") for s in ("aaaaaaaaaa","aaaaaaaaab")]
+    opts={similarity.SPILL:True, similarity.MEMORY:64, "similarity_threshold":.8}
+    if adjacent:
+        opts.update({similarity.METHOD:similarity.ADJACENT,similarity.MIN_LENGTH:10,similarity.MAX_LENGTH:20})
+    for records in (texts, list(reversed(texts))+[row("02","aaaaaaaaab",region="X")]):
+        expect=displayed(oracle(records,adjacent=adjacent,threshold=.8))
+        a=run(records,**opts)
+        b=run(list(reversed(records)),**opts,top_size=3)
+        assert a["similar_partition_rows"]==b["similar_partition_rows"]
+        assert a["similar_dimension_rows"]==b["similar_dimension_rows"]
+        actual={tuple(r[k] for k in similarity.GROUP):tuple(r[k] for k in (*similarity.SUMMARY_COUNTS,"max_similarity"))
+                for r in a["similar_partition_rows"]}
+        assert actual==expect
+        assert a["similar_review"]["spool_cache_bytes"]==65536
+        assert a["similar_review"]["spool_disk_bytes"]>0
+        if adjacent:
+            assert [r["candidate_pairs"] for r in a["similar_dimension_rows"]]==([2,1] if records is texts else [4,1])
+        else:
+            assert a["similar_partition_rows"][1]["candidate_pairs"]>=1  # >= boundary
+
+
+def test_spill_work_exhaustion_distinguishes_zero_unknown_and_unlocated_input():
+    rows=[row("001", "aaaaaaaaaaa"+str(i)) for i in range(10)]
+    rows += [row("002","aaaaaaaaaaaa"), row("","unknownxxxx")]
+    opts = {similarity.SPILL:True,similarity.METHOD:similarity.ADJACENT,
+            similarity.WORK:1000,similarity.MEMORY:64}
+    result=run(rows,**opts)
+    [partial, zero]=result["similar_partition_rows"]
+    assert all(partial[k] is None for k in (*similarity.SUMMARY_COUNTS,"max_similarity"))
+    assert (partial["status"],zero["status"],zero["candidate_pairs"],zero["max_similarity"])==("partial","no_match",0,None)
+    assert result["similar_dimension_rows"]==[]
+    total=result["similar_review"]
+    assert (total["missing_key"],total["completed_texts"],total["uncomputed_texts"])==(1,1,10)
+    assert total["work_units"] <= 1000
+
+
+def test_spill_completes_single_partition_above_old_maximum_work():
+    # Distinct Han characters repeated 80 times are a known zero-similarity
+    # independent oracle, while every prior representative must be checked.
+    size, length = 1200, 80
+    records = [row("skew", chr(0x4E00 + i) * length) for i in range(size)]
+    work = size * (size - 1) // 2 * (1 + 2 * length)
+    old = run(records, **{similarity.MEMORY: 32768, similarity.WORK: 100_000_000})
+    assert old["similar_review"]["status"] == "partial"
+    assert old["similar_review"]["compared"] == size and old["similar_review"]["comparison_omitted"] == 0
+    assert not old["similar_dimension_rows"]
+    result = run(records, **{similarity.SPILL: True, similarity.MEMORY: 64, similarity.WORK: work})
+    [partition] = result["similar_partition_rows"]
+    assert result["similar_review"]["status"] == "ok"
+    assert result["similar_review"]["work_units"] == work > 100_000_000
+    assert result["similar_review"]["completed_texts"] == size
+    assert result["similar_review"]["spool_disk_bytes"] > result["similar_review"]["spool_cache_bytes"]
+    assert tuple(partition[k] for k in ("status", *similarity.SUMMARY_COUNTS, "max_similarity")) == (
+        "no_match", 0, 0, 0, 0, None,
+    )
+
+
+def test_mode_switch_preflight_finds_routed_sheet_and_action_plan_fields():
+    from terminator.api.metric_check import _referenced_metrics
+
+    sid = "s"
+    cfg = {"report": {"chapters": [{"id": "a", "title": "A", "sections": [{
+        "id": sid, "title": "S", "metrics": ["duplicate", "action"],
+    }]}]}, "metrics": {"metrics": [
+        {"id": "duplicate", "module": "duplicate_groups", similarity.SUMMARY: True},
+        {"id": "action", "module": "action_plan", "inputs": {"evidence": "duplicate"}, "rows": [
+            {"source": "evidence", "cells": {"prior": "{semantic_covered}", "actual": "{group_count}"}},
+        ]},
+    ]}, "render": {"content_templates": {"sections": {sid: {"blocks": [{
+        "type": "table", "ledger_only": True, "ledger_sheet": "路由表", "metric": "duplicate",
+        "rows": "all_theme_rows", "columns": [{"key": "meaning"}, {"key": "theme"}],
+    }]}}}}}
+    invalid = []
+    _referenced_metrics(cfg, invalid=invalid)
+    assert len(invalid) == 2
+    assert any("路由表" in f["where"][0] and "all_theme_rows.meaning" in f["message"] for f in invalid)
+    assert any("行动列「prior」" in f["where"][0] and "semantic_covered" in f["message"] for f in invalid)
+    cfg["metrics"]["metrics"][0][similarity.SUMMARY] = False
+    invalid.clear()
+    _referenced_metrics(cfg, invalid=invalid)
+    assert not invalid
+
+
+def test_reopened_similarity_formal_saved_scope_and_cancellation(tmp_path, monkeypatch):
+    """New regressions only: saved mode incompatibility and a larger disk run."""
+    import csv
+    import importlib
+    import json
+    import shutil
+    from concurrent.futures import ThreadPoolExecutor
+    from io import BytesIO
+    from pathlib import Path
+    from threading import Event
+    from time import monotonic, sleep
+    from urllib.parse import quote
+
+    from fastapi.testclient import TestClient
+    from openpyxl import load_workbook
+
+    from terminator.analysis.portable import runtime
+    from terminator.api.profiles_io import write_profile
+    from terminator.config.profile import read_profile
+    from terminator.data import dataset
+    from terminator.data.revisions import storage
+
+    api=importlib.import_module("terminator.api.app")
+    profile=tmp_path/"profiles"/"synthetic_spill_854"
+    template=Path(__file__).resolve().parents[1]/"profiles"/"monthly_similar_sample"
+    shutil.copytree(template,profile)
+    cfg=read_profile(str(profile))
+    data={**cfg["data"],"dataset_id":dataset.new_id(),"theme_meanings":{"合成主题":"独立释义"}}
+    legacy={**cfg["metrics"]["metrics"][0],similarity.MODE:False}
+    formula={"id":"old_ratio","module":"metric_formula","inputs":{"n":legacy["id"]},
+             "formula_bindings":["n=semantic_group_count"],"formula_expression":"n * 2"}
+    report={**cfg["report"],"outputs":{"markdown":[{"filename":"test.md","key":"md"}]}}
+    report["chapters"][0]["sections"][0]["metrics"].append(formula["id"])
+    def sheet(title,rows,fields):
+        return {"sheet_name":title,"rows":rows,"strict_row_source":True,"limit_unbounded":True,
+                "columns":[{"key":k,"label":k} for k in fields]}
+    render={"ledger_filename":"spill-854.xlsx","ledgers":{
+        "legacy":{"metric":legacy["id"],"sheets":[sheet("旧主题","all_theme_rows",("theme","meaning"))]},
+        "formula":{"metric":formula["id"],"sheets":[sheet("旧公式","rows",("shown",))]},
+    },"content_templates":{"sections":{"candidate_review":{"blocks":[
+        {"type":"text","text":"语义合成组 {similar_audit::semantic_group_count:int}"},
+    ]}}}}
+    write_profile(profile,{"data":data,"metrics":{"metrics":[legacy,formula]},"report":report,"render":render})
+
+    def publish(name, records, offset=0):
+        path=tmp_path/name
+        with path.open("w",encoding="utf-8",newline="") as f:
+            w=csv.writer(f)
+            w.writerow(data["required_fields"])
+            for i,r in enumerate(records,offset):
+                w.writerow((f"ROW-ONLY-{i}",r["period"],r["period"]+"-02",r["region"],
+                            r["entity_id"],r["topic"],r["content"]))
+        return dataset.import_local(profile,data,path,replace=False,expected=int(bool(offset)))["dataset"]["rowCount"]
+
+    initial=[row("grid-old","SYNTHETIC-NOTE-OLD")]*2
+    assert publish("old.csv",initial)==2
+    rng=Random(854)
+    more=[row(f"grid-private-{i:05d}","aaaaaaaaaa",region="Small") for i in range(20_003)]
+    more += [row("zz-skew",("x"*68)+f"{i:04}",region="Skew") for i in range(420)]
+    more += [row("dup-heavy","event-copy-only",region="Repeat")]*200
+    more += [row("", "synthetic-missing", region="Missing")]
+    rng.shuffle(more)
+    records=initial+more
+
+    sample_plan={similarity.SUMMARY:True,similarity.BUDGETED:True,similarity.SPILL:True,similarity.MEMORY:64,
+                 similarity.METHOD:similarity.ADJACENT,similarity.MIN_LENGTH:10,similarity.MAX_LENGTH:90,
+                 similarity.WORK:5_000_000,"similarity_threshold":.8,"top_size":1}
+    scratch=storage(profile)/"similar-scratch"
+    expected=displayed(oracle([r for r in records if r["entity_id"]],adjacent=True,threshold=.8))
+    orig_pages=runtime.record_pages
+    pages=[]
+    def read_pages(*args):
+        for page in orig_pages(*args):
+            pages.append(len(page["hits"]["hits"]))
+            yield page
+    monkeypatch.setattr(runtime,"record_pages",read_pages)
+    monkeypatch.setattr(api,"PROFILES_DIR",profile.parent)
+    monkeypatch.setattr(api,"REPO_ROOT",tmp_path)
+    monkeypatch.setattr(api,"_jobs",{})
+
+    def preflight(client):
+        return client.get(f"/api/profiles/{profile.name}/metric-check").raise_for_status().json()
+
+    def save(client, metric, params, *, remove=()):
+        last=next((a for a in read_profile(str(profile))["metrics"]["metrics"] if a["id"]==metric["id"]),None)
+        args={"id":metric["id"],"module":metric["module"],"params":params}
+        if last:
+            args.update(expected_metric=json.dumps(last),remove_params=list(remove))
+        reply=client.post(f"/api/profiles/{profile.name}/metrics",json=args)
+        assert reply.status_code==201, reply.text
+        return next(a for a in read_profile(str(profile))["metrics"]["metrics"] if a["id"]==metric["id"])
+
+    def formal(client, *, failure=False):
+        first=client.post("/api/reports/run",json={"profile":profile.name}).raise_for_status().json()["jobId"]
+        until=monotonic()+35
+        while monotonic()<until:
+            done=client.get(f"/api/reports/jobs/{first}").raise_for_status().json()
+            if done["status"] not in {"queued","running"}:
+                break
+            sleep(.06)
+        if failure:
+            assert done["status"]=="error" and not done["outputs"] and any("配置预检" in line for line in done["logs"]),done
+            return first,None
+        assert done["status"]=="done",done
+        target=next(o["name"] for o in done["outputs"] if o["name"].endswith(".xlsx"))
+        result=client.get(f"/api/reports/jobs/{first}/files/{quote(target)}")
+        assert result.status_code==200,result.text[:200] if not result.is_success else ""
+        return first,load_workbook(BytesIO(result.content),read_only=True,data_only=True)
+
+    with TestClient(api.create_app()) as client:
+        assert preflight(client)["status"]=="passed"
+        oldjob, oldbook=formal(client)
+        assert ("合成主题","独立释义") in list(oldbook["旧主题"].values)
+        assert (2,) in list(oldbook["旧公式"].values)
+        oldbook.close()
+        switched=save(client,legacy,sample_plan)
+        bad=preflight(client)
+        assert bad["status"]=="blocked"
+        refs=[(f["message"],f["where"][0],f["fix"]) for f in bad["findings"] if f["kind"]=="duplicate_mode_binding"]
+        assert any("all_theme_rows.meaning" in field and "旧主题" in loc for field,loc,_ in refs)
+        assert any("semantic_group_count" in field and "正文" in loc for field,loc,_ in refs)
+        assert any("semantic_group_count" in field and "old_ratio" in loc for field,loc,_ in refs)
+        assert all("保留" in fix for _,_,fix in refs)
+        blocked,_=formal(client,failure=True)
+        tiny=client.post("/api/metrics/preview",json={"profile":profile.name,"metric":switched}).raise_for_status().json()["data"]
+        assert tiny["semantic_group_count"] is None and tiny["semantic_covered"] is None
+        assert tiny["all_theme_rows"][0]["meaning"] is None
+        assert tiny["similar_review"]["candidate_pairs"]==0  # ran to completion with no candidate
+        assert tiny["similar_partition_rows"][0]["status"]=="no_match"
+        restored=save(client,legacy,{similarity.MODE:False},remove=sample_plan)
+        assert preflight(client)["status"]=="passed"
+        original=client.post("/api/metrics/preview",json={"profile":profile.name,"metric":restored}).raise_for_status().json()["data"]
+        assert original["semantic_group_count"]==1 and original["all_theme_rows"][0]["meaning"]=="独立释义"
+
+        fresh={**legacy,"id":"disk_audit"}
+        fresh=save(client,fresh,{**{k:v for k,v in fresh.items() if k not in {"id","module"}},**sample_plan})
+        assert publish("larger.csv",more,offset=2)==len(records)
+        ledgers=read_profile(str(profile))["render"]["ledgers"]
+        ledgers["new"]={"metric":"disk_audit","sheets":[
+            sheet("完整地区","similar_dimension_rows",(*similarity.SUMMARY_KEYS,*similarity.SUMMARY_COUNTS,"max_similarity")),
+            sheet("落盘收据","similar_review_summary",("status","observed","compared","exact_copies","completed_texts",
+                                                      "work_units","spool_disk_bytes","spool_cache_bytes")),
+        ]}
+        saved=client.put(f"/api/profiles/{profile.name}/ledgers",json={"ledgers":ledgers,"replace":True})
+        assert saved.is_success,saved.text
+        assert preflight(client)["status"]=="passed"
+        # Full legacy allocation still cannot retain >20,000 partitions.
+        old_memory=client.post("/api/metrics/preview",json={"profile":profile.name,"metric":{
+            **fresh,similarity.SPILL:False,similarity.MEMORY:32768}}).raise_for_status().json()["data"]
+        assert old_memory["similar_review"]["status"]=="partial" and old_memory["similar_review"]["unlocated_limit_rows"]==6
+        assert len(old_memory["similar_partition_rows"])==20_000
+        assert old_memory["similar_review"]["retained_text_bytes"] < 32*1024**2
+        assert not old_memory["similar_dimension_rows"]
+
+        disk_results = []
+        original_output = similarity.Review._output
+        def capture(review, *args, **kwargs):
+            result = original_output(review, *args, **kwargs)
+            if review.spool is not None:
+                disk_results.append(result)
+            return result
+        monkeypatch.setattr(similarity.Review,"_output",capture)
+        pages.clear()
+        start=monotonic()
+        job,book=formal(client)
+        elapsed=monotonic()-start
+        assert len(pages)>1
+        [disk_result] = disk_results
+        by_partition = {tuple(r[k] for k in similarity.GROUP):tuple(r[k] for k in (*similarity.SUMMARY_COUNTS,"max_similarity"))
+                        for r in disk_result["similar_partition_rows"]}
+        assert by_partition == expected
+        assert disk_result["similar_review"]["missing_key"] == 1
+        assert disk_result["similar_review"]["uncomputed_texts"] == 0
+        assert all(secret not in str(disk_result) for secret in ("ROW-ONLY-", "event-copy-only", "grid-private-"))
+        actual={tuple(r[:3]):r[3:] for r in list(book["完整地区"].values)[1:]}
+        totals=defaultdict(list)
+        for (region,_,theme,month), counts in expected.items():
+            totals[region,theme,month].append(counts)
+        want={k:(*(sum(row[i] for row in counts) for i in range(4)),
+                 max((row[4] for row in counts if row[4] is not None),default=None)) for k,counts in totals.items()}
+        assert set(actual)==set(want)
+        for k,expect in want.items():
+            assert actual[k][:4]==expect[:4]
+            assert actual[k][4]==(None if expect[4] is None else pytest.approx(expect[4]))
+        receipt=list(book["落盘收据"].values)[1]
+        assert receipt[:5]==("ok",len(records),20_425,200,20_425)
+        assert receipt[5] <= sample_plan[similarity.WORK] and receipt[6]>65536 and receipt[7]==65536
+        book.close()
+        assert scratch.is_dir() and not list(scratch.iterdir())
+
+        # Hold an actual scanned skew partition until cancellation is received.
+        reached=Event()
+        release=Event()
+        compare=similarity.Review._spilled_partition
+        def hold(review,key,limit):
+            if key[1]=="zz-skew":
+                reached.set()
+                assert release.wait(8)
+            return compare(review,key,limit)
+        monkeypatch.setattr(similarity.Review,"_spilled_partition",hold)
+        headers={"X-DAT-Preview-Key":"f"*32}
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            future=pool.submit(client.post,"/api/metrics/preview",json={"profile":profile.name,"metric":fresh},headers=headers)
+            try:
+                assert reached.wait(15)
+                sleep(1.05)  # next bounded comparison progress is not throttled away
+                stopped=client.delete("/api/metrics/preview",params={"profile":profile.name},headers=headers)
+                assert stopped.status_code==200 and stopped.json() is True
+            finally:
+                release.set()
+            result=future.result(timeout=15)
+        assert result.status_code==409 and "已取消" in result.text
+        assert not list(scratch.iterdir())
+    print(f"DuckDB disk formal {job}: {len(records)} rows, {len(expected)} partitions, "
+          f"{receipt[2]} distinct texts, {receipt[5]} work units, {receipt[6]} disk bytes, "
+          f"{receipt[7]} SQLite cache bytes, {elapsed:.3f}s; legacy {oldjob}, blocked {blocked}, real trial cancelled")
