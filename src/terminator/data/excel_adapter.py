@@ -36,6 +36,7 @@ class ExcelAdapter:
             sheet_name=self._sheet_name,
             input_glob=self._input_glob,
             no_empty_fields=self._no_empty_fields,
+            field_types=self._field_types,
         )
 
     def load(

@@ -14,6 +14,8 @@ from terminator.logger import get_logger
 
 logger = get_logger()
 ARCHIVE_PARTS = "part-*.csv"
+_TEXT_TYPES = frozenset(("keyword", "string", "text"))
+_EMPTY_STRING_ONLY = {"keep_default_na": False, "na_values": [""]}
 
 
 @dataclass(frozen=True)
@@ -49,9 +51,31 @@ def _clean_datetime_string(val: Any) -> Any:
 
 
 def _archive_options(path: Path, pattern: str | None) -> dict[str, Any]:
-    if path.is_dir() and pattern == ARCHIVE_PARTS:
-        return {"keep_default_na": False, "na_values": [""]}
-    return {}
+    return _EMPTY_STRING_ONLY if path.is_dir() and pattern == ARCHIVE_PARTS else {}
+
+
+def _text_columns(field_aliases, field_types, types=_TEXT_TYPES):
+    text = {name for name, kind in field_types.items() if kind in types}
+    return (text - field_aliases.keys()) | {source for source, target in field_aliases.items() if target in text}
+
+
+def _literal_text(value):
+    # Pandas applies its NA vocabulary to strings even with dtype=str and,
+    # for Excel, after conversion. Wrap only declared text as parser-opaque
+    # bytes, then unwrap before validation or export. Never change NA handling
+    # for other columns, including undeclared columns in a partial schema.
+    return None if pd.isna(value) or value == "" else str(value).encode("utf-8")
+
+
+def _read_import_sheet(path, text_columns, list_columns, options, **kwargs):
+    if options:
+        return read_sheet(path, dtype=dict.fromkeys(text_columns | list_columns, str) or None,
+                          **options, **kwargs)
+    frame = read_sheet(path, converters=dict.fromkeys(text_columns, _literal_text) or None,
+                       dtype=dict.fromkeys(list_columns, str) or None, **kwargs)
+    for name in text_columns.intersection(frame.columns):
+        frame[name] = frame[name].map(lambda value: value.decode("utf-8") if isinstance(value, bytes) else value)
+    return frame
 
 
 def _excel_files(path: Path, input_glob: str | None) -> list[Path]:
@@ -121,6 +145,8 @@ def validate_excel_source(
     input_glob: str | None = None,
     no_empty_fields: Collection[str] | None = None,
     sample_rows: int = 200,
+    *,
+    field_types: dict[str, str] | None = None,
 ) -> ValidationResult:
     errors: list[str] = []
     warnings: list[str] = []
@@ -137,7 +163,9 @@ def validate_excel_source(
 
     try:
         rows = max(1, sample_rows) if no_empty_fields else 1
-        df = read_sheet(files[0], sheet_name=sheet_name or 0, nrows=rows, **_archive_options(path, input_glob))
+        df = _read_import_sheet(files[0], _text_columns(field_aliases, field_types or {}), set(),
+                                _archive_options(path, input_glob), sheet_name=sheet_name or 0, nrows=rows,
+                                engine=_engine())
         scanned_rows = len(df)
         columns = set(df.columns)
 
@@ -200,23 +228,22 @@ def load_excel_files(
 
     files = _excel_files(path, input_glob)
 
-    text_columns = {
-        name for name, type_name in field_types.items()
-        if type_name in {"keyword", "string", "text", "string_list"}
-    }
-    text_columns.update({original for original, internal in field_aliases.items() if internal in text_columns})
-    read_dtype = dict.fromkeys(text_columns, str) if text_columns else None
+    text_columns = _text_columns(field_aliases, field_types)
+    list_columns = _text_columns(field_aliases, field_types, {"string_list"})
 
     options = _archive_options(path, input_glob)
 
     def read(path: Path) -> pd.DataFrame:
         logger.info(f"Loading {path}")
-        return read_sheet(path, sheet_name=sheet_name or 0, engine=_engine(), dtype=read_dtype, **options)
+        return _read_import_sheet(path, text_columns, list_columns, options,
+                                  sheet_name=sheet_name or 0, engine=_engine())
 
     if isinstance(reviewed_rows, ReviewedRows):
         total = reviewed_rows.total
         field_aliases = {}
-        options = {"keep_default_na": False, "na_values": [""]}
+        options = _EMPTY_STRING_ONLY
+        read_dtype = dict.fromkeys(_text_columns({}, field_types, _TEXT_TYPES | {"string_list"}), str) or None
+
         def stream_frames():
             reviewed_rows.stream.seek(0)
             with pd.read_csv(reviewed_rows.stream, header=None, names=reviewed_rows.columns, dtype=read_dtype,
@@ -267,8 +294,7 @@ def load_excel_files(
                         for pos in lost[lost].index:
                             report.note(field, reason, row=row_offset + int(pos) + 2)
 
-            if options:
-                row_offset += len(df)
+            row_offset += len(df)
             columns = tuple(df.columns)
             matrix = df.values
             if (isinstance(reviewed_rows, ReviewedRows) and matrix.dtype.kind == "O"
