@@ -1,11 +1,11 @@
-import { BookCover, Panorama, StoryPrint } from "./ReportArt";
+import { BookCover, Panorama, StoryPrint, Wordmark } from "./ReportArt";
 import { covers } from "../storyCatalog";
 import { hasRecovery } from "../editorRecovery";
 import ReportReviewDialog from "./ReportReviewDialog";
 import { useLayoutEffect, useRef, useState } from "react";
-import { Button, Dropdown, Empty, Input, message, Spin } from "antd";
+import { Button, Dropdown, Empty, Input, message, Spin, Tooltip } from "antd";
 import {
-  FileTextOutlined, FileAddOutlined, PlusOutlined,
+  AppstoreOutlined, FileTextOutlined, FileAddOutlined, PlusOutlined,
   SearchOutlined, SettingOutlined, MoreOutlined, LinkOutlined, CopyOutlined,
 } from "@ant-design/icons";
 import { shareSurface } from "../switchTemplateMode";
@@ -84,8 +84,8 @@ export default function ReportsHome({
       names.add(name);
     }
     return (
-      <section className="report-shelf" data-examples={samples || undefined} aria-label={samples ? "示例报告" : "报告方案"}>
-        <h2>{samples ? "示例报告" : "报告方案"} <span>{rows.length}</span></h2>
+      <section className="report-shelf" data-examples={samples || undefined} aria-label={samples ? "示例报告" : "我的报告"}>
+        <h2>{samples ? "示例报告" : "我的报告"} <span>{rows.length}</span></h2>
         <div className="report-grid">
           {rows.map(p => {
             const active = current === p.name;
@@ -138,25 +138,23 @@ export default function ReportsHome({
   return (
     <div className="reports-home" ref={root} onScroll={e => { memory.current.scroll = e.currentTarget.scrollTop; }}>
       {review && <ReportReviewDialog close={() => setReview(false)} openProfile={name => {setReview(false);onRetry();onOpen(name);}} />}
-      <header className="app-header">
-        <div className="brand">DAT</div>
-        <span className="nav-divider" />
-        <span>报告工作台</span>
-        <div className="spacer" />
-        <Button type="text" onClick={onCatalog}>模块库</Button>
-        <Button type="text" icon={<SettingOutlined />} onClick={onSettings}>系统配置</Button>
-      </header>
       <main className="reports-main">
-        <div className="reports-intro">
-          <h1>我的报告</h1>
+        <header className="reports-intro">
+          <h1><span className="sr-only">DAT 报告工作台</span><Wordmark /></h1>
           <Panorama />
           <Input className="report-search" prefix={<SearchOutlined />} allowClear
             placeholder="搜索报告" aria-label="搜索报告" value={search}
             onChange={event => updateSearch(event.target.value)} />
-          <div className="report-start">
-            {create}
+          <div className="report-start">{create}</div>
+          <div className="library-tools">
+            <Tooltip title="模块库" arrow={false}>
+              <Button type="text" aria-label="模块库" icon={<AppstoreOutlined />} onClick={onCatalog} />
+            </Tooltip>
+            <Tooltip title="系统配置" arrow={false}>
+              <Button type="text" aria-label="系统配置" icon={<SettingOutlined />} onClick={onSettings} />
+            </Tooltip>
           </div>
-        </div>
+        </header>
         {current && unsaved && (
           <button type="button" className="report-resume" onClick={() => onOpen(current)}>
             返回「{profiles.find(p => p.name === current)?.description || current}」继续处理未保存的改动或提案

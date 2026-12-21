@@ -1,23 +1,14 @@
 .reports-home {
-  --paper: color-mix(in srgb, var(--surface) 37%, #fffefa);
+  --paper: color-mix(in srgb, var(--surface) 45%, var(--canvas));
   --rule: color-mix(in srgb, var(--primary-deep) 13%, transparent);
   --shelf-inset: clamp(22px, 3.8vw, 72px);
   --aisle: clamp(18px, 2.2vw, 36px);
-  --mast-height: clamp(76px, 11.6vh, 112px);
-  --shelf-height: clamp(462px, calc(100dvh - var(--mast-height) - 122px), 665px);
+  --mast-height: clamp(90px, min(16vh, 7.5vw), 144px);
+  --shelf-height: clamp(462px, calc(100dvh - var(--mast-height) - 78px), 707px);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   background: var(--paper);
-}
-.app-shell .reports-home .app-header {
-  padding-inline: var(--shelf-inset);
-  background: transparent;
-  border-bottom: 1px solid var(--rule);
-  box-shadow: none;
-  color: var(--ink-muted);
-  font-size: 13px;
-  font-weight: 500;
 }
 .reports-main {
   max-width: 1810px;
@@ -33,20 +24,40 @@
   isolation: isolate;
 }
 .reports-intro h1 {
-  margin: 0 auto 0 0;
-  font: 500 clamp(25px, 1.8vw, 32px)/1.25 var(--font-display);
-  color: var(--ink-deep);
-  letter-spacing: .035em;
+  margin: 0;
+  flex: none;
+  color: var(--primary-deep);
 }
+.library-wordmark { width: clamp(84px, 6.5vw, 116px); display: block; }
+.library-tools {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-left: 12px;
+  border-left: 1px solid var(--panel-edge);
+}
+.library-tools .ant-btn { color: var(--ink-secondary); }
+.library-tools .ant-btn .anticon { font-size: 18px; }
+.library-tools .ant-btn:not(:disabled):hover { background: var(--surface-sunken); color: var(--primary-deep); }
 .report-panorama {
-  position: absolute;
-  z-index: -1;
-  bottom: 2px;
-  left: 12%;
-  width: min(60%, calc(88% - 358px));
-  height: 98%;
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 90%;
+  align-self: flex-end;
+  margin-inline: clamp(0px, 1.5vw, 24px);
   color: var(--primary);
   pointer-events: none;
+}
+.report-landscape { position: absolute; inset: 0; width: 100%; height: 100%; }
+.report-sun {
+  position: absolute;
+  left: 69%;
+  top: 40%;
+  transform: translate(-50%, -50%);
+  height: 46%;
+  aspect-ratio: 1;
+  width: auto;
 }
 .reports-intro .report-search {
   width: clamp(195px, 16vw, 265px);
@@ -83,12 +94,12 @@
 .report-shelf:only-child { grid-column: 1 / -1; }
 .report-shelf + .report-shelf { border-left: 1px solid var(--rule); padding-left: var(--aisle); }
 .report-shelf h2 {
-  height: 46px;
+  height: 50px;
   display: flex;
   align-items: center;
   gap: 10px;
-  font: 500 16px/1.25 var(--font-display);
-  letter-spacing: .05em;
+  font: 500 18px/1.25 var(--font-display);
+  letter-spacing: .08em;
   color: var(--ink-deep);
   margin: 0;
 }
@@ -187,6 +198,9 @@
   .report-entry:not(:hover,:focus-within,:has(.ant-dropdown-open)) .report-more { opacity: 0; }
 }
 @media (prefers-reduced-motion:no-preference) {
+  .library-tools .anticon { transition: transform .28s var(--ease); }
+  .library-tools .ant-btn:is(:hover,:focus-visible) .anticon-setting { transform: rotate(34deg); }
+  .library-tools .ant-btn:is(:hover,:focus-visible) .anticon-appstore { transform: scale(1.1); }
   .book-print, .report-book, .report-entry::before, .report-entry .report-more, .story-scene, .wind-rotor, .report-sail, .report-birds {
     transition: transform .36s cubic-bezier(.2,.75,.28,1), opacity .18s, box-shadow .3s;
   }
@@ -201,21 +215,21 @@
 @media (max-width: 1180px) {
   .report-library { grid-template-columns: minmax(0,2fr) minmax(272px,1fr); }
   .report-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .report-panorama { left: 15%; width: 46%; }
+  .report-panorama { margin-inline: 0; }
 }
 @media (max-width: 900px) {
   .report-library { display: block; }
   .report-shelf + .report-shelf { border-left: none; padding-left: 0; }
   .report-shelf[data-examples] .report-grid { grid-template-columns: repeat(2, minmax(0,1fr)); }
-  .report-panorama { display: none; }
+  .report-panorama { visibility: hidden; }
 }
 @media (max-width: 620px) {
   .reports-home { --shelf-inset: 16px; }
-  .reports-home .app-header .nav-divider, .reports-home .app-header .nav-divider + span { display: none; }
-  .reports-home .app-header .spacer { display: none; }
-  .reports-home .app-header .brand { margin-right: auto; }
-  .reports-intro { height: auto; padding-block: 18px; gap: 12px; flex-wrap: wrap; }
-  .reports-intro .report-search { order: 2; width: 100%; }
+  .library-tools { padding-left: 6px; gap: 0; }
+  .reports-intro { height: auto; padding-block: 18px; gap: 8px; flex-wrap: wrap; }
+  .reports-intro h1 { margin-inline-end: auto; }
+  .report-panorama { display: none; }
+  .reports-intro .report-search { order: 2; width: 100%; margin-inline-end: 0; }
   .report-grid, .report-shelf[data-examples] .report-grid { grid-template-columns: minmax(0,1fr); }
 }
 
