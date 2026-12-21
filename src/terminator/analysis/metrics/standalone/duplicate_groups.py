@@ -12,7 +12,7 @@ from terminator.analysis.metrics.standalone.duplicate_exact import (
     ATTRIBUTION, DIAGNOSTICS, ExactPolicy, ExactRows, calendar_month, diagnostic_collector, diagnostic_fields, scalar, timestamp,
 )
 from terminator.analysis.metrics.standalone import same_record_signals as joint_signals
-from terminator.analysis.metrics.standalone.similar_review import MODE, PARAMS as SIMILAR_PARAMS, SUMMARY, Review, Rules
+from terminator.analysis.metrics.standalone.similar_review import MODE, ONLY, PARAMS as SIMILAR_PARAMS, SUMMARY, Review, Rules
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
 from terminator.logger import get_logger
@@ -220,6 +220,15 @@ class Module:
         return definition.text_param("content_field", default="content")
 
     def scan_fields(self, definition: MetricDefinition) -> list[str]:
+        if definition.params.get(ONLY) is True:
+            fields = [definition.text_param(key, default=default) for key, default in (
+                ("province_field", "region"), ("grid_field", "entity_id"), ("theme_field", "topic"),
+                ("content_field", "content"),
+            )]
+            if definition.params.get("duplicate_window") == "per_month":
+                fields.append(definition.text_param("duplicate_month_field") or
+                              definition.text_param("time_field", default="created_at"))
+            return fields
         if fields := diagnostic_fields(definition.params):
             return list(fields)
         if intake.enabled(definition.params):
@@ -274,6 +283,25 @@ class Module:
         joint_themes=joint_signals.allowed_labels(params,"duplicate_joint_public_themes") if joint_enabled else ()
         min_chars = policy.min_chars
         rules = Rules.parse(params, policy, context.get("data_profile") or {})
+        if rules and rules.only:
+            if policy.attribution or joint_enabled:
+                raise ValueError("仅相似不会计算旧精确统计或归因；请使用独立的指标")
+            review = Review(rules, context.get("snapshot"), min_chars, profile=context.get("profile_path"),
+                            checkpoint=context.get("_scan_checkpoint"))
+
+            def consume_only(page):
+                for hit in page:
+                    review.add(hit, hit.get("_source") or {})
+
+            def finish_only():
+                result = review.finish(_cluster_candidates)
+                meta = result["similar_review"]
+                return {**result, "id": definition.id, "sample_size": meta["observed"],
+                        "similar_group_count": None if meta["status"] == "partial" else meta["candidate_groups"],
+                        "legacy_result_status": {"exact": "not_computed", "semantic": "not_computed",
+                                                 "similarity": "not_computed", "meaning": "not_computed"}}
+
+            return RecordCollector(consume_only, finish_only, review.close)
         exclusions: Counter[str] = Counter()
         theme_buckets: dict[tuple, list[list[Any]]] = {}
         bucket_cap = int(params.get("similar_bucket", 40))
