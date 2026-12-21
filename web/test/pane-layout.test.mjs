@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { fitZoom, paneGeometry, paneLayout } from "../src/paneLayout.ts";
+import { canvasGeometry, paneGeometry, paneLayout } from "../src/paneLayout.ts";
 
 test("窄屏覆盖，宽屏保留画布，收起后复位为 44", () => {
   for (let screen = 320; screen <= 3840; screen++) {
@@ -18,13 +18,23 @@ test("窄屏覆盖，宽屏保留画布，收起后复位为 44", () => {
   }
 });
 
-test("适宽只跟随有效的宽高约束，保持缩放边界", () => {
-  for (const width of [0, 320, 590, 900, 1180, 1920]) {
-    for (const height of [0, 120, 121, 500, 615, 800]) {
-      assert.equal(fitZoom(width, height), width <= 0 ? 1 :
-        Math.min(1, Math.max(.5, Math.min(width / 1180, height > 120 ? height / 615 : 1))));
+test("缩放改变画布宽度，不改变排版宽度；超过可用空间时横向滚动", () => {
+  for (const width of [940, 1180, 1440]) {
+    const base = Math.max(width, 1180);
+    for (const scale of [.5, .75, 1, 1.5, 2]) {
+      assert.deepEqual(canvasGeometry(width, scale, false), {
+        paperWidth: base, effectiveZoom: scale, scrollX: base * scale > width,
+      });
     }
+    const fit = canvasGeometry(width, "fit", false);
+    assert.equal(fit.paperWidth * fit.effectiveZoom, width);
+    assert.equal(fit.scrollX, false);
   }
+});
+
+test("沉浸阅读保留纸宽，极窄窗口保留最小比例", () => {
+  assert.deepEqual(canvasGeometry(1500, "fit", true), { paperWidth: 1180, effectiveZoom: 1, scrollX: false });
+  assert.deepEqual(canvasGeometry(320, "fit", false), { paperWidth: 1180, effectiveZoom: .5, scrollX: true });
 });
 
 const tabs = ["body", "ledgers", "fields"];

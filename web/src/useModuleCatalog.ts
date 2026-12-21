@@ -19,5 +19,5 @@ export function useModuleCatalog(needed: boolean) {
     }).catch(() => { if (alive) setStatus("error"); });
     return () => { alive = false; };
   }, [requested, attempt]);
-  return { modules, status, retry: () => setAttempt(n => n + 1) };
+  return { modules, status, preload: () => setRequested(true), retry: () => setAttempt(n => n + 1) };
 }

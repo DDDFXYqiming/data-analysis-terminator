@@ -22,21 +22,16 @@ export function outputSummary(schema: ModuleSchema): string {
   return fields.length ? fields.join("、") : "未声明";
 }
 
-export function expandScrollDelta(box: {
-  headTop: number;
-  purposeBottom: number;
-  revealBottom?: number;
-  viewTop: number;
-  viewBottom: number;
-}): number {
-  const margin = 8;
-  const { headTop, purposeBottom, viewTop, viewBottom } = box;
-  if (headTop < viewTop) return Math.min(0, headTop - viewTop - margin);
-  const target = Math.max(purposeBottom, box.revealBottom ?? purposeBottom);
-  const overflow = target - (viewBottom - margin);
-  if (overflow <= 0) return 0;
-  const room = Math.max(0, headTop - viewTop - margin);
-  return Math.min(overflow, room);
+// A full-width card can move down a grid row when it opens mid-row.
+// Offset that reflow before starting the scroll from the clicked position.
+export function expansionScroll(cardTop: number, clickedTop: number, maxScroll: number) {
+  // Stay within the 12px grid gap so the previous row stays out of view.
+  const target = Math.max(0, Math.round(cardTop - 10));
+  return {
+    start: restoreScroll(cardTop - clickedTop, Math.max(target, maxScroll)),
+    target,
+    extra: Math.max(0, target - maxScroll),
+  };
 }
 
 export function restoreScroll(saved: number, max: number): number {

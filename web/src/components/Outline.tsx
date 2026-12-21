@@ -10,6 +10,9 @@ import {
   DownOutlined,
   EditOutlined,
   MoreOutlined,
+  HistoryOutlined,
+  SettingOutlined,
+  PlusOutlined,
 } from "@ant-design/icons";
 import { SortHandle, SortableList, SortableRow } from "./SortableList";
 import type { Chapter, Section } from "../types";
@@ -67,7 +70,7 @@ function OutlineMenu({ label, items }: { label: string; items: () => MenuProps["
 }
 
 export default function Outline(props: Props) {
-  const { manual, ledgerPending, chapters, activeSection, countBlocks, onAddChapter,
+  const { manual, ledgerPending, chapters, activeSection, countBlocks,
     editing, outputSettings, editorTab, onEditorTab, unsaved, onOpenSettings, onOpenHistory } = props;
   const events = useRef(props);
   useLayoutEffect(() => { events.current = props; });
@@ -77,12 +80,6 @@ export default function Outline(props: Props) {
 
   return (
     <div className="pane-outline" role="navigation" aria-label="报告目录" ref={panel}>
-      <div className="outline-tools" aria-hidden={!manual} inert={!manual}><div className="outline-head">
-        <span>报告结构</span>
-        <StructureLegend />
-        <span className="outline-count">{chapters.reduce((n, c) => n + c.sections.length, 0)} 个小节</span>
-        <button className="outline-new" onClick={onAddChapter}>＋ 新增章节</button>
-      </div></div>
       <div className="editor-tabs">
         {([["body","正文"], ["ledgers","台账"], ["fields","数据结构"]] as const).map(([tab,label]) => (
           <button key={tab} className={"editor-tab" + (editorTab === tab ? " active" : "")}
@@ -94,10 +91,20 @@ export default function Outline(props: Props) {
       </div>
       <OutlineTree manual={manual} chapters={chapters} activeSection={activeSection}
         editing={editing} counts={counts} events={events} />
-      <div className="outline-footer">
-        <button type="button" className="outline-settings" onClick={onOpenHistory}>报告档案</button>
-        <button type="button" className="outline-settings" onClick={onOpenSettings}>系统配置</button>
-        {manual && editorTab === "body" && outputSettings}
+      <div className="outline-actions">
+        {manual && <div className="outline-tools">
+          <div className="outline-create">
+            <button type="button" className="outline-settings outline-new" onClick={props.onAddChapter}>
+              <PlusOutlined />新增章节
+            </button>
+            <StructureLegend />
+          </div>
+          {editorTab === "body" && outputSettings}
+        </div>}
+        <div className="outline-footer">
+          <button type="button" className="outline-settings" onClick={onOpenHistory}><HistoryOutlined />报告档案</button>
+          <button type="button" className="outline-settings" onClick={onOpenSettings}><SettingOutlined />系统配置</button>
+        </div>
       </div>
     </div>
   );
@@ -113,7 +120,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
   const [selectedChapter, setSelectedChapter] = useState("");
   const tree = useRef<HTMLDivElement>(null);
   const selection = useRef<HTMLSpanElement>(null);
-  const layoutKey = `${manual}:${JSON.stringify(collapsed)}:${chapters.map(ch =>
+  const layoutKey = `${JSON.stringify(collapsed)}:${chapters.map(ch =>
     `${ch.id}:${ch.sections.map(sec => sec.id).join(",")}`).join("|")}`;
   useSlidingSelection(tree, ".outline-section.active", activeSection, selection, layoutKey);
 
@@ -232,7 +239,7 @@ const OutlineTree = memo(function OutlineTree({ manual, chapters, activeSection,
                       setCollapsed(prev => ({ ...prev, [ch.id]: false }));
                       setSelectedChapter("");
                       events.current.onAddSection(ch.id);
-                    }}>＋ 小节</button>
+                    }} title="新增小节"><PlusOutlined /></button>
                   {actions("ch:" + ch.id, ch.title, i, chapters, ids => events.current.onReorderChapters(ids), () => events.current.onDeleteChapter(ch.id))}
                 </div>
                 )}

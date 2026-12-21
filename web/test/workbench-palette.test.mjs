@@ -51,3 +51,19 @@ test("工作台换色不改变原有报告图表的默认色", () => {
   assert.equal(vars["--report-primary-deep"], "#3b32f9");
   assert.equal(reportPalette.inkTertiary, "#868a97");
 });
+
+test("三套工作台保持浅色，切换皮肤不会改变报告系列颜色", () => {
+  const defaults = cssVars("sky");
+  for (const skin of Object.keys(skins)) {
+    const vars = cssVars(skin);
+    assert.equal(vars["--canvas"], "#ffffff");
+    for (const name of ["--surface", "--surface-sunken", "--selection"]) {
+      assert.ok(contrast(vars[name], "#ffffff") < 1.35, `${skin} ${name}`);
+    }
+    for (const key of Object.keys(defaults).filter(key => key.startsWith("--report-"))) {
+      assert.equal(vars[key], defaults[key]);
+    }
+    assert.equal(vars["--muted-foreground"], skins[skin].inkTertiary);
+    assert.equal(vars["--border"], skins[skin].hairline);
+  }
+});

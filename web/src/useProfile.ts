@@ -112,10 +112,13 @@ export function useProfile(select: ReturnType<typeof useEditorSelection>["dispat
 
   useEffect(() => {
     const controller = new AbortController();
-    setListStatus("loading");
+    // Keep the existing shelf visible during background refreshes.
+    setListStatus(current => current === "ready" ? current : "loading");
     readWhenBackendReady(fetchProfiles, controller.signal).then(({ profiles }) => {
       if (controller.signal.aborted) return;
-      setProfiles(profiles);
+      setProfiles(previous => previous.length === profiles.length && previous.every((item, i) =>
+        item.name === profiles[i].name && item.description === profiles[i].description
+      ) ? previous : profiles);
       setListStatus("ready");
     }).catch(() => {
       if (controller.signal.aborted) return;

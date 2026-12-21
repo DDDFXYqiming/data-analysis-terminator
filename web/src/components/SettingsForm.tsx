@@ -1,4 +1,5 @@
 import AppearanceSettings from "./AppearanceSettings";
+import { CheckOutlined } from "@ant-design/icons";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Input, InputNumber, Select, Spin, Switch, message } from "antd";
 import { fetchSettings, humanError, saveSettings, testConnection, type ConnectionTestResult } from "../api";
@@ -85,6 +86,12 @@ function asBool(v: FieldVal): boolean {
 export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean}) {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (!saved) return;
+    const timer = window.setTimeout(() => setSaved(false), 1600);
+    return () => window.clearTimeout(timer);
+  }, [saved]);
   const [error, setError] = useState<string | null>(null);
   const [payload, setPayload] = useState<SettingsPayload | null>(null);
   const [draft, setDraft] = useState<Record<string, FieldVal>>({});
@@ -99,6 +106,7 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
     setTesting("");
   };
   const change = (key: string, value: FieldVal) => {
+    setSaved(false);
     invalidateTest();
     setDraft(prev => ({
       ...prev, [key]: value,
@@ -188,21 +196,13 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
         if (payload.settings[k]?.masked && String(raw ?? "").length === 0) continue;
         settings[k] = BOOL_KEYS.has(k) ? asBool(raw) : raw;
       }
-      if (Object.keys(settings).length === 0) {
-        message.info("没有需要写入的改动");
-        return;
-      }
+      if (Object.keys(settings).length === 0) return;
       if (dirtyKeys.some(k => MODEL_IDENTITY_KEYS.has(k))) settings.LLM_CHAT_IMAGES = asBool(draft.LLM_CHAT_IMAGES);
-      const res = await saveSettings(settings);
+      await saveSettings(settings);
       window.dispatchEvent(new Event(SETTINGS_SAVED_EVENT));
-      const changes = Object.keys(settings);
-      const notices = [`已写入 ${res.written} 项并重载当前 API 配置。`];
-      if (changes.some(k => k.startsWith("LLM_"))) {
-        notices.push("新报告和下一轮 AI 对话将使用这组设置。");
-      }
-      if (changes.includes("LOGS_DIR")) notices.push("日志目录需重启服务后使用。");
-      message.success(notices.join(""), 6);
+      if (dirtyKeys.includes("LOGS_DIR")) message.info("日志目录需重启服务后使用。");
       await load();
+      setSaved(true);
     } catch (e: any) {
       message.error(`保存失败：${humanError(e)}`);
     } finally {
@@ -210,7 +210,7 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
     }
   };
 
-  if (loading) {
+  if (loading && !saving) {
     return (
       <div style={{ textAlign: "center", padding: "60px 0" }}>
         <Spin description="读取配置中…" />
@@ -247,8 +247,9 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
     const changed = dirtyKeys.includes(k);
     const fm = FIELD_META[k];
     const label = fm?.label ?? k;
+    const optionHint = SELECT_KEYS[k]?.find(o => o.value === String(val || SELECT_KEYS[k][0].value))?.hint;
     return (
-      <div className="settings-row" key={k}>
+      <div className="settings-row" key={k} data-changed={changed || undefined}>
         <div className="settings-key">
           <span className="settings-label">{label}</span>
           <code className="settings-env-key" title="选中后可复制变量名" tabIndex={0}
@@ -258,9 +259,7 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
               ●
             </span>
           )}
-          {fm?.hint && (
-            <HintIcon text={fm.hint} placement="right" />
-          )}
+          {(optionHint || fm?.hint) && <HintIcon text={optionHint || fm?.hint} placement="right" />}
         </div>
         <div className="settings-control">
           {SELECT_KEYS[k] ? (
@@ -275,9 +274,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
                   label: o.label,
                 }))}
               />
-              <div className="settings-hint">
-                {SELECT_KEYS[k].find((o) => o.value === String(val || SELECT_KEYS[k][0].value))?.hint}
-              </div>
             </div>
           ) : BOOL_KEYS.has(k) ? (
             <Switch aria-label={label}
@@ -302,7 +298,7 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
               placeholder={
                 meta.masked
                   ? meta.filled || inheritedKey
-                    ? `${meta.preview || "已设置"} — 留空保持不变`
+                    ? "••••••••"
                     : "未设置"
                   : inheritedValue || fm?.hint || ""
               }
@@ -310,9 +306,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
             />
           )}
           {validation[k] && <div className="settings-inline-error" id={`setting-error-${k}`} role="alert">{validation[k]}</div>}
-          {meta.masked && (meta.filled || inheritedKey) && (
-            <div className="settings-masked-note">{inheritedKey ? "已从运行环境读取，留空不改" : "已配置，留空不改"}</div>
-          )}
         </div>
       </div>
     );
@@ -339,9 +332,8 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
   };
 
   return (
-    <div className="settings-form">
+    <div className="settings-form" inert={saving} aria-busy={saving}>
       {!modelOnly && <AppearanceSettings />}
-      <div className="settings-hint">以下配置需点击保存。已配置的密钥留空保持不变。</div>
       {groups.map((g) => {
         const basic = g.fields.filter((k) => !FIELD_META[k]?.advanced);
         return (
@@ -363,7 +355,6 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
             );
           })()}
           {g.key === "llm" && <>
-            <p className="settings-model-note">报告生成和 AI 对话共用以下设置。对话需要模型支持流式输出和工具调用。</p>
             {!!payload.effective?.LLM_MODEL && !!payload.effective.LLM_BASE_URL && (
               <div className="settings-effective" role="status">
                 <span className="settings-effective-tag">当前生效</span>
@@ -418,12 +409,17 @@ export default function SettingsForm({modelOnly = false}: {modelOnly?: boolean})
         </Button>
         {invalid && <span className="settings-inline-error" role="alert">请先修正标记的设置</span>}
         <Button
+          className="settings-save"
+          data-saved={saved || undefined}
+          aria-label={saved ? "已保存" : dirtyKeys.length ? `保存 ${dirtyKeys.length} 项` : "保存"}
           type="primary"
           onClick={handleSave}
           loading={saving}
           disabled={dirtyKeys.length === 0 || invalid || !!testing}
         >
-          保存{dirtyKeys.length > 0 ? `（${dirtyKeys.length} 项）` : ""}
+          {saved ? <CheckOutlined /> : <>
+            保存{dirtyKeys.length > 0 && <span className="settings-count" key={dirtyKeys.length}>{dirtyKeys.length}</span>}
+          </>}
         </Button>
       </div>
     </div>

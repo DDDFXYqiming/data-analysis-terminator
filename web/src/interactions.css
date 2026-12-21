@@ -1,0 +1,130 @@
+/* Animate the rim itself, without updating the slider or its layout. */
+@property --rim-x { syntax: "<length-percentage>"; inherits: false; initial-value: 50%; }
+@property --rim-bottom { syntax: "<length-percentage>"; inherits: false; initial-value: 50%; }
+@property --rim-reach { syntax: "<length>"; inherits: false; initial-value: 180px; }
+
+/* The inset ring catches pointer light without washing out the content. */
+@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
+  @media (forced-colors: none) and (update: fast) {
+    :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel:where([data-free]),.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu)::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      padding: 2px;
+      z-index: 7;
+      pointer-events: none;
+      border-radius: inherit;
+      background: radial-gradient(125px 98px at var(--light-x, 24%) calc(100% - var(--light-bottom, 100%)),
+          var(--sky-line), white 22%, transparent 80%),
+        linear-gradient(140deg, white, transparent 38%, color-mix(in srgb, var(--sky-line) 24%, transparent) 82%, white);
+      mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      mask-composite: exclude;
+      opacity: .38;
+    }
+    :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel:where([data-free]),.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu):hover::after { opacity: .88; }
+    /* Keep the reflection on the rim. The long vertical radius catches
+       horizontal pointer travel across the middle of the controls. */
+    :root[data-frost=on] .zoom-dock {
+      --rim-width: 74px;
+      --rim-color: color-mix(in srgb, var(--sky-line) 58%, white);
+    }
+    :root[data-frost=on][data-skin=mist] .zoom-dock {
+      --rim-width: 60px;
+      --rim-color: color-mix(in srgb, var(--sky-line) 53%, white);
+    }
+    :root[data-frost=on][data-skin=lake] .zoom-dock {
+      --rim-width: 80px;
+      --rim-color: color-mix(in srgb, var(--sky-line) 48%, white);
+    }
+    :root[data-frost=on] .zoom-dock::after {
+      --rim-x: var(--light-x, 50%);
+      --rim-bottom: var(--light-bottom, 50%);
+      --rim-reach: var(--light-reach, 180px);
+      background: radial-gradient(var(--rim-width) var(--rim-reach) at var(--rim-x) calc(100% - var(--rim-bottom)),
+          var(--rim-color) 11%, white 45%, transparent 82%),
+        linear-gradient(140deg, white, transparent 38%, color-mix(in srgb, var(--sky-line) 16%, transparent) 82%, white);
+    }
+    body .ant-dropdown .ant-dropdown-menu, body .ant-dropdown-menu-submenu-popup .ant-dropdown-menu, body .ant-popover-container { position: relative; }
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel:where([data-free]),.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu)::after { content: none; }
+}
+
+/* Match the selected report by name, without exposing implementation IDs. */
+body .ant-select-dropdown.profile-list { max-width: calc(100vw - 24px); padding: 6px; }
+body .profile-list .ant-select-item-option { padding: 0 9px; height: 36px; display: flex; align-items: center; }
+.profile-list [role=listbox] { scrollbar-width: thin; scrollbar-color: var(--tool-edge) transparent; }
+.profile-choice {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  gap: 9px;
+  color: var(--ink-secondary);
+}
+.profile-choice > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-choice .anticon { color: var(--ink-tertiary); }
+.profile-list .ant-select-item-option-selected .profile-choice, .profile-choice .anticon-check { color: var(--primary-deep); }
+body .profile-list .ant-select-item-option-active:not(.ant-select-item-option-selected) { background: var(--surface-sunken); }
+body .profile-list .ant-select-item-option-selected { box-shadow: none; }
+.app-shell .right-panel[data-free] .inspector-head, .app-shell .right-panel[data-free] .right-panel-footer {
+  background: transparent;
+  border: none;
+  box-shadow: none;
+}
+.app-shell .right-panel[data-free] .panel-grip::before { width: 40px; background: var(--tool-edge); }
+.app-shell .right-panel[data-free] .panel-grip:hover::before { background: var(--primary); }
+.app-shell .right-panel[data-free] .chat-input-wrap { background: var(--float-heavy); border-radius: var(--card-radius); }
+.app-shell .right-panel[data-free] .chat-hints { width: min(100%, 340px); gap: 5px; }
+.app-shell .right-panel[data-free] .chat-hint { background: var(--float-heavy); border: 1px solid var(--hairline-soft); }
+.app-shell .right-panel[data-free] .chat-hint:is(:hover,:focus-visible) { border-color: var(--tool-edge); background: var(--canvas); }
+.app-shell .right-panel[data-free] .chat-welcome { display: flex; align-items: center; align-self: start; }
+.app-shell .right-panel[data-free] .chat-welcome > .anticon { height: 32px; width: 32px; padding: 7px; box-shadow: none; }
+.app-shell .right-panel[data-free] .chat-list[data-scroll-cue] > .chat-empty { padding-top: 4px; }
+.app-shell .right-panel[data-free] .inspector-body { padding-inline: 12px; }
+.app-shell .right-panel[data-free] .right-panel-footer { padding: 6px 12px 12px; }
+.app-shell .pane-outline .outline-section:not(.active):hover { background: var(--surface-sunken); }
+.app-shell .pane-outline .outline-title-text { text-align: left; }
+.app-shell .empty-rail-main { height: auto; padding: 8px 0; gap: 6px; }
+.app-shell .empty-rail-main .anticon { font-size: 16px; }
+.ledger-only-table .ledger-only-notice { display: flex; align-items: center; gap: 12px; min-height: 38px; padding: 4px 32px 4px 10px; position: relative; }
+.ledger-only-notice > button { position: absolute; right: 4px; border: none; background: transparent; color: var(--primary); cursor: pointer; }
+.ledger-only-notice > button[aria-expanded=true] { rotate: 180deg; }
+.app-shell .add-block-row .ant-btn { font-size: 12px; height: 28px; border-color: var(--panel-edge); border-radius: var(--radius-sm); }
+.app-shell .add-block-row .ant-btn.add-btn { background: var(--surface); color: var(--primary-deep); }
+.app-shell .add-block-row .ant-btn:hover { color: var(--primary-deep); background: var(--selection); border-color: var(--sky-line); }
+@media (hover:hover) and (pointer:fine) {
+  .outline-chapter-title:not(:hover,:focus-within) .sort-handle, .outline-section:not(:hover,:focus-within) .sort-handle,
+  .block-card:not(:hover,:focus-within,.selected) > .block-tag .drag-dots { opacity: .42; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root[data-frost=on] :is(.zoom-dock,.reading-tools,.right-panel:where([data-free]),.ant-select-dropdown,.ant-popover-container,:where(ul).ant-dropdown-menu)::after { transition: opacity .3s var(--ease); }
+  :root[data-frost=on] .app-shell .zoom-dock::after {
+    transition-property: opacity, --rim-x, --rim-bottom, --rim-reach;
+    transition-duration: .45s;
+    transition-timing-function: cubic-bezier(.25,.65,.25,1);
+  }
+  :root[data-frost=on] .app-shell .zoom-dock:hover::after {
+    transition-duration: .15s, 65ms, 65ms, 65ms;
+    transition-timing-function: ease-out;
+  }
+  .app-header .nav-link::before, .app-header .toolbar-btn .anticon, .zoom-dock button .anticon,
+  .right-panel-actions .anticon, .outline-title-text, .outline-section .sort-handle, .block-card .sort-handle,
+  .add-block-row button .anticon, .block-tools .anticon, .chat-hint .anticon, .panel-grip::before, .profile-choice .anticon,
+  .app-shell .outline-more, .app-shell .outline-new, .report-entry svg, .outline-settings, .right-panel .picker-card {
+    transition: transform .22s var(--ease), scale .22s var(--ease), translate .2s var(--ease), opacity .18s,
+      background-color .18s, color .18s, box-shadow .22s var(--ease);
+  }
+  .app-shell :is(.toolbar-btn,.zoom-dock button,.block-tools button,.right-panel-actions button,.add-block-row button):not(:disabled):is(:hover,:focus-visible) .anticon { scale: 1.12; }
+  .app-shell .add-block-row .add-btn:hover .anticon { transform: rotate(90deg); }
+  .profile-list .ant-select-item-option-active .profile-choice > .anticon:first-child { translate: 2px 0; }
+  .app-shell .right-panel[data-free] .panel-grip:hover::before { scale: 1.3 1; }
+  .app-shell .right-panel[data-free] { animation: chat-float-in .25s var(--ease); }
+  .app-shell .right-panel .picker-card:hover, .right-panel .chat-hint:hover { translate: 0 -1px; }
+  .app-shell .right-panel[data-free] .chat-hint:is(:hover,:focus-visible) { box-shadow: var(--panel-shadow); }
+  .app-shell .zoom-dock .ant-slider-handle::after { transition: box-shadow .2s var(--ease); }
+  .app-shell .zoom-dock .ant-slider-handle:hover::after { box-shadow: 0 0 0 2px var(--primary), 0 0 0 7px var(--selection); }
+  .app-shell .report-sheet .block-table tbody tr:hover td { background-color: var(--surface); }
+  .app-shell .report-sheet .block-table tbody td { transition: background-color .18s var(--ease); }
+  @keyframes chat-float-in { from { opacity: .5; translate: 0 5px; } }
+}

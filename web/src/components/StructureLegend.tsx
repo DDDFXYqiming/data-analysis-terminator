@@ -52,13 +52,13 @@ export function StructureLegend() {
     <Popover
       content={CONTENTS}
       title="这五个词是什么关系"
-      placement="bottomLeft"
-      trigger={["click"]}
-      overlayClassName="structure-legend-pop"
+      placement="topLeft"
+      trigger="click"
+      classNames={{ root: "structure-legend-pop" }}
     >
-      <span className="hint-icon structure-legend-trigger" role="button" aria-label="报告结构说明" tabIndex={0}>
+      <button type="button" className="structure-legend-trigger" aria-label="报告结构说明">
         <QuestionCircleOutlined />
-      </span>
+      </button>
     </Popover>
   );
 }

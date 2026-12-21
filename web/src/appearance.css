@@ -1,68 +1,55 @@
+.appearance, .skin-options button, .skin-toggle, .skin-dot { display: flex; align-items: center; }
 .appearance {
-  padding: 15px 17px;
-  margin: 4px 0 20px;
-  background: linear-gradient(115deg, var(--surface), var(--mist));
-  border: 1px solid var(--hairline);
-  border-radius: 14px;
-}
-.skin-heading, .skin-controls, .skin-options, .skin-options button, .skin-toggle {
-  display: flex;
-  align-items: center;
-}
-.skin-heading, .skin-controls {
+  gap: 10px 18px;
   flex-wrap: wrap;
-  gap: 8px 16px;
-  justify-content: space-between;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--hairline);
 }
-.skin-heading { margin-bottom: 13px; }
-.skin-heading strong { font-size: 15px; }
-.skin-heading span, .glass-fallback { color: var(--ink-tertiary); font-size: 12px; }
-.skin-toggle { gap: 9px; color: var(--primary-deep); cursor: pointer; }
-.skin-options { background: rgb(255 255 255 / 62%); padding: 4px; border-radius: 13px; gap: 3px; max-width: 100%; }
+.appearance strong { font-size: 14px; }
+.skin-options {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 3px;
+  border-radius: var(--card-radius);
+  background: var(--surface-sunken);
+}
+.skin-current {
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / 3);
+  background: var(--canvas);
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 1px var(--sheet-stroke), var(--panel-shadow);
+  pointer-events: none;
+}
 .skin-options button {
-  padding: 8px clamp(5px, 1vw, 17px);
-  border: 0;
-  gap: 7px;
-  border-radius: 10px;
-  cursor: pointer;
-  font: inherit;
+  position: relative;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
   color: var(--ink-tertiary);
+  font: inherit;
+  border: 0;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
   background: transparent;
 }
-.skin-options button span {
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgb(28 52 70 / 8%);
+.skin-options button:hover, .skin-options button[aria-pressed=true] { color: var(--primary-deep); }
+.skin-options button[aria-pressed=true] { font-weight: 600; }
+.skin-dot { justify-content: center; width: 14px; height: 14px; border-radius: 50%; font-size: 10px; color: white; }
+.skin-toggle { gap: 8px; margin-left: auto; color: var(--ink-secondary); cursor: pointer; }
+@media (max-width: 570px) {
+  .skin-options { order: 1; width: 100%; }
+  .skin-options button { padding: 0 2px; }
 }
-.skin-options button:hover { background: var(--surface); }
-.skin-options button[aria-pressed=true] {
-  color: var(--ink);
-  background: var(--canvas);
-  font-weight: 600;
-  box-shadow: 0 2px 8px rgb(28 52 70 / 10%);
+@media (prefers-reduced-motion: no-preference) {
+  .skin-current { transition: transform .25s var(--ease), border-radius .25s var(--ease); }
+  .skin-options button:hover .skin-dot { scale: 1.12; }
+  .skin-dot { transition: scale .15s var(--ease), background-color .15s var(--ease); }
 }
-:root[data-focus-modality="keyboard"] .skin-options button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.glass-fallback { display: block; margin-top: 9px; }
-@media (max-width: 520px) {
-  .skin-options { width: 100%; }
-  .skin-options button { flex: 1; justify-content: center; flex-wrap: wrap; }
-  .skin-heading span { width: 100%; }
-}
-.app-shell .app-header .toolbar-btn.template-switch.ant-btn:not(:disabled) {
-  color: var(--primary-deep);
-  background: var(--selection);
-  font-weight: 600;
-  border-radius: 9px;
-}
-.app-shell .app-header .toolbar-btn.template-switch.ant-btn:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--selection) 60%, var(--sky-glow));
-}
-.app-shell .app-header .toolbar-btn.chat-switch:not(:disabled,:hover,.is-active) {
-  color: var(--primary);
-  background: var(--surface);
-  border-radius: 9px;
-}
+
 .pane-outline .outline-section, .pane-outline .outline-chapter-title,
 .pane-outline .outline-selection-surface { border-radius: 10px; }
 .app-shell .pane-outline .outline-section.active,
@@ -71,96 +58,114 @@
   background: var(--selection);
   box-shadow: 0 2px 6px rgb(30 79 112 / 9%);
 }
-.app-shell .pane-outline .editor-tabs { border-radius: 11px; }
-.pane-outline .editor-tabs .editor-tab { border-radius: 8px; }
-.app-shell .right-panel:not([data-free]) { background: linear-gradient(var(--surface), var(--canvas) 85%); }
 .right-panel .chat-msg-user .chat-bubble {
   background: var(--selection);
   color: var(--ink);
   border-radius: 14px 14px 4px 14px;
 }
-.app-shell .right-panel .chat-input-wrap {
-  background: var(--canvas);
-  border-radius: 14px;
-  box-shadow: 0 4px 15px rgb(28 52 70 / 5%);
-}
-.app-shell .right-panel .chat-input-wrap:focus-within {
-  border-color: var(--primary);
-  box-shadow: 0 0 0 3px var(--selection);
-}
+.app-shell .right-panel .chat-input-wrap { background: var(--canvas); }
 .right-panel .chat-input-bar button[aria-label="发送"]:not(:disabled) {
   color: var(--primary-deep);
   background: var(--selection);
 }
-.app-shell .zoom-dock { color: var(--primary); gap: 3px; }
-.app-shell .zoom-dock .zoom-pct, .app-shell .zoom-dock .ant-btn:not(:disabled) { color: var(--primary); }
-.app-shell .zoom-dock .zoom-fit { gap: 5px; border-radius: 18px; }
-.app-shell .zoom-dock .zoom-fit[aria-pressed=true] { background: var(--surface); color: var(--primary-deep); }
-.app-shell .zoom-dock .zoom-fit:hover { background: var(--selection); }
-.app-shell .zoom-dock .ant-slider-track { background-color: var(--primary); }
-.app-shell .zoom-dock .ant-slider-handle::after { box-shadow: 0 0 0 2px var(--primary); }
 @media (prefers-reduced-motion: no-preference) {
   .skin-options button, .pane-outline, .app-shell .outline-scroll > .outline-selection-surface, .chat-msg-user .chat-bubble {
     transition: background-color 320ms ease, box-shadow 320ms ease, color 220ms ease;
   }
 }
 
+/* A single material per floating surface, including Ant portals and submenus. */
 :root {
   --float-background: var(--canvas);
-  --float-heavy: var(--canvas);
   --float-filter: none;
+  --float-heavy: var(--canvas);
   --float-border: var(--hairline);
-  --float-shadow: 0 5px 20px rgb(30 72 103 / 11%);
+  --float-shadow: 0 8px 26px color-mix(in srgb, var(--shadow-ink) 14%, transparent);
+  --mask-filter: none;
 }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  @media screen and (update: fast) and (prefers-reduced-transparency: no-preference) and (forced-colors: none) {
-    :root[data-frost="on"] {
-      --float-background: linear-gradient(135deg, rgb(255 255 255 / 92%), color-mix(in srgb, var(--surface) 84%, transparent));
-      --float-heavy: color-mix(in srgb, var(--canvas) 94%, transparent);
-      --float-filter: blur(18px);
-      --float-border: rgb(255 255 255 / 85%);
+  @media screen and (update: fast) and (forced-colors: none) {
+    :root[data-frost=on] {
+      --float-background: linear-gradient(145deg, rgb(255 255 255 / 90%), color-mix(in srgb, var(--surface-sunken) 85%, transparent));
+      --float-heavy: color-mix(in srgb, var(--canvas) 92%, transparent);
+      --float-filter: blur(18px) saturate(109%);
+      --mask-filter: blur(7px) saturate(110%);
+      --float-border: rgb(255 255 255 / 88%);
+      --float-shadow: inset 0 1px 0 rgb(255 255 255 / 80%), 0 8px 26px color-mix(in srgb, var(--shadow-ink) 16%, transparent);
     }
-    :root[data-frost="on"] .glass-fallback { display: none; }
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root[data-frost=on] {
+    --float-background: var(--canvas); --float-heavy: var(--canvas); --float-border: var(--hairline);
+    --float-filter: none; --mask-filter: none; --float-shadow: var(--panel-shadow);
   }
 }
 @media screen and (forced-colors: none) {
-  .app-shell :is(.zoom-dock, .reading-tools), .dat-chart-tip,
-  body .ant-tooltip .ant-tooltip-container,
-  body .ant-popover .ant-popover-container,
-  .app-shell .right-panel[data-free],
-  body :is(.ant-dropdown .ant-dropdown-menu, .ant-select-dropdown,
-    .ant-message .ant-message-notice-content) {
+  .app-shell :is(.zoom-dock,.reading-tools,.right-panel[data-free]),
+  body .ant-tooltip .ant-tooltip-container, body .ant-popover .ant-popover-container,
+  body :is(.ant-dropdown,.ant-dropdown-menu-submenu-popup) .ant-dropdown-menu,
+  body .ant-select-dropdown, body .ant-message .ant-message-notice-content {
     background: var(--float-background);
     -webkit-backdrop-filter: var(--float-filter);
     backdrop-filter: var(--float-filter);
-    box-shadow: var(--float-shadow);
     border: 1px solid var(--float-border);
+    box-shadow: var(--float-shadow);
   }
-  .app-shell .right-panel[data-free],
-  body :is(.ant-dropdown .ant-dropdown-menu, .ant-select-dropdown, .ant-popover .ant-popover-container) {
-    background: var(--float-heavy);
-    border-color: var(--tool-edge, var(--hairline));
+  body :is(.ant-dropdown,.ant-dropdown-menu-submenu-popup) .ant-dropdown-menu,
+  body .ant-select-dropdown, body .ant-popover .ant-popover-container,
+  .app-shell .right-panel[data-free], .app-shell .reading-tools { border-radius: var(--popup-radius); }
+  body :is(.ant-dropdown,.ant-dropdown-menu-submenu-popup) .ant-dropdown-menu, body .ant-select-dropdown { padding: 6px; }
+  body .ant-dropdown-menu :is(.ant-dropdown-menu-item,.ant-dropdown-menu-submenu-title),
+  body .ant-select-dropdown .ant-select-item {
+    border-radius: var(--radius-sm); min-height: 34px; padding: 6px 10px;
   }
-  body .ant-dropdown-menu .ant-dropdown-menu-submenu .ant-dropdown-menu {
-    background: var(--canvas);
-    backdrop-filter: none;
+  body .ant-dropdown-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-danger,.ant-dropdown-menu-item-disabled) .anticon {
+    color: var(--primary); font-size: 15px;
   }
-  body .ant-tooltip .ant-tooltip-container {
-    background: var(--float-heavy);
-    color: var(--ink);
-    border-radius: 10px;
-    line-height: 1.6;
-    padding: 7px 11px;
-    font-size: 12px;
+  body .ant-dropdown-menu .ant-dropdown-menu-item:not(.ant-dropdown-menu-item-danger,.ant-dropdown-menu-item-disabled):is(:hover,.ant-dropdown-menu-item-active),
+  body .ant-dropdown-menu .ant-dropdown-menu-submenu-active > .ant-dropdown-menu-submenu-title,
+  body .ant-select-dropdown .ant-select-item-option-active:not(.ant-select-item-option-disabled) {
+    background: var(--selection); color: var(--primary-deep);
   }
+  body .ant-dropdown-menu :is(.ant-dropdown-menu-title-content,.ant-dropdown-menu-item-group-title,.ant-dropdown-menu-item-extra) {
+    font: 400 13px/20px var(--font-ui);
+    letter-spacing: normal;
+  }
+  body .ant-dropdown-menu .ant-dropdown-menu-item-group-title { color: var(--ink-tertiary); padding: 4px 10px; }
+  body .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-title-content .ant-dropdown-menu-item-extra {
+    font: inherit;
+    font-variant-numeric: tabular-nums;
+    padding-inline-start: 22px;
+    margin-inline-start: auto;
+  }
+  body .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item-icon.anticon { font-size: 15px; min-width: 15px; }
+  body .ant-dropdown-menu .ant-dropdown-menu-item-group-list { margin: 0; }
+  body .ant-dropdown-menu .ant-dropdown-menu-item-divider { background: var(--panel-edge); margin: 5px 9px; }
+  body .ant-dropdown-menu .ant-dropdown-menu-item-selected, body .ant-select-dropdown .ant-select-item-option-selected:not(.ant-select-item-option-disabled) {
+    color: var(--primary-deep); background: var(--active-wash);
+    box-shadow: var(--active-shadow);
+  }
+  body .ant-tooltip .ant-tooltip-container { color: var(--ink); border-radius: var(--radius-sm); line-height: 1.6; padding: 7px 11px; font-size: 12px; }
   body :is(.ant-tooltip, .ant-popover) { --antd-arrow-background-color: var(--canvas); }
   body .ant-tooltip-arrow::before { background: var(--canvas); }
-  .app-shell .zoom-dock:is(:hover,:focus-within) {
-    border-color: var(--sky-line);
-    box-shadow: 0 5px 20px rgb(30 72 103 / 15%);
+  .app-shell .zoom-dock:is(:hover,:focus-within) { border-color: color-mix(in srgb, var(--float-border) 89%, var(--sky-line)); }
+  .app-shell .zoom-dock button { border-radius: var(--radius-sm); }
+  .app-shell .zoom-dock button[aria-pressed=true] { background: var(--surface-sunken); }
+  :root[data-skin=sky] .zoom-dock { --float-shadow: 0 4px 16px rgb(30 72 103 / 10%); }
+  :root[data-skin=mist] .zoom-dock {
+    --float-shadow: 0 2px 9px rgb(30 72 103 / 6%);
+    border-radius: 11px;
+    border-color: var(--hairline);
   }
+  :root[data-skin=lake] .zoom-dock {
+    --float-shadow: 0 6px 19px rgb(30 72 103 / 11%);
+    border-radius: 17px;
+  }
+  :root[data-skin=mist] .ant-dropdown-menu { border-color: var(--hairline); }
   .dat-chart-tip {
     background: var(--float-background) !important;
+    backdrop-filter: var(--float-filter);
     border-color: var(--float-border) !important;
     box-shadow: var(--float-shadow) !important;
     color: var(--ink) !important;
@@ -169,11 +174,26 @@
     overflow-wrap: anywhere;
   }
   .dat-chart-tip span { color: var(--ink-secondary) !important; }
-  .dat-chart-tip span[style*="font-weight: 900"] {
-    color: var(--ink) !important;
-    font-size: 15px !important;
-    font-weight: 600 !important;
+  .dat-chart-tip span[style*="font-weight: 900"] { color: var(--ink) !important; font-size: 15px !important; font-weight: 600 !important; }
+
+  /* Blur the workbench behind dialogs. Text, forms and confirmations stay opaque. */
+  body :is(.ant-modal-mask,.ant-drawer-mask) { -webkit-backdrop-filter: var(--mask-filter); backdrop-filter: var(--mask-filter); }
+  body .ant-modal:not(.artifact-screen) .ant-modal-container {
+    border-radius: var(--popup-radius); box-shadow: 0 18px 65px color-mix(in srgb, var(--shadow-ink) 23%, transparent);
   }
+  body .ant-modal .ant-modal-title, body .ant-drawer .ant-drawer-title { font-weight: var(--sheet-heading); color: var(--ink-deep); }
+  body .ant-drawer .ant-drawer-header { background: var(--surface); border-color: var(--hairline); }
+  body .ant-modal .ant-modal-close:hover { color: var(--primary-deep); background: var(--selection); }
+  body .ant-modal:has(.settings-form) .ant-modal-container {
+    border: 1px solid var(--float-border); background: var(--float-background);
+    -webkit-backdrop-filter: var(--float-filter); backdrop-filter: var(--float-filter);
+    padding: 0;
+  }
+  body .ant-modal:has(.settings-form) .ant-modal-header { padding: 16px 24px; margin: 0; border-bottom: 1px solid var(--panel-edge); }
+  body .ant-modal:has(.settings-form) .ant-modal-body { background: var(--canvas); border-radius: 0 0 var(--popup-radius) var(--popup-radius); }
+  .ant-modal .settings-form { padding: 16px 24px 0; max-height: min(72vh, calc(100dvh - 190px)); }
+  .settings-form .settings-actions { padding-block: 12px 16px; }
+  .settings-form .settings-group-label { color: var(--primary-deep); font-weight: var(--sheet-heading); }
 }
 @media (forced-colors: active) {
   .skin-options button[aria-pressed=true], .pane-outline .outline-section.active { outline: 2px solid Highlight; }
@@ -193,27 +213,33 @@
 :root {
   --sheet-edge: color-mix(in srgb, var(--selection) 80%, transparent);
   --sheet-depth: 16%;
-  --sheet-radius: 10px;
+  --sheet-radius: var(--card-radius);
   --sheet-lift: 0px;
   --sheet-shadow: none;
   --sheet-stroke: transparent;
   --sheet-wash: transparent;
   --sheet-heading: 600;
+  --active-wash: var(--selection);
+  --active-shadow: none;
 }
 :root[data-skin="mist"] {
-  --sheet-radius: 6px;
   --sheet-edge: transparent;
   --sheet-wash: color-mix(in srgb, var(--selection) 55%, transparent);
   --sheet-stroke: color-mix(in srgb, var(--sky-line) 55%, transparent);
   --sheet-shadow: 0 0 0 4px color-mix(in srgb, var(--sky-glow) 26%, transparent);
   --sheet-heading: 500;
+  --active-wash: var(--selection);
+  --active-shadow: inset 0 0 0 1px var(--sheet-stroke), 0 0 0 2px color-mix(in srgb, var(--sky-glow) 25%, transparent);
 }
 :root[data-skin="lake"] {
-  --sheet-depth: 23%;
-  --sheet-radius: 15px;
+  --sheet-edge: transparent;
+  --sheet-wash: color-mix(in srgb, var(--surface-sunken) 54%, var(--canvas));
+  --sheet-stroke: color-mix(in srgb, var(--sky-line) 27%, transparent);
   --sheet-lift: -2px;
-  --sheet-shadow: 0 6px 17px color-mix(in srgb, var(--primary) 13%, transparent);
+  --sheet-shadow: inset 0 1px 1px white, 0 6px 16px color-mix(in srgb, var(--primary) 9%, transparent);
   --sheet-heading: 650;
+  --active-wash: var(--surface-sunken);
+  --active-shadow: 0 3px 9px color-mix(in srgb, var(--primary) 12%, transparent);
 }
 .app-shell .report-sheet .block-card {
   background-color: transparent;
@@ -242,8 +268,7 @@
 }
 .app-shell .pane-outline .outline-selection-surface,
 .app-shell .pane-outline .outline-section,
-.app-shell .right-panel .chat-input-wrap,
-.app-shell .app-header .toolbar-btn.template-switch.ant-btn {
+.app-shell .right-panel .chat-input-wrap {
   border-radius: var(--sheet-radius);
   transition: border-radius .35s ease, background-color .3s ease, box-shadow .35s ease;
 }
@@ -252,7 +277,7 @@
 }
 :root[data-skin="lake"] .app-shell .outline-scroll > .outline-selection-surface {
   box-shadow: var(--sheet-shadow);
-  background: linear-gradient(115deg, var(--selection), var(--surface));
+  background: var(--selection);
 }
 .trial-status { flex-wrap: wrap; overflow-wrap: anywhere; }
 .trial-summary { color: var(--primary); padding-block: 8px; }
@@ -264,18 +289,6 @@
   .app-shell .report-sheet .block-card.selected { outline: 2px solid Highlight; }
 }
 
-.app-shell .app-header .header-menu.ant-btn {
-  color: var(--ink-secondary);
-  border-color: transparent;
-  background: transparent;
-  box-shadow: none;
-  border-radius: 8px;
-}
-.app-shell .app-header .header-menu.ant-btn:not(:disabled):is(:hover,:focus-visible,[aria-expanded=true]) {
-  color: var(--primary-deep);
-  background: var(--selection);
-}
-.app-shell .app-header .more-menu.ant-btn .anticon { font-size: 19px; }
 @media (hover:hover) and (pointer:fine) and (forced-colors:none) {
   .outline-chapter-title:not(:hover,:focus-within) :is(.outline-fold[aria-expanded=true], .chapter-disclosure[aria-expanded=true] > .outline-fold) .anticon { opacity:0; }
 }
@@ -286,9 +299,7 @@
   .outline-chapter-title .outline-fold .anticon {
     transition: transform .28s var(--ease), opacity .2s var(--ease);
   }
-  .app-shell .app-header .header-menu.ant-btn {
-    transition: background-color .22s var(--ease), color .22s var(--ease);
-  }
+
 }
 
 .app-shell .chapter-disclosure {
@@ -302,3 +313,82 @@
 :root[data-focus-modality="keyboard"] .app-shell .chapter-disclosure:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .app-shell .chapter-disclosure .outline-fold { pointer-events: none; }
 .chapter-disclosure[aria-expanded=false] .anticon { transform: rotate(-90deg); }
+
+/* Surface roles also apply to menus and dialogs mounted under body. */
+:root {
+  --panel-edge: color-mix(in srgb, var(--primary) 15%, transparent);
+  --panel-shadow: 0 2px 6px color-mix(in srgb, var(--shadow-ink) 5%, transparent);
+  --panel-hover: 0 6px 18px color-mix(in srgb, var(--shadow-ink) 10%, transparent);
+  --panel-bg: var(--canvas);
+  --workspace-bg: var(--surface);
+  --sidebar-bg: linear-gradient(180deg, var(--mist), var(--surface) 45%);
+  --tool-weight: 500;
+  --catalog-color: 74%;
+}
+:root[data-skin=mist] {
+  --panel-edge: var(--hairline);
+  --panel-shadow: none;
+  --panel-hover: 0 0 0 3px color-mix(in srgb, var(--sky-glow) 36%, transparent);
+  --sidebar-bg: var(--surface);
+  --catalog-color: 58%;
+}
+:root[data-skin=lake] {
+  --panel-edge: color-mix(in srgb, var(--primary) 9%, transparent);
+  --panel-shadow: 0 4px 14px color-mix(in srgb, var(--shadow-ink) 8%, transparent);
+  --panel-hover: 0 9px 22px color-mix(in srgb, var(--shadow-ink) 14%, transparent);
+  --sidebar-bg: linear-gradient(165deg, var(--surface-sunken), var(--surface) 75%);
+  --catalog-color: 68%;
+}
+.app-shell .pane-outline { background: var(--sidebar-bg); border-color: var(--hairline); }
+.app-shell .pane-outline .editor-tabs { background: color-mix(in srgb, var(--primary) 7%, transparent); border-radius: var(--card-radius); }
+.app-shell .pane-outline .editor-tab { border-radius: var(--radius-sm); }
+.app-shell .pane-outline .editor-tab.active { color: var(--primary-deep); }
+.app-shell .canvas-title { color: var(--ink-deep); font-weight: var(--tool-weight); }
+.app-shell .right-panel:not([data-free]) { background: var(--sidebar-bg); }
+.app-shell .right-panel .inspector-head { background: var(--surface); border-color: var(--hairline); }
+.app-shell .right-panel-tab[aria-selected=true] {
+  box-shadow: var(--active-shadow); background: var(--active-wash); color: var(--primary-deep);
+}
+.app-shell .right-panel :is(.picker-card,.chat-hint,.ins-group,.right-panel-tab) { border-radius: var(--radius-sm); }
+.app-shell .right-panel .picker-card { background: var(--panel-bg); box-shadow: var(--panel-shadow); }
+.app-shell .right-panel .chat-input-wrap { box-shadow: var(--panel-shadow); border-color: var(--panel-edge); }
+.app-shell .right-panel .chat-input-wrap:focus-within { box-shadow: 0 0 0 3px var(--selection); border-color: var(--primary); }
+.app-shell .catalog-page {
+  background: radial-gradient(ellipse 80% 430px at 85% -140px, color-mix(in srgb, var(--sky-glow) 28%, transparent), transparent), var(--workspace-bg);
+}
+.app-shell .catalog-page :is(.catalog-tasks button,.catalog-card,.catalog-filters) {
+  background: var(--panel-bg); border: 1px solid var(--panel-edge); border-radius: var(--card-radius); box-shadow: var(--panel-shadow);
+}
+.app-shell .catalog-page :is(.catalog-tasks button,.catalog-card):is(:hover,:focus-within,.open) {
+  border-color: var(--sky-line); box-shadow: var(--panel-hover);
+}
+.app-shell .catalog-page .catalog-tasks button[aria-pressed=true] {
+  color: var(--primary-deep); border-color: var(--sheet-stroke); background: var(--active-wash);
+  box-shadow: var(--active-shadow);
+}
+.app-shell .catalog-page .catalog-tasks button > .anticon { grid-row: 1 / span 2; padding: 10px; }
+.app-shell .catalog-page :is(.catalog-alias,.catalog-tasks strong,.catalog-group-head) { font-weight: var(--sheet-heading); }
+.app-shell .catalog-page .catalog-group-head { font-size: 15px; margin-block: 18px 10px; }
+.app-shell .catalog-page .catalog-group-count { border: none; color: var(--primary-deep); background: var(--selection); }
+.app-shell .catalog-page .catalog-toolbar .ant-btn[aria-expanded=true] { background: var(--selection); color: var(--primary-deep); }
+.app-shell .catalog-page :is(.module-lab,.lab-output,.catalog-chip,.catalog-multi button,.catalog-symbol,.lab-mini) { border-radius: var(--radius-sm); }
+.app-shell .catalog-page .module-lab > div+div { border-radius: var(--card-radius); box-shadow: var(--panel-shadow); }
+:root[data-skin=mist] .catalog-page .lab-mini { background: var(--surface); box-shadow: inset 0 0 0 1px var(--hairline-soft); }
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-skin=lake] .app-shell .catalog-card:not(.open):hover { translate: 0 -2px; }
+  .app-shell :is(.catalog-card,.catalog-tasks button,.picker-card,.chat-hint,.zoom-dock),
+  body .ant-dropdown-menu :is(.ant-dropdown-menu-item,.ant-dropdown-menu-submenu-title), body .ant-select-item {
+    transition: translate .15s var(--ease), border-color .15s var(--ease), box-shadow .15s var(--ease),
+      background-color .15s var(--ease), color .15s var(--ease), border-radius .25s var(--ease);
+  }
+  .app-shell :is(.app-header,.catalog-page,.reports-home,.right-panel,.settings-actions) {
+    transition: background-color .25s var(--ease), box-shadow .25s var(--ease);
+  }
+  .app-shell .catalog-page .catalog-tasks button[aria-pressed=true],
+  .app-shell .catalog-page .catalog-card.open { translate: 0 var(--sheet-lift); }
+  .app-shell .catalog-tasks button > .anticon, body .ant-dropdown-menu-item .anticon {
+    transition: translate .15s var(--ease), color .15s var(--ease), background-color .15s var(--ease);
+  }
+  .app-shell .catalog-tasks button:is(:hover,:focus-visible) > .anticon { translate: 0 -2px; }
+  body .ant-dropdown-menu-item-active:not(.ant-dropdown-menu-item-disabled) > .anticon { translate: 2px 0; }
+}

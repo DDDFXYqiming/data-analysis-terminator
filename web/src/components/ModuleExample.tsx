@@ -1,7 +1,38 @@
 import { memo, useState } from "react";
-import { Button, Input, InputNumber, Radio } from "antd";
+import { Button } from "antd";
 import { ReloadOutlined, ArrowRightOutlined } from "@ant-design/icons";
 import { calculate, exampleInput, genres, libraries, periods, totalOf, wordInput, type ExampleKind, type Example } from "../catalogExamples";
+
+function MiniPlot({ kind, input }: {kind: ExampleKind; input: number[]}) {
+  const max = Math.max(...input, 1);
+  if (kind === "target" || kind === "concentration") {
+    const parts = kind === "target" ? [Math.min(input[0], input[1]), Math.max(input[1]-input[0], 0)] : input;
+    const total = totalOf(parts) || 1;
+    return <svg className="mini-ring" viewBox="0 0 60 60">
+      {parts.map((v, i) => <circle key={i} r="22" cx="30" cy="30" fill="none" stroke="currentColor"
+        strokeWidth="9" transform="rotate(-90 30 30)" pathLength="100" opacity={Math.max(.22, 1-i*.34)}
+        strokeDasharray={`${Math.max(0, 100*v/total-1)} 100`}
+        strokeDashoffset={-100*totalOf(parts.slice(0,i))/total} />)}
+    </svg>;
+  }
+  if (kind === "range") {
+    const x = (v: number) => 5+(v-1)*3;
+    return <svg className="mini-range" viewBox="0 0 100 38">
+      <path d="M5 19H95" stroke="currentColor" opacity=".23" strokeWidth="4" />
+      <path d={`M${x(Math.min(...input))} 19H${x(max)}`} stroke="currentColor" strokeWidth="4" />
+      {input.map(n => <circle key={n} cx={x(n)} cy="19" r="4" fill="var(--canvas)" stroke="currentColor" strokeWidth="2" />)}
+    </svg>;
+  }
+  if (["count", "sum", "daily", "change", "filter"].includes(kind)) {
+    return <span className="mini-columns">{input.map((n,i) => <i key={i} style={{height:`${Math.max(3,100*n/max)}%`,
+      opacity: kind === "filter" ? (n>7 ? 1 : .3) : .45+.55*(n/max)}} />)}</span>;
+  }
+  if (kind === "latest" || kind === "unique") {
+    return <span className="mini-records">{[0,1,2].map(i => <i key={i} />)}</span>;
+  }
+  if (kind === "summary") return <span className="mini-quote">“</span>;
+  return null;
+}
 
 function Plot({demo, mini=false,caption}:{demo:Example;mini?:boolean;caption?:string}) {
   const {values,labels,result,plot,rows}=demo;
@@ -15,7 +46,7 @@ function Plot({demo, mini=false,caption}:{demo:Example;mini?:boolean;caption?:st
     const coords=points.map(p=>p.join(",")).join(" ");
     return <svg className="lab-spark" viewBox="0 0 180 50" aria-label={result} role="img">
       <path d={`M${points[0][0]},49 L${coords.split(" ").join(" L")} L176,49Z`} fill="var(--selection)" />
-      <polyline points={coords} fill="none" stroke="var(--sky-line)" strokeWidth="2.5" strokeLinejoin="round" />
+      <polyline pathLength="1" points={coords} fill="none" stroke="var(--sky-line)" strokeWidth="2.5" strokeLinejoin="round" />
       {points.map(([x,y],i)=><circle key={i} cx={x} cy={y} r="3" fill="var(--canvas)" stroke="var(--primary)" strokeWidth="1.4"><title>{labels[labels.length-values.length+i]} · {values[i]}</title></circle>)}
     </svg>;
   }
@@ -40,6 +71,12 @@ export const MiniExample=memo(function MiniExample({kind}:{kind:ExampleKind}) {
       {rows.flatMap((row,r)=>columns.map(i=>
         <span key={r+"-"+i} data-label={i===0} data-highlight={i>0 && i===columns.length-1 && row[i]!=="普通"}>{row[i]}</span>
       ))}
+    </span>;
+  }
+  if (["target", "concentration", "range", "count", "sum", "daily", "change", "filter", "latest", "unique", "summary"].includes(kind)) {
+    return <span className="lab-mini mini-preview" aria-hidden="true">
+      <MiniPlot kind={kind} input={input} />
+      <strong>{demo.result}</strong>
     </span>;
   }
   const caption = kind==="latest" ? words.join(" → ") : kind==="terms" ? words[0]+" · 查“"+words[1]+"”" :
@@ -70,22 +107,36 @@ export function ModuleExample({kind,onUse,chat}:{kind:ExampleKind;onUse:()=>void
     : kind==="burst"?values.map((_,i)=>"发生时间 "+(i+1)+"（分钟）"):kind==="problem"?["排队","缺书","噪声"]:kind==="sentiment"?["正向","中性","负向"]
     : kind==="bands"||kind==="filter"?values.map((_,i)=>`借期 ${i+1}（天）`):demo.labels;
   const choices=switches[kind];
+  const min = kind === "range" ? 1 : 0;
+  const max = kind === "range" ? 28 : kind === "weighted" ? 100 : 999999;
+  // Keep a blank edit local until blur. The demo always gets bounded integers.
+  const [blank, setBlank] = useState<number | null>(null);
   const wordLabels=kind==="latest"?["08:15","11:40","16:05"]:kind==="terms"?["原文","待核词"]:[];
   return <section className="module-lab" aria-label="独立示例">
     <div>
-      <header><strong>示例输入</strong><span>虚构数据 · 仅本页</span>
-        <Button size="small" type="text" icon={<ReloadOutlined/>} onClick={()=>{setValues(exampleInput(kind));setWords(wordInput(kind));setOption(0)}}>还原</Button>
+      <header><strong>示例输入</strong>
+        <Button size="small" type="text" icon={<ReloadOutlined/>} onClick={()=>{setValues(exampleInput(kind));setWords(wordInput(kind));setOption(0);setBlank(null)}}>还原</Button>
       </header>
-      {choices && <Radio.Group size="small" optionType="button" value={option} onChange={e=>setOption(e.target.value)}
-        options={choices.map((label,value)=>({label,value}))}/>}
-      <div className="lab-fields">{words.length?words.map((value,i)=>{
-        const label=wordLabels[i]||"记录 "+(i+1);
-        return <label key={i}>{label}<Input size="small" aria-label={label} maxLength={60} value={value}
-          onChange={e=>setWords(words.map((w,j)=>j===i?e.target.value:w))}/></label>;
-      }):values.map((value,i)=><label key={i}>{labels[i]}
-        <InputNumber min={kind==="range"?1:0} max={kind==="range"?28:kind==="weighted"?100:999999} precision={0}
-          size="small" aria-label={labels[i]} value={value} onChange={n=>setValues(values.map((v,j)=>i===j?Number(n??0):v))}/>
-      </label>)}</div>
+      {choices && <div className="lab-choices">
+        {choices.map((label, index) => <button key={label} type="button" aria-pressed={option === index}
+          onClick={() => setOption(index)}>{label}</button>)}
+      </div>}
+      <div className="lab-fields">
+        {words.length ? words.map((value,i) => {
+          const label = wordLabels[i] || "记录 " + (i+1);
+          return <label key={i}>{label}<input aria-label={label} maxLength={60} value={value}
+            onChange={e => setWords(words.map((w,j) => i === j ? e.target.value : w))}/></label>;
+        }) : values.map((value,i) => <label key={i}>{labels[i]}
+          <input type="number" min={min} max={max} step={1} aria-label={labels[i]}
+            value={blank === i ? "" : value} onBlur={() => setBlank(null)}
+            onChange={e => {
+              const n = e.currentTarget.valueAsNumber;
+              setBlank(Number.isFinite(n) ? null : i);
+              const bounded = Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : min;
+              setValues(values.map((v,j) => i === j ? bounded : v));
+            }} />
+        </label>)}
+      </div>
       {kind==="rolling" && <div className="lab-window">
         <Plot demo={{...demo,rows:undefined}}/>
         <span>移动均值 · 至少 {option+2} 个有效月份</span>

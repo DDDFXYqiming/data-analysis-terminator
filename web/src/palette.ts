@@ -30,14 +30,21 @@ export const skins = {
     hairline: "#e2e9ef", mist: "#eff5f9",
   },
   lake: {
-    ...palette, surface: "#f0f8ff", surfaceSunken: "#e4f2fb", selection: "#cee9fb",
-    primary: "#1c577c", primaryDeep: "#174866", glow: "#9dd2f6", skyLine: "#589ece",
-    hairline: "#dceaf4", mist: "#e9f6ff",
+    ...palette, surface: "#f2f6f9", surfaceSunken: "#e9f0f5", selection: "#dce9f2",
+    primary: "#335d77", primaryDeep: "#24495e", glow: "#bad1df", skyLine: "#7198ac",
+    hairline: "#dbe5ec", mist: "#eaf1f5",
   },
 } as const;
 
 export type Skin = keyof typeof skins;
 export type Palette = (typeof skins)[Skin];
+
+// Workbench surfaces are separate from the output palette and report series.
+export const chrome = {
+  sky: { radius: 8, cardRadius: 10, popupRadius: 12 },
+  mist: { radius: 5, cardRadius: 6, popupRadius: 8 },
+  lake: { radius: 10, cardRadius: 15, popupRadius: 16 },
+} as const;
 
 export const reportPalette = {
   primary: "#6056ff",
@@ -64,6 +71,7 @@ export function alpha(hex: string, a: number): string {
 
 export function cssVars(skin: Skin = "sky"): Record<string, string> {
   const palette = skins[skin];
+  const ui = chrome[skin];
   return {
     "--sky-line": palette.skyLine,
     "--sky-glow": palette.glow,
@@ -89,9 +97,19 @@ export function cssVars(skin: Skin = "sky"): Record<string, string> {
     "--warn": palette.warn,
     "--danger": palette.danger,
     "--destructive": palette.danger,
+    "--line": palette.hairline,
+    "--border": palette.hairline,
+    "--muted-foreground": palette.inkTertiary,
+    "--surface-alt": palette.surfaceSunken,
+    "--surface-2": palette.surface,
+    "--panel-muted": palette.surface,
+    "--hairline-strong": palette.controlEdge,
     "--panel": palette.canvas,
     "--surface-raised": palette.canvas,
-    "--radius-sm": "6px",
+    "--radius-sm": `${ui.radius}px`,
+    "--card-radius": `${ui.cardRadius}px`,
+    "--popup-radius": `${ui.popupRadius}px`,
+    "--shadow-ink": palette.primaryDeep,
     "--report-primary": reportPalette.primary,
     "--report-primary-deep": reportPalette.primaryDeep,
     "--report-tertiary": reportPalette.inkTertiary,

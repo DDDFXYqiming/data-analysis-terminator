@@ -27,9 +27,9 @@ export function startCanvasDrag(start: PointerEvent, source: HTMLElement) {
   const title = document.createElement("strong");
   title.textContent = whole ? "移动整行" : handle?.dataset.label || source.dataset.label ||
     source.querySelector(".block-subtitle")?.textContent ||
-    source.querySelector(".metric-name")?.textContent?.replace(/^ · /, "") || "内容块";
+    "内容块";
   const kind = document.createElement("span");
-  kind.textContent = cell ? "单块" : source.querySelector(".type-name")?.firstChild?.textContent ?? "";
+  kind.textContent = cell ? "单块" : whole ? "并排组" : "";
   const icon = document.createElement("span");
   icon.textContent = source.dataset.kind === "table" ? "▦" : source.dataset.kind === "chart" ? "▥" : "☰";
   const feedback = document.createElement("span");

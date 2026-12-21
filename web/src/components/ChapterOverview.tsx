@@ -3,6 +3,7 @@ import { Button, Input, Select, Space } from "antd";
 import { RightPanel, type RightPanelTab } from "./RightPanel";
 import type { Chapter } from "../types";
 import "./ChapterOverview.css";
+import { previewCopy, ReferenceNotes } from "./ReferenceNotes";
 
 type Values = Record<string, Record<string, string>>;
 
@@ -21,10 +22,9 @@ export function ChapterOverviewHeading({chapter, values, stale, onEdit}: {
   const reviewed = !stale && chapter.overviewPreview?.source === chapter.overview ? chapter.overviewPreview : null;
   return <section className="canvas-chapter-overview" aria-label="章节概要">
     <h2>{chapter.title}</h2>
-    <div>{reviewed?.text ?? overviewText(chapter.overview, values)}</div>
-    {!!reviewed?.issues.length && <ul aria-label="章节概要待核对">
-      {reviewed.issues.map(({metric, ref, reason}, i) => <li key={i}>{metric ? metric + " · " : ""}{ref} · {reason}</li>)}
-    </ul>}
+    <div>{previewCopy(reviewed) ?? overviewText(chapter.overview, values)}
+      <ReferenceNotes issues={reviewed?.issues ?? []} />
+    </div>
     {onEdit && <Button type="link" size="small" onClick={onEdit}>编辑章节概要</Button>}
   </section>;
 }

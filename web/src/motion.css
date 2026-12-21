@@ -84,12 +84,6 @@
   transform: rotate(-90deg);
 }
 
-.app-header .toolbar-cluster .save-action,
-.app-header .toolbar-cluster .save-state {
-  width: 100px;
-  flex-shrink: 0;
-}
-
 @media (prefers-reduced-motion: no-preference) {
   .outline-branch {
     transition: grid-template-rows 250ms var(--ease), opacity 150ms var(--ease);
@@ -111,14 +105,6 @@
   .zoom-dock:is(:hover, :focus-within, :active) {
     opacity: 1;
     border-color: var(--control-edge);
-  }
-
-  .save-state.is-confirmed .anticon {
-    animation: dat-tick 250ms var(--ease);
-  }
-
-  .save-state.is-confirmed {
-    animation: dat-saved 900ms var(--ease);
   }
 
   :root[data-pane-transition] {
@@ -189,10 +175,6 @@
   to { clip-path: inset(0); }
 }
 
-@keyframes dat-saved {
-  0%, 50% { color: var(--primary); }
-}
-
 .app-body .locate-flash:not(.block-card) {
   --wash: color-mix(in srgb, var(--primary) 14%, transparent);
   background-image: linear-gradient(100deg, transparent 0%, var(--wash) 14% 86%, transparent);
@@ -253,11 +235,6 @@
     overflow: clip;
   }
 
-  :root[data-shared-transition="report"] .report-card[data-motion-origin] strong,
-  :root[data-shared-transition="report"] .profile-switch {
-    view-transition-name: dat-report-title;
-  }
-
   :root[data-shared-transition="module"] .catalog-card[data-motion-origin] {
     view-transition-name: dat-module;
   }
@@ -272,11 +249,7 @@
     object-position: left top;
   }
 
-  :root[data-shared-transition]::view-transition-old(dat-report-title),
-  :root[data-shared-transition]::view-transition-new(dat-report-title) {
-    object-fit: none;
-    object-position: left center;
-  }
+
 }
 
 @media (prefers-reduced-motion: reduce) {

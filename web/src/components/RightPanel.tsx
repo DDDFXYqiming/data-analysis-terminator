@@ -28,9 +28,8 @@ export interface RightPanelProps {
 export function RightPanelEmpty({ onClick }: { onClick: () => void }) {
   return (
     <div className="pane-inspector-empty">
-      <button type="button" className="empty-rail-main" onClick={onClick} aria-label="属性">
+      <button type="button" className="empty-rail-main" onClick={onClick} aria-label="属性" title="属性">
         <SettingOutlined />
-        <span className="ins-empty-text">属性</span>
       </button>
     </div>
   );
