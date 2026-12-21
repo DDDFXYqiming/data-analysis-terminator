@@ -201,16 +201,57 @@
   .library-tools .anticon { transition: transform .28s var(--ease); }
   .library-tools .ant-btn:is(:hover,:focus-visible) .anticon-setting { transform: rotate(34deg); }
   .library-tools .ant-btn:is(:hover,:focus-visible) .anticon-appstore { transform: scale(1.1); }
-  .book-print, .report-book, .report-entry::before, .report-entry .report-more, .story-scene, .wind-rotor, .report-sail, .report-birds {
+  .book-print, .report-book, .report-entry::before, .report-entry .report-more, .wind-rotor, .report-sail, .report-birds {
     transition: transform .36s cubic-bezier(.2,.75,.28,1), opacity .18s, box-shadow .3s;
   }
   .report-entry:is(:hover,:focus-within) .book-print { transform: rotateY(-26deg); box-shadow: 3px 1px 2px rgb(31 48 56 / 15%); }
   .report-entry:is(:hover,:focus-within) .report-book { transform: translateY(-2px); box-shadow: 0 1px 0 #c6c3b7, 1px 4px 6px rgb(40 50 55 / 14%); }
-  .story-scene { transform-origin: center; }
-  .report-entry:is(:hover,:focus-within) .story-scene { transform: scale(1.12); }
   .report-entry:is(:hover,:focus-within) .wind-rotor { transform: rotate(110deg); }
   .reports-intro:is(:hover,:focus-within) .report-sail { transform: translateX(13px); transition-duration: 2.4s; }
   .reports-intro:is(:hover,:focus-within) .report-birds { transform: translate(12px,-5px); transition-duration: 2s; }
+}
+/* Each small print has a single, reversible gesture. No looping animations. */
+.story-print .orchard-fruit { opacity: 0; }
+.story-print .stage-light { opacity: 0; }
+@media (prefers-reduced-motion:no-preference) {
+  .story-print :is(.camp-tent,.rail-train,.museum-sun,.stage-curtain,.harbor-ship,.harbor-water,.code-open,.code-close,.bowl-steam,.orchard-fruit,.stage-light) {
+    transition: transform .44s cubic-bezier(.22,.75,.24,1), opacity .33s ease-out;
+  }
+  .story-print .camp-tent { transform-origin: 46px 52px; }
+  .story-print .harbor-ship { transform-origin: 50px 45px; }
+  .story-print .orchard-fruit { transform-box: fill-box; transform-origin: center; transform: scale(.2); }
+  .story-print .code-slash { stroke-dasharray: 1; }
+  .report-entry:is(:hover,:focus-within) .story-print {
+    .camp-tent { animation: tent-settle .56s ease-out both; }
+    .rail-train { transform: translateX(13px); transition-timing-function: cubic-bezier(.45,.1,.21,1); }
+    .orchard-fruit { opacity: 1; transform: scale(1); transition-timing-function: cubic-bezier(.25,1.55,.46,1); }
+    .orchard-fruit:nth-last-child(2) { transition-delay: 80ms; }
+    .orchard-fruit:last-child { transition-delay: 160ms; }
+    .bowl-steam { animation: steam-rise .64s ease-out; }
+    .bowl-steam:nth-child(2) { animation-delay: 65ms; }
+    .bowl-steam:nth-child(3) { animation-delay: 120ms; }
+    .museum-sun { transform: translate(12px,-5px); }
+    .harbor-ship { transform: translateY(-2px) rotate(-3deg); }
+    .harbor-water { transform: translate(-15px,-2px); transition-duration: .55s; }
+    .code-open { transform: translateX(-8px); }
+    .code-close { transform: translateX(8px); }
+    .code-slash { animation: write-slash .34s ease-out; }
+    .stage-curtain { transform: translateX(-11px); }
+    .stage-light { opacity: .82; transition-delay: 70ms; }
+  }
+  @keyframes tent-settle {
+    0% { transform: scale(1); }
+    42% { transform: scale(1.08,.66); }
+    72% { transform: scale(.98,1.05); }
+    100% { transform: scale(1.02,.92); }
+  }
+  @keyframes steam-rise {
+    0% { transform: translate(0); opacity: 1; }
+    52% { transform: translate(3px,-11px); opacity: 0; }
+    53% { transform: translate(-3px,5px); opacity: 0; }
+    100% { transform: translate(0); opacity: 1; }
+  }
+  @keyframes write-slash { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
 }
 @media (max-width: 1180px) {
   .report-library { grid-template-columns: minmax(0,2fr) minmax(272px,1fr); }

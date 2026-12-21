@@ -86,35 +86,54 @@ function Tree({ x, y, size = 1 }: { x: number; y: number; size?: number }) {
 function Scene({ name }: { name: string }) {
   switch (name) {
     case "stage": return <>
-      <path d="M0 0H100V64H0Z" fill="currentColor" />
-      <path d="M25 53V31a25 25 0 0 1 50 0v22Z" fill="#f5e5ce" />
-      <path d="M13 0Q48 22 23 37L31 57H0V0M87 0Q52 22 77 37L69 57H100V0" fill="currentColor" />
-      <g stroke="#f6e8d9" opacity=".58" fill="none">{sequence(5).map(i =>
-        <path key={i} d={`M${2+i*3} 0Q${36+i} 27 ${7+i*3} 36L${13+i*3} 58M${98-i*3} 0Q${64-i} 27 ${93-i*3} 36L${87-i*3} 58`} />)}</g>
-      <path d="M10 54H90M23 50H77M32 46H68" stroke="currentColor" strokeWidth="2" />
+      <rect width="100" height="60" fill="currentColor" />
+      <path d="M14 55V26Q50-13 86 26V55Z" fill="#f4dec2" />
+      <path className="stage-light" d="M46 8H54L74 50H26Z" fill="#fff9df" />
+      <path d="M19 55H81M23 51H77M32 47H68" stroke="currentColor" strokeWidth="2" />
       <path d="M38 32q9-2 12-10 3 8 12 10-6 1-12-4-6 5-12 4" fill="currentColor" />
+      {[false, true].map(right => <g key={String(right)} transform={right ? "translate(100) scale(-1 1)" : undefined}>
+        <g className="stage-curtain">
+          <path d="M0 0H37Q40 21 23 36L31 59H0Z" fill="currentColor" />
+          <g stroke="#f6e8d9" opacity=".65" fill="none">{sequence(5).map(i =>
+            <path key={i} d={`M${2+i*6} 0Q${32+i*2} 23 ${7+i*3.5} 36L${10+i*4} 58`} />)}</g>
+          <path d="M5 36h19" stroke="#e0bb86" strokeWidth="3" />
+        </g>
+      </g>)}
     </>;
     case "museum": return <>
+      <circle className="museum-sun" cx="17" cy="17" r="10" fill="#fffbdf" />
       <path d="M10 26 50 6l40 20v4H10ZM14 48h72v4H14ZM9 54h82v4H9Z" fill="currentColor" />
       {sequence(6).map(i => <path key={i} d={`M${18+i*12} 30v18`} stroke="currentColor" strokeWidth="6" />)}
       <path d="M24 23 50 11l26 12ZM12 28H88" stroke="#f7f2e8" fill="none" />
     </>;
     case "care": return <>
-      <circle cx="28" cy="29" r="21" fill="currentColor" opacity=".22" />
       <path d="M16 30h67Q79 49 57 51H42Q19 48 16 30M36 53H63V56H36Z" fill="currentColor" />
       <path d="M21 35H78M25 39H74" stroke="#f7f2e8" />
-      <path d="M58 29 89 7M64 29 94 12M36 25C42 18 29 15 38 8M48 25C54 18 41 15 50 8" stroke="currentColor" strokeWidth="2.5" fill="none" />
+      <path d="M58 29 89 7M64 29 94 12" stroke="currentColor" strokeWidth="2.5" />
+      <g fill="none" stroke="currentColor" strokeWidth="2.7" strokeLinecap="round">
+        {[27, 39, 51].map((x, i) => <path className="bowl-steam" key={x}
+          d={`M${x} 26c7-7-7-10 0-${i === 1 ? 18 : 13}`} />)}
+      </g>
     </>;
     case "cloud": return <>
       <path d="M0 47V32Q6 14 23 22C33-1 68 3 70 25Q91 19 100 38V60H0" fill="currentColor" opacity=".44" />
       <path d="M0 60V44Q14 31 29 37C37 20 62 25 66 42Q85 33 100 49V60" fill="currentColor" />
-      <path d="M41 24 30 32 41 40M60 24 71 32 60 40M54 21 47 43" stroke="white" strokeWidth="3" fill="none" />
+      <g fill="none" stroke="white" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+        <path className="code-open" d="M41 24 30 32 41 40" />
+        <path className="code-close" d="M60 24 71 32 60 40" />
+        <path className="code-slash" d="M54 21 47 43" pathLength="1" />
+      </g>
     </>;
     case "harbor": return <>
-      <path d="M0 47H100V60H0M6 36H94L80 46H15ZM13 34V24H29V34Z" fill="currentColor" />
       <path d="M28 38V10H71L28 23M26 10 38 4 55 10M64 10V24" fill="none" stroke="currentColor" strokeWidth="2.4" />
-      <path d="M37 26h16v8H37ZM55 24h17v10H55ZM74 26h14v8H74Z" fill="currentColor" opacity=".7" />
-      <path d="M7 52h38m13 3h33m-60 2h13" stroke="white" />
+      <g className="harbor-ship" fill="currentColor">
+        <path d="M6 36H94L80 47H15ZM13 34V24H24V34Z" />
+        <path d="M37 26h16v8H37ZM55 24h17v10H55ZM74 26h14v8H74Z" opacity=".72" />
+      </g>
+      <g className="harbor-water">
+        <path d="M-22 47q6-3 12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0t12 0v18H-22Z" fill="currentColor" />
+        <path d="M-12 52H14m8 4h20m10-4h28m8 4h26" stroke="#fbf5e3" strokeWidth="1.6" strokeLinecap="round" />
+      </g>
     </>;
     case "wind": return <>
       <path d="M0 50Q30 31 63 46T100 43V60H0Z" fill="currentColor" />
@@ -126,15 +145,21 @@ function Scene({ name }: { name: string }) {
     case "rail": return <>
       <path d="M0 29H100V60H0Z" fill="currentColor" opacity=".32" />
       <path d="M0 41H100M0 46H100M18 46V60M78 46V60" stroke="currentColor" strokeWidth="3" />
-      <path d="M-4 20H62Q75 21 93 35Q96 39 89 39H-4Z" fill="currentColor" />
-      <path d="M0 27H54M0 35H72" stroke="white" strokeWidth="2" /><path d="M59 24H69L80 30H61Z" fill="white" />
-      <path d="M5 22H56" stroke="currentColor" strokeDasharray="2 8" strokeWidth="13" />
+      <g className="rail-train">
+        <path d="M-22 20H52Q65 21 83 35Q86 39 79 39H-22Z" fill="currentColor" />
+        <path d="M-22 27H44M-22 35H62" stroke="white" strokeWidth="2" />
+        <path d="M49 24H59L70 30H51Z" fill="white" />
+        <path d="M-18 22H48" stroke="currentColor" strokeDasharray="2 8" strokeWidth="13" />
+      </g>
     </>;
     case "orchard": return <>
       {sequence(6).map(i=><path key={i} d={`M${-24+i*25} 63 L${38+i*6} 29`} stroke="currentColor" opacity=".48" strokeWidth="7" />)}
       {[13,33,59,87].map((x,i)=><g key={x} transform={`translate(${x} ${24+i%2*8})`}>
         <path d="M0 0V19" stroke="currentColor" strokeWidth="3" /><circle r="12" fill="currentColor" />
-        <path d="M-5 0h3M1-6h3M3 5h3" stroke="#f8e0aa" strokeWidth="3" />
+        <circle cx="-4" cy="-2" r="2.4" fill="#f8e0aa" />
+        <circle className="orchard-fruit" cx="3" cy="-5" r="2.5" fill="#ffe7a6" />
+        <circle className="orchard-fruit" cx="5" cy="3" r="2.3" fill="#ffce86" />
+        <circle className="orchard-fruit" cx="-3" cy="6" r="2.2" fill="#ffdfa0" />
       </g>)}
     </>;
     default: return <>
@@ -142,7 +167,11 @@ function Scene({ name }: { name: string }) {
       <path d="M17 26 33 8 48 23 35 18 30 24 27 20Z" fill="white" />
       <path d="M0 46Q52 32 100 48V60H0Z" fill="currentColor" />
       <Tree x={13} y={51} size={1.3}/><Tree x={77} y={52} size={1.4}/><Tree x={91} y={53}/>
-      <path d="M26 50 42 31 63 50ZM42 31 51 50" fill="#f9ecd2" stroke="currentColor" strokeWidth="1.5" />
+      <g className="camp-tent" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round">
+        <path d="M22 52 40 30H55L73 52Z" fill="#e6c9a1" />
+        <path d="M22 52 40 30 57 52Z" fill="#fff3d5" />
+        <path d="M35 52 40 39 45 52Z" fill="currentColor" />
+      </g>
     </>;
   }
 }
@@ -152,8 +181,7 @@ export const StoryPrint = memo(function StoryPrint({name, ink}: {name: string; i
   return <svg viewBox="0 0 100 60" className="story-print" aria-hidden="true" style={{color: accent}}>
     <rect width="100" height="60" fill="#faf6ec" />
     <rect width="100" height="60" fill="currentColor" opacity=".12" />
-    <circle cx="74" cy="15" r="9" fill="#fffdf4" />
-    <g className="story-scene"><Scene name={name.replace(/^mock_story_/, "")} /></g>
+    <Scene name={name.replace(/^mock_story_/, "")} />
   </svg>;
 });
 
