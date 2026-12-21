@@ -35,3 +35,24 @@ detail_scope_rows 有 status、matched、returned、reason，建议同册增加�
     DAT_TEST_852_LARGE_DUCK=yes PYTHONPATH=src python -m pytest -q -s tests/test_source_detail_852.py -k true_over_fetch_batch
 
 普通回归用小型可再生传感器事实比较真实工作簿的原始投影多重集和独立汇总，包含遗漏空值、零、相同键、完全相同原始行、连续页、拒绝／撤权、样本和资源限制。旧质量明细仍单独以调小的硬上限夹具复现其 over_limit，未移除该保护。需项目维护者另行调度固定名的隔离本地 ES 8.17.4 实例时，可显式提供 DAT_TEST_852_ES_URL=http://127.0.0.1:27752，再用 -k shared_aggregate；真 ES 用保留下来的超过 10,000 行验证跨查询窗口并共享报告 PIT，不改变 ES 的窗口配置。
+
+## 逐表收窄与受控总预算
+
+在原始明细指标表单里选一个已授权的数值筛选列，并填下限、上限或两者。如下只导出巡检编号与读数，但按获准的 `equipment_temperature` 收窄：
+
+    - id: original_narrow
+      module: source_detail
+      detail_fields: [inspection_id, reading_c]
+      detail_range_field: equipment_temperature
+      detail_min: 10
+      detail_max: 20
+
+边界包含等值，筛选列空值不匹配；其它列的空值照常留空。筛选在扫描和预算统计前应用，不改变账期、行级权限或字段权限。将各逻辑工作表绑定到各自的明细指标；同一指标只对应一套源范围，不要用工作表渲染后的过滤替代它。另建通用聚合指标，用相同数值字段的 `gte` / `lte` 条件及相同 Profile 范围独立核对总量、有效读数和均值。普通预览不返回原始记录。
+
+筛选列即使不导出，也必须由管理员加入该指标的 `table_access.json` 字段许可。默认最多 **500,000 个单元格**；部署管理员可在同一许可下设置整数 `"max_cells": 600000`，最高 **1,000,000**，Profile 自己不能授权。全量按筛选后匹配数 × 已选输出列数计预算；样本只写显式允许的样本行；两种模式都保留真实匹配总量。写出前仍独立卡内容大小、临时盘配额及当前余量，任一超限不会交付半份明细，范围说明区分触及的预算。该部署参数不是无上限流式导出。
+
+宽表复跑使用独立 Linux Elasticsearch（本地 HTTP `27988`、集群名 `dat-e-852-wide-isolated`），测试只访问专用合成索引：
+
+    DAT_TEST_852_WIDE_ES_URL=http://127.0.0.1:27988 PYTHONPATH=src python -m pytest -q -s tests/test_source_detail_852.py -k wide_es_filtered_budget_formal_excel
+
+夹具在授权月份内的未收窄数据超过许可的 600,000 单元格；收窄后为 **22,000 × 24 = 528,000**，仍高于默认预算。正式下载的三个工作表与独立原始值多重集比较，跨页重复原样保留，并核对同一规则的独立汇总。常规小样例验证默认预算提示、隐藏筛选字段撤权、磁盘余量和中止清理。

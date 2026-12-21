@@ -72,7 +72,9 @@ def _request(definition: MetricDefinition, context: dict[str, Any]) -> _Request:
             return _Request(definition, module, metric_context, None, False, False, query)
     if is_local and hasattr(module, "record_collector"):
         fields = module.scan_fields(definition)
-        scope = runtime.record_scope(module, definition, context)
+        record_query = getattr(module, "record_query", None)
+        scope = (record_query(definition, metric_context) if record_query is not None
+                 else runtime.record_scope(module, definition, context))
         return _Request(definition, module, metric_context, {"_source": fields}, True, True, record_scope=scope)
     query = module.build_query(definition, metric_context)
     if query is not None and (context.get("data_profile") or {}).get("row_filters"):
