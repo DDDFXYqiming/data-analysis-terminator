@@ -23,7 +23,13 @@ BUDGETED = "duplicate_similar_budgeted"
 MEMORY = "duplicate_similar_text_kib"
 WORK = "duplicate_similar_work_limit"
 SPILL = "duplicate_similar_spill"
-SPILL_FIELDS = ("spool_disk_bytes", "spool_cache_bytes", "uncomputed_texts")
+ONLY = "duplicate_similar_summary_only"
+PARTITION_LIMIT = "duplicate_similar_partition_limit"
+PARTITION_OFFSET = "duplicate_similar_partition_offset"
+SPILL_FIELDS = ("spool_disk_bytes", "spool_cache_bytes", "uncomputed_texts", "spool_disk_limit_bytes",
+                "scan_row_limit", "distinct_text_limit", "partitions_total", "partitions_completed",
+                "partition_offset", "partition_returned", "partition_not_returned",
+                "dimension_rows_total", "dimension_rows_returned")
 BUDGET_FIELDS = ("retained_text_bytes", "work_units", "work_limit", "limited_partitions", "unlocated_limit_rows",
                  "completed_texts")
 PARAMS = {
@@ -31,6 +37,9 @@ PARAMS = {
     MEMORY: {"type": "integer", "desc": "预算模式估算文本内存 KiB（64–32768，默认 8192）"},
     WORK: {"type": "integer", "desc": "比较工作单位（默认 20000000；有界落盘允许至 1000000000）"},
     SPILL: {"type": "boolean", "desc": "在预算模式用受限临时盘按分区完整排序去重；不提高内存缓存"},
+    ONLY: {"type": "boolean", "desc": "仅计算相似候选（需落盘和地区主题汇总，不产生旧精确统计或语义结果）"},
+    PARTITION_LIMIT: {"type": "integer", "desc": "落盘分区明细最多返回 0–50000 行，0 只保留汇总，不影响比较"},
+    PARTITION_OFFSET: {"type": "integer", "desc": "落盘分区明细跳过行数（从 0 开始，不影响比较）"},
     METHOD: {"type": "enum", "options": ["representative", ADJACENT], "desc": "旧组代表或稳定排序相邻的严格编辑距离"},
     MIN_LENGTH: {"type": "integer", "desc": "相邻法正文最短长度（包含，默认 12）"},
     MAX_LENGTH: {"type": "integer", "desc": "相邻法正文最长长度（包含，默认 90）"},
@@ -48,6 +57,17 @@ SUMMARY_COUNTS = ("group_count", "involved_count", "leave_one_excess", "candidat
 
 def enabled(params):
     return params.get(MODE) is True or params.get(SUMMARY) is True
+
+
+def deployment_limits(params):
+    from dataclasses import replace
+
+    from .similar_spool import Limits
+
+    limits = Limits.deployment()
+    # Raising the authorized scan ceiling must not implicitly expand the
+    # independent legacy exact path, which keeps per-group business-ID sets.
+    return limits if params.get(ONLY) is True else replace(limits, scan_rows=min(limits.scan_rows, 1_000_000))
 
 
 @dataclass(frozen=True)
@@ -68,6 +88,9 @@ class Rules:
     text_budget: int = 8192 * 1024
     work_budget: int = 20_000_000
     spill: bool = False
+    only: bool = False
+    partition_limit: int = 50_000
+    partition_offset: int = 0
 
     @classmethod
     def parse(cls, params, policy, data):
@@ -86,6 +109,16 @@ class Rules:
         if (type(text_budget) is not int or not 64 <= text_budget <= 32768
                 or type(work_budget) is not int or not 1000 <= work_budget <= (1_000_000_000 if spill else 100_000_000)):
             raise ValueError("相似比较的文本内存或比较工作预算超出可配置范围")
+        from .similar_spool import ROW_WINDOW
+
+        only = params.get(ONLY, False)
+        if type(only) is not bool or only and (not spill or not summarize or locations):
+            raise ValueError("仅相似需启用有界落盘与地区主题汇总，不能同时显示来源定位")
+        partition_limit, partition_offset = params.get(PARTITION_LIMIT, ROW_WINDOW), params.get(PARTITION_OFFSET, 0)
+        if (not spill and (PARTITION_LIMIT in params or PARTITION_OFFSET in params)
+                or type(partition_limit) is not int or not 0 <= partition_limit <= ROW_WINDOW
+                or type(partition_offset) is not int or not 0 <= partition_offset <= 10_000_000):
+            raise ValueError("分区明细窗口仅适用于有界落盘，行数 0–50000、起始跳过量 0–10000000")
         method = params.get(METHOD, "representative")
         adjacent = method == ADJACENT
         if method not in ("representative", ADJACENT) or (not adjacent and any(k in params for k in (MIN_LENGTH, MAX_LENGTH))):
@@ -127,7 +160,7 @@ class Rules:
             if type(cap) is not int or not low <= cap <= high:
                 raise ValueError(f"脱敏核对的每组／总比较量／展示上限须在 {low} 至 {high}（当前项）")
         return cls(partition, content, month, threshold, *caps, locations, summarize, adjacent, minimum, maximum,
-                   budgeted, text_budget * 1024, work_budget, spill)
+                   budgeted, text_budget * 1024, work_budget, spill, only, partition_limit, partition_offset)
 
 
 def _label(value, *, numeric=False):
@@ -159,7 +192,8 @@ class Review:
         if rules.spill:
             from .similar_spool import SimilarSpool
 
-            self.spool = SimilarSpool(profile, rules.text_budget, in_order=not (rules.summarize or rules.adjacent))
+            self.spool = SimilarSpool(profile, rules.text_budget, in_order=not (rules.summarize or rules.adjacent),
+                                      limits=deployment_limits({ONLY: rules.only}))
 
     def close(self):
         if self.spool is not None:
@@ -208,10 +242,7 @@ class Review:
         rules = self.rules
         self.counts["observed"] += 1
         if self.spool is not None:
-            from .similar_spool import MAX_ROWS
-
-            if self.counts["observed"] > MAX_ROWS:
-                raise ValueError(f"相似落盘核对超过 {MAX_ROWS} 条授权输入；未发布不完整统计")
+            self.spool.limits.check_scan(self.counts["observed"])
         province, grid, theme = (_label(source.get(key), numeric=i < 2) for i, key in enumerate(rules.partition))
         month = calendar_month(source.get(rules.month)) if rules.month else None
         pos = hit.get("_source_row")
@@ -383,9 +414,10 @@ class Review:
                     result = None
             keys = dict(zip(GROUP, key, strict=True))
             window = "per_month" if rules.month else "combined"
-            groups.append({**keys, "grid": alias, "window": window,
-                           "status": "partial" if result is None else "ok" if result["candidate_pairs"] else "no_match",
-                           **(result if result is not None else dict.fromkeys((*SUMMARY_COUNTS, "max_similarity")))})
+            if not self.spool or rules.partition_offset < number <= rules.partition_offset + rules.partition_limit:
+                groups.append({**keys, "grid": alias, "window": window,
+                               "status": "partial" if result is None else "ok" if result["candidate_pairs"] else "no_match",
+                               **(result if result is not None else dict.fromkeys((*SUMMARY_COUNTS, "max_similarity")))})
             if result is None:
                 limited += 1
                 continue
@@ -393,22 +425,36 @@ class Review:
             self.counts["candidate_groups"] += result["group_count"]
             self.counts["candidate_pairs"] += result["candidate_pairs"]
             scope = tuple(keys[k] for k in SUMMARY_KEYS)
-            summary = dimensions.setdefault(scope, {
-                **dict(zip(SUMMARY_KEYS, scope, strict=True)), "window": window,
-                **dict.fromkeys(SUMMARY_COUNTS, 0), "max_similarity": None,
-            })
-            for name in SUMMARY_COUNTS:
-                summary[name] += result[name]
-            value = result["max_similarity"]
-            if value is not None and (summary["max_similarity"] is None or value > summary["max_similarity"]):
-                summary["max_similarity"] = value
+            if self.spool and rules.summarize:
+                self.spool.add_dimension(scope, (result[k] for k in (*SUMMARY_COUNTS, "max_similarity")))
+            elif rules.summarize:
+                summary = dimensions.setdefault(scope, {
+                    **dict(zip(SUMMARY_KEYS, scope, strict=True)), "window": window,
+                    **dict.fromkeys(SUMMARY_COUNTS, 0), "max_similarity": None,
+                })
+                for name in SUMMARY_COUNTS:
+                    summary[name] += result[name]
+                value = result["max_similarity"]
+                if value is not None and (summary["max_similarity"] is None or value > summary["max_similarity"]):
+                    summary["max_similarity"] = value
             for lp, rp, score in samples:
                 pair = {**keys, "grid": keys["grid"] if rules.locations else alias, "similarity": score}
                 if rules.locations:
                     pair.update(source_version=self.version, anchor_row=lp, candidate_row=rp)
                 pairs.append(pair)
         incomplete = bool(limited or self.unlocated)
-        return self._output(pairs, {} if incomplete else dimensions, incomplete, groups, limited=limited)
+        dimensions_total = 0
+        if self.spool and rules.summarize and not incomplete:
+            dimensions_total, entries = self.spool.dimensions()
+            for province, theme, month, *measurements in entries:
+                scope = (province, theme, month)
+                dimensions[scope] = {
+                    **dict(zip(SUMMARY_KEYS, scope, strict=True)),
+                    "window": "per_month" if rules.month else "combined",
+                    **dict(zip((*SUMMARY_COUNTS, "max_similarity"), measurements, strict=True)),
+                }
+        return self._output(pairs, {} if incomplete else dimensions, incomplete, groups, limited=limited,
+                            dimensions_total=dimensions_total)
 
     def finish(self, cluster_candidates):
         if self.rules.budgeted:
@@ -417,9 +463,9 @@ class Review:
             try:
                 return self._finish_bounded(cluster_candidates)
             except sqlite3.Error as exc:
-                from .similar_spool import _LIMIT
-
-                raise ValueError(_LIMIT) from exc
+                if self.spool is not None:
+                    raise self.spool.disk_error(self.counts["observed"]) from exc
+                raise
         pairs, summaries = [], {}
         counts, rules = self.counts, self.rules
         incomplete = bool(counts["comparison_omitted"] or (counts["long_content"] and not rules.adjacent))
@@ -494,7 +540,7 @@ class Review:
             summaries.clear()
         return self._output(pairs, summaries, incomplete)
 
-    def _output(self, pairs, summaries, incomplete, partitions=None, *, limited=0):
+    def _output(self, pairs, summaries, incomplete, partitions=None, *, limited=0, dimensions_total=0):
         counts, rules = self.counts, self.rules
         counts["display_omitted"] = counts["candidate_pairs"] - len(pairs)
         window = "逐月" if rules.month else "当前范围内合并账期"
@@ -525,14 +571,28 @@ class Review:
             total.update(retained_text_bytes=self.retained, work_units=self.work, work_limit=rules.work_budget,
                          limited_partitions=limited, unlocated_limit_rows=self.unlocated,
                          completed_texts=counts["completed_texts"])
+        partition_gap = dimension_gap = 0
         if self.spool:
-            total.update(self.spool.metrics(), uncomputed_texts=counts["compared"] - counts["completed_texts"])
+            total_partitions = self.spool.partitions_count
+            partition_gap = total_partitions - len(partitions)
+            dimension_gap = dimensions_total - len(summaries)
+            total.update(self.spool.metrics(), uncomputed_texts=counts["compared"] - counts["completed_texts"],
+                         partitions_total=total_partitions, partitions_completed=total_partitions-limited,
+                         partition_offset=rules.partition_offset, partition_returned=len(partitions),
+                         partition_not_returned=partition_gap, dimension_rows_total=dimensions_total,
+                         dimension_rows_returned=len(summaries))
+            if partition_gap:
+                note += " 分区明细仅为显示窗口，未显示数不等于未计算。"
+            if dimension_gap:
+                note += " 地区主题超过输出边界，显示行不是完整地区主题表；落盘回执仍有完整候选总数。"
+            total["note"] = note
         out = {"similar_review": total, "similar_review_summary": [total]}
         if partitions is not None:
             out["similar_partition_rows"] = partitions
-            out["rowset_coverage"] = {"similar_partition_rows": "limited" if incomplete else "complete"}
+            out["rowset_coverage"] = {"similar_partition_rows": "limited" if incomplete or partition_gap else "complete"}
             if rules.summarize:
-                out["rowset_coverage"]["similar_dimension_rows"] = "unavailable" if incomplete else "complete"
+                out["rowset_coverage"]["similar_dimension_rows"] = (
+                    "unavailable" if incomplete else "limited" if dimension_gap else "complete")
         if rules.locations:
             out["similar_evidence_rows"] = pairs
         if rules.summarize:

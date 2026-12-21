@@ -492,8 +492,8 @@ def test_reopened_similarity_formal_saved_scope_and_cancellation(tmp_path, monke
     expected=displayed(oracle([r for r in records if r["entity_id"]],adjacent=True,threshold=.8))
     orig_pages=runtime.record_pages
     pages=[]
-    def read_pages(*args):
-        for page in orig_pages(*args):
+    def read_pages(*args, **kwargs):
+        for page in orig_pages(*args, **kwargs):
             pages.append(len(page["hits"]["hits"]))
             yield page
     monkeypatch.setattr(runtime,"record_pages",read_pages)
@@ -637,3 +637,157 @@ def test_reopened_similarity_formal_saved_scope_and_cancellation(tmp_path, monke
     print(f"DuckDB disk formal {job}: {len(records)} rows, {len(expected)} partitions, "
           f"{receipt[2]} distinct texts, {receipt[5]} work units, {receipt[6]} disk bytes, "
           f"{receipt[7]} SQLite cache bytes, {elapsed:.3f}s; legacy {oldjob}, blocked {blocked}, real trial cancelled")
+
+
+def test_extended_scan_and_partition_window_use_separate_deployment_budgets(monkeypatch):
+    from terminator.analysis.metrics.standalone.similar_spool import Limits
+
+    monkeypatch.setenv("DAT_SIMILAR_MAX_SCAN_ROWS", "6")
+    monkeypatch.setenv("DAT_SIMILAR_MAX_DISTINCT_TEXTS", "3")
+    assert Limits.deployment().scan_rows == 6
+    records = [row("a", "temperature-A")] * 4 + [row("b", "temperature-A"), row("b", "temperature-B")]
+    opts = {similarity.SPILL: True, similarity.ONLY: True, similarity.PARTITION_LIMIT: 1,
+            similarity.PARTITION_OFFSET: 1, similarity.METHOD: similarity.ADJACENT, similarity.MIN_LENGTH: 10}
+    result = run(records, **opts)
+    assert result["similar_review"]["status"] == "ok"
+    assert result["similar_review"]["compared"] == 3 and result["similar_review"]["exact_copies"] == 3
+    assert result["similar_review"]["partitions_completed"] == 2
+    assert result["similar_review"]["partition_not_returned"] == 1
+    [detail] = result["similar_partition_rows"]
+    assert detail["candidate_pairs"] == 1 and detail["grid"] == "未公开组 002"
+    assert result["rowset_coverage"] == {"similar_partition_rows": "limited", "similar_dimension_rows": "complete"}
+    aggregate = run(records, **{**opts, similarity.PARTITION_LIMIT: 0})
+    assert aggregate["similar_partition_rows"] == []
+    assert aggregate["similar_dimension_rows"] == result["similar_dimension_rows"]
+    assert aggregate["similar_review"]["candidate_pairs"] == 1
+    with pytest.raises(ValueError, match=r"扫描上限 6 行.*7 行"):
+        run(records + [records[-1]], **opts)
+    monkeypatch.setenv("DAT_SIMILAR_MAX_DISTINCT_TEXTS", "2")
+    with pytest.raises(ValueError, match=r"不同文本上限 2 个.*6 行"):
+        run(records, **opts)
+
+
+def test_extended_mode_does_not_inherit_unavailable_exact_statistics(monkeypatch):
+    from terminator.analysis.metrics.result_contract import unavailable_duplicate_path
+
+    monkeypatch.setenv("DAT_SIMILAR_MAX_SCAN_ROWS", "3000000")
+    assert similarity.deployment_limits({}).scan_rows == 1_000_000
+    assert similarity.deployment_limits({similarity.ONLY: True}).scan_rows == 3_000_000
+    metric = {**BASE, "module": "duplicate_groups", similarity.SPILL: True, similarity.ONLY: True}
+    contract = describe("duplicate_groups", metric)
+    assert "exact_totals.groups" not in contract["scalars"]
+    assert "exact_rows" not in contract["rowSets"]
+    assert "similar_dimension_rows" in contract["rowSets"]
+    assert unavailable_duplicate_path(metric, "exact_totals.groups")
+    assert unavailable_duplicate_path(metric, "meaning")
+    assert unavailable_duplicate_path(metric, "similar_review.candidate_pairs") is None
+    assert unavailable_duplicate_path({**metric, similarity.ONLY: False}, "exact_totals.groups") is None
+
+
+def test_spooled_upper_dimension_window_does_not_leave_fake_complete_coverage(monkeypatch):
+    from terminator.analysis.metrics.standalone import similar_spool
+
+    monkeypatch.setattr(similar_spool, "DIMENSION_WINDOW", 1)
+    rows = [row("a", "temperature-A", region="A"), row("b", "temperature-A", region="B"),
+            row("a", "temperature-B", region="A")]
+    result = run(rows, **{similarity.SPILL: True, similarity.ONLY: True, similarity.PARTITION_LIMIT: 0})
+    assert result["similar_review"]["status"] == "ok"
+    assert result["similar_review"]["candidate_pairs"] == 1
+    assert result["similar_review"]["dimension_rows_total"] == 2
+    assert result["similar_review"]["dimension_rows_returned"] == 1
+    assert result["rowset_coverage"]["similar_dimension_rows"] == "limited"
+
+
+def test_similar_summary_only_does_not_formally_substitute_mock_without_real_source():
+    from terminator.data.source import requires_real
+
+    def cfg(only):
+        return {"data": {"engine": "elasticsearch"}, "metrics": {"metrics": [
+            {"module": "duplicate_groups", similarity.SUMMARY: True, similarity.BUDGETED: True,
+             similarity.SPILL: True, similarity.ONLY: only},
+        ]}}
+
+    assert requires_real(cfg(True))
+    assert not requires_real(cfg(False))
+
+
+def test_dynamic_disk_exhaustion_has_specific_coverage_and_removes_scratch(monkeypatch, tmp_path):
+    from tempfile import TemporaryDirectory
+
+    from terminator.analysis.metrics.standalone import similar_spool
+
+    monkeypatch.setenv("DAT_SIMILAR_MAX_SPOOL_MIB", "1")
+    monkeypatch.setattr(similar_spool, "TemporaryDirectory",
+                        lambda **opts: TemporaryDirectory(prefix=opts["prefix"], dir=tmp_path))
+    rows = (row("literal-" + "a"*70 + str(i), "temperature" + "X"*380 + str(i)) for i in range(5000))
+    with pytest.raises(ValueError, match=r"有效临时盘上限 1,048,576 字节.*已处理或读到.*覆盖未知"):
+        run(list(rows), **{similarity.SPILL: True, similarity.ONLY: True, similarity.PARTITION_LIMIT: 0})
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_summary_only_collector_produces_no_legacy_exact_rows(monkeypatch):
+    from terminator.analysis.metrics.standalone import duplicate_groups
+    from terminator.config.schema import MetricDefinition
+
+    params = {**BASE, similarity.SPILL: True, similarity.ONLY: True, similarity.PARTITION_LIMIT: 0}
+    metric = MetricDefinition(id="only", module="duplicate_groups", params=params)
+    impl = duplicate_groups.Module()
+    assert "record_id" not in impl.scan_fields(metric)
+    assert len(impl.scan_fields(metric)) == 5
+    def must_not_construct():
+        raise AssertionError("summary-only must not retain the legacy exact rows")
+    monkeypatch.setattr(duplicate_groups, "ExactRows", must_not_construct)
+    result = impl.normalize_pages(metric, [[{"_source": row("a", f"temperature-{letter}")} for letter in "AB"]],
+                                  {"data_profile": {"field_types": FIELDS}})
+    assert result["sample_size"] == 2 and result["similar_group_count"] == 1
+    assert result["legacy_result_status"]["exact"] == "not_computed"
+    assert "exact_rows" not in result and "semantic_group_count" not in result
+    assert "temperature" not in str(result)
+
+
+def test_published_original_large_examples(monkeypatch):
+    """Manual original-size module reproduction, separate from the true ES mix."""
+    import os
+    from itertools import chain, repeat
+
+    if os.getenv("DAT_RUN_ORIGINAL_854_LIMITS") != "1":
+        pytest.skip("set DAT_RUN_ORIGINAL_854_LIMITS=1 to exercise both published examples")
+    monkeypatch.setenv("DAT_SIMILAR_MAX_SCAN_ROWS", "1200000")
+    opts = {**BASE, similarity.SPILL: True, similarity.ONLY: True, similarity.PARTITION_LIMIT: 1,
+            similarity.METHOD: similarity.ADJACENT, similarity.MIN_LENGTH: 10,
+            similarity.MAX_LENGTH: 32, "similarity_threshold": .8}
+    changed = row("C0", "temperature-B")
+    common = row("C0", "temperature-A")
+
+    def module_stream(records, switches):
+        policy = ExactPolicy.parse(switches)
+        rules = similarity.Rules.parse(switches, policy, {"field_types": FIELDS})
+        review = similarity.Review(rules, None, policy.min_chars)
+        try:
+            for src in records:
+                review.add({}, src)
+            return review.finish(_cluster_candidates)
+        finally:
+            review.close()
+
+    known = None
+    # End of the final page then beginning of the first, each using a different sample limit.
+    for source, size in ((chain(repeat(common, 1_000_000), [changed]), 1),
+                         (chain([changed], repeat(common, 1_000_000)), 20)):
+        res = module_stream(source, {**opts, "top_size": size})
+        meta = res["similar_review"]
+        assert (meta["observed"], meta["compared"], meta["exact_copies"], meta["candidate_pairs"]) == (
+            1_000_001, 2, 999_999, 1)
+        if known is None:
+            known = res["similar_dimension_rows"]
+        else:
+            assert res["similar_dimension_rows"] == known
+
+    for appended in (0, 1):
+        stock = (row(f"C{i:05d}", "temperature-A") for i in range(50_001))
+        suffix = [row("C50000", "temperature-B")] if appended else []
+        res = module_stream(chain(stock, suffix), {**opts, similarity.PARTITION_OFFSET: 50_000})
+        meta = res["similar_review"]
+        assert meta["status"] == "ok" and meta["partitions_completed"] == 50_001
+        assert meta["candidate_pairs"] == appended and res["similar_partition_rows"][0]["candidate_pairs"] == appended
+        assert res["similar_dimension_rows"][0]["candidate_pairs"] == appended

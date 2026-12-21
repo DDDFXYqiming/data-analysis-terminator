@@ -173,11 +173,15 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
     pages_seen = scanned = processed = 0
     exact = None
     from .standalone.duration_distribution import EDGES
+    from .standalone.similar_review import SPILL, deployment_limits, enabled as similar_enabled
 
     def has_distribution(job):
         return job.definition.module == "elapsed_duration_audit" and EDGES in job.definition.params
 
-    local_exact = req.record_scope is not None and any(has_distribution(job) for job in jobs)
+    spill = [job for job in jobs if job.definition.module == "duplicate_groups"
+             and job.definition.params.get(SPILL) is True and similar_enabled(job.definition.params)]
+    limits = [(job.definition.id, deployment_limits(job.definition.params)) for job in spill]
+    local_exact = req.record_scope is not None and (bool(spill) or any(has_distribution(job) for job in jobs))
     requires_exact = local_exact or req.record_scope is None and any(
         getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition)
         for job in jobs
@@ -216,6 +220,12 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
                 exact = exact_hit_count(hits)
                 if requires_exact and exact is None:
                     raise IncompleteSearch("数据源未确认准确明细总数，不能生成全量指标结果")
+                if exact is not None:
+                    for metric_id, limit in limits:
+                        try:
+                            limit.check_scan(exact, trusted=True)
+                        except ValueError as exc:
+                            raise ValueError(f"指标「{metric_id}」：{exc}") from exc
             rows = hits["hits"]
             pages_seen += 1
             scanned += len(rows)
