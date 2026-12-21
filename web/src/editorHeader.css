@@ -78,7 +78,6 @@
 .app-header .toolbar-btn.ant-btn.more-menu { width: 32px; padding: 0; font-size: 18px; }
 .app-header .header-document .save-state { color: var(--ink-muted); padding-inline: 5px; }
 .app-header .save-state[role=status] { cursor: default; }
-.app-header .save-state .anticon-check { font-size: 14px; }
 .app-header .toolbar-btn.data-source-trigger { font-variant-numeric: tabular-nums; }
 .app-header .data-source-trigger [aria-live] > span { display: inline-block; }
 .app-header .chat-switch { position: relative; }

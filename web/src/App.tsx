@@ -296,7 +296,6 @@ function App() {
   const layout = paneLayout({ view, editorTab, rightPane, floatingChatOpen, manual, hasSection: Boolean(activeSec) });
   const { bodyView } = layout;
   useWorkspaceMotion(scrollRef, home, profile, view === "catalog" ? view : editorTab, activeSection, loading);
-  const [saveReceipt, setSaveReceipt] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [typing, setTyping] = useState<{ key: string; title: string }>();
   const [ledgerDraft, setLedgerDraft] = useState<typeof cleanDraft & { loading?: boolean; value?: Changes["ledgers"] }>(cleanDraft);
@@ -505,7 +504,6 @@ function App() {
       return true;
     }
     setSaveIncomplete(null);
-    setSaveReceipt(false);
     saveLock.current = true;
     setSavingAll(true);
     const live = () => source.currentProfile.current === profile;
@@ -533,7 +531,6 @@ function App() {
           await checkpoint(key);
         }
         recordVisit(profile, "save");
-        setSaveReceipt(true);
         if (andRun && live()) {
           setCheckAttempt(n => n + 1);
           message.info("已保存。请核对保存后的实际配置，再确认运行。");
@@ -1497,20 +1494,18 @@ function App() {
     setFinishOpen(true);
   };
   const draftTime = parked?.at || recovery.at;
+  const hasDraft = !!draftTime || !!changedTabs.length || !!parked;
   const statusText = recovery.state === "conflict" ? "版本冲突"
     : recovery.state === "failed" ? "草稿异常"
     : recovery.state === "loading" ? "检查草稿中"
     : recovery.state === "pending" ? "同步中…"
-    : parked ? "有草稿" : recovery.at || changedTabs.length ? "草稿已保存" : "已保存";
+    : parked ? "有草稿" : hasDraft ? "草稿已保存" : null;
+  const statusIcon = recovery.state === "pending" || recovery.state === "loading" ? <LoadingOutlined />
+    : recovery.state === "conflict" || recovery.state === "failed" ? <ExclamationCircleOutlined /> : null;
   const statusRows = parked ? Object.keys(parked.changes) as (keyof Changes)[] : changedTabs;
   const draftInfo = statusRows.map(k => tabNames[k]).join("、");
-  const saveState = !draftTime && !changedTabs.length && !parked ? (
-    <span className={`save-state is-saved${saveReceipt ? " is-confirmed" : ""}`} role="status"
-      onAnimationEnd={event => { if (event.animationName === "dat-saved") setSaveReceipt(false); }}>
-      {recovery.state === "pending" || recovery.state === "loading" ? <LoadingOutlined />
-        : ["conflict", "failed"].includes(recovery.state) ? <ExclamationCircleOutlined /> : <CheckOutlined />}
-      <span className={statusText === "已保存" ? "sr-only" : undefined}>{statusText}</span>
-    </span>
+  const saveState = !statusText ? null : !hasDraft ? (
+    <span className="save-state" role="status">{statusIcon}{statusText}</span>
   ) : <Popover arrow={false} trigger="click" placement="bottomRight" content={<div className="draft-info">
     <strong>{statusText}</strong>
     {draftTime > 0 && <div>{new Date(draftTime).toLocaleString()} · {draftInfo}</div>}
@@ -1518,10 +1513,8 @@ function App() {
     {draftTime > 0 && <div>草稿用于恢复，不会替换正式版本。</div>}
     {parked && <Button size="small" onClick={() => hideDraft(false)}>查看草稿提示</Button>}
   </div>}>
-    <button type="button" className={`save-state is-saved recovery-state${saveReceipt ? " is-confirmed" : ""}${draftTime ? " has-draft" : ""}`}
-      onAnimationEnd={event => { if (event.animationName === "dat-saved") setSaveReceipt(false); }}>
-      {recovery.state === "pending" || recovery.state === "loading" ? <LoadingOutlined />
-        : ["conflict","failed"].includes(recovery.state) ? <ExclamationCircleOutlined /> : <CheckOutlined />}
+    <button type="button" className={`save-state recovery-state${draftTime ? " has-draft" : ""}`}>
+      {statusIcon}
       <span role="status" title={saveTitle}>{statusText}</span>
     </button>
   </Popover>;

@@ -107,14 +107,6 @@
     border-color: var(--control-edge);
   }
 
-  .save-state.is-confirmed .anticon {
-    animation: dat-tick 250ms var(--ease);
-  }
-
-  .save-state.is-confirmed {
-    animation: dat-saved 900ms var(--ease);
-  }
-
   :root[data-pane-transition] {
     view-transition-name: none;
   }
@@ -181,10 +173,6 @@
 @keyframes dat-tick {
   from { clip-path: inset(0 100% 0 0); }
   to { clip-path: inset(0); }
-}
-
-@keyframes dat-saved {
-  0%, 50% { color: var(--primary); }
 }
 
 .app-body .locate-flash:not(.block-card) {
