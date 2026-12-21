@@ -39,8 +39,10 @@ class PointInTime:
             raise RuntimeError("同一 ES 快照不能重新打开")
         self._started = True
         try:
-            reply = self.client.open_point_in_time(
-                index=self.index, keep_alive=KEEP_ALIVE, allow_partial_search_results=False)
+            # ES 8.15 rejects a partial-results argument when opening a PIT
+            # and always requires all shards. Newer ES defaults to the same
+            # strict behavior; subsequent searches still explicitly disallow partial results.
+            reply = self.client.open_point_in_time(index=self.index, keep_alive=KEEP_ALIVE)
         except (ApiError, TransportError) as exc:
             raise IncompleteSearch(f"建立 ES 数据快照失败（{_category(exc)}）；请检查数据连接后重新运行") from None
         self._id = reply.get("id")

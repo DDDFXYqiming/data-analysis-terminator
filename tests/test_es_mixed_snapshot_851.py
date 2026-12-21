@@ -36,8 +36,8 @@ class Client:
         assert kwargs == {"request_timeout": 5, "max_retries": 0}
         return self
 
-    def open_point_in_time(self, **kwargs):
-        assert kwargs["index"] == "authorized" and kwargs["allow_partial_search_results"] is False
+    def open_point_in_time(self, *, index, keep_alive):
+        assert index == "authorized" and keep_alive == es_snapshot.KEEP_ALIVE
         self.opens += 1
         self.lease = "synthetic-private-id"
         return {"id": self.lease, "_shards": {"failed": int(self.incomplete_open)}}
@@ -122,6 +122,18 @@ def test_cleanup_error_never_masks_primary_or_cancel_and_is_bounded(primary, cap
     assert failure.value is primary
     assert client.closes == [client.lease] and "按原有效期回收" in caplog.text
     assert "synthetic-private-id" not in caplog.text
+
+
+def test_legacy_strict_open_reply_can_contain_only_the_id():
+    class LegacyClient(Client):
+        def open_point_in_time(self, *, index, keep_alive):
+            reply = super().open_point_in_time(index=index, keep_alive=keep_alive)
+            return {"id": reply["id"]}
+
+    client = LegacyClient()
+    with es_snapshot.PointInTime(client, "authorized") as snapshot:
+        assert snapshot.count(index="authorized", query={"match_all": {}})["count"] == 2
+    assert client.opens == len(client.calls) == len(client.closes) == 1
 
 
 def test_partial_open_fails_with_the_original_reason_even_when_it_is_already_gone():
@@ -312,6 +324,39 @@ def test_profile_requests_word_and_both_formats_read_ordinary_fixture(tmp_path):
     word = render_all_docx(report, {}, tmp_path, str(profile))["same-view"]
     sheet = render_ledger(report, parts["render"], tmp_path / "formal.xlsx")
     _verify_formal_tables(word, sheet, 4, expected, interleaved=True)
+
+
+def test_real_single_portable_aggregate_opens_and_releases_a_complete_view():
+    import os
+    from urllib.parse import urlsplit
+    from uuid import uuid4
+
+    from elasticsearch import Elasticsearch, helpers
+
+    url = os.environ.get("DAT_TEST_ES_URL")
+    if not url:
+        pytest.skip("set DAT_TEST_ES_URL for isolated live Elasticsearch")
+    assert urlsplit(url).hostname == "127.0.0.1", "the snapshot proof only uses an isolated loopback cluster"
+    index = f"dat-test-single-snapshot-{uuid4().hex}"
+    fields = {"region": "keyword"}
+    measure = {"id": "facts", "module": "aggregate",
+               "dimensions": [{"key": "region", "field": "region"}],
+               "measures": [{"key": "n", "op": "count", "unit": "条"}]}
+    context = {"es_index": index, "data_profile": {"field_types": fields}, "query": {"match_all": {}}}
+    with Elasticsearch(url) as es:
+        es.indices.create(index=index, settings={"number_of_shards": 2, "number_of_replicas": 0},
+                          mappings={"properties": {"region": {"type": "keyword"}}})
+        try:
+            helpers.bulk(es, ({"_index": index, "_source": {"region": region}} for region in ["北", "北", "南"]),
+                         refresh=True)
+            result = execute_metrics(es, ("facts",), [measure], context)["facts"]
+            assert result["total"] == 3
+            assert {row["region"]: row["n"] for row in result["items"]} == {"北": 2, "南": 1}
+            stats = es.indices.stats(index=index, metric="search")["indices"][index]["total"]["search"]
+            assert stats["open_contexts"] == 0
+            print("single portable aggregate", es.info()["version"]["number"], "confirmed 2+1=3 and zero contexts")
+        finally:
+            es.indices.delete(index=index)
 
 
 @pytest.mark.parametrize("interleaved", [False, True], ids=["scan-first", "aggregate-scan-aggregate"])
