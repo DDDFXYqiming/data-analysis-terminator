@@ -18,9 +18,11 @@ from terminator.data.source import engine_of
 FIELD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}\Z", re.ASCII)
 INDEX = re.compile(r"[a-z0-9][a-z0-9_.-]{0,254}\Z", re.ASCII)
 MAX_CELLS = 500_000
+HARD_MAX_CELLS = 1_000_000
 MAX_BYTES = 32 * 1024**2
 MAX_DISK = 64 * 1024**2
-_LIMIT = "明细超出此轮行列或存储预算；未发布部分明细。请缩小统计范围"
+_DISK_LIMIT = "明细临时盘余量不足或达到存储上限；未发布部分明细。请缩小明细范围"
+_BYTES_LIMIT = "明细原始内容达到大小上限；未发布部分明细。请缩小明细范围"
 
 
 def fields(params):
@@ -33,7 +35,12 @@ def fields(params):
     return tuple(names)
 
 
-def policy(context, metric, names, *, es=None):
+def cell_budget(grant):
+    limit = grant.get("max_cells", MAX_CELLS)
+    return limit if type(limit) is int and 1 <= limit <= HARD_MAX_CELLS else None
+
+
+def policy(context, metric, names, *, es=None, numeric_field=None):
     from terminator.api.table_details import read_table_policy
 
     pd = context.get("data_profile") or {}
@@ -43,7 +50,7 @@ def policy(context, metric, names, *, es=None):
         return None
     directory = Path(directory).absolute()
     grant = read_table_policy(directory, metric)
-    if not grant or not isinstance(grant.get("fields"), dict):
+    if not grant or not isinstance(grant.get("fields"), dict) or cell_budget(grant) is None:
         return None
     if any(not isinstance(grant["fields"].get(name), str) or not grant["fields"][name].strip() for name in names):
         return None
@@ -85,6 +92,14 @@ def policy(context, metric, names, *, es=None):
                 spec = props.get(field) or {}
                 if spec.get("type") in (None, "alias", "object", "nested") or spec.get("script"):
                     return None
+            if numeric_field is not None:
+                from terminator.analysis.portable.elasticsearch import ES_TYPES
+
+                actual = props[numeric_field]
+                kind = pd["field_types"][numeric_field]
+                if (actual.get("type") not in ES_TYPES.get(kind, ()) or actual.get("doc_values") is False
+                        or any(k in actual for k in ("normalizer", "null_value", "script"))):
+                    return None
         except Exception:  # No new privilege or unverified alias as a fallback.
             return None
     return grant
@@ -110,10 +125,11 @@ def value(value):
 
 
 class Spool:
-    def __init__(self, profile):
+    def __init__(self, profile, *, max_cells=None):
         self.temp = self.db = None
         self.count = self.bytes = 0
-        self.limited = False
+        self.max_cells = MAX_CELLS if max_cells is None else max_cells
+        self.limit_reason = ""
         try:
             root = storage(Path(profile)) / "source-detail-scratch"
             if root.resolve() != root:
@@ -128,24 +144,38 @@ class Spool:
             page = self.db.execute("PRAGMA page_size").fetchone()[0]
             allowed = min(MAX_DISK, shutil.disk_usage(root).free - DISK_RESERVE)
             if allowed < 3 * page:
-                self.limited = True
+                self.limit_reason = _DISK_LIMIT
                 return
             self.db.execute(f"PRAGMA max_page_count={allowed // page}")
             self.db.execute("CREATE TABLE rows (ordinal INTEGER PRIMARY KEY, data BLOB NOT NULL)")
         except (OSError, sqlite3.Error):
             self.close()
-            self.limited = True
+            self.limit_reason = _DISK_LIMIT
         except BaseException:
             self.close()
             raise
 
+    @property
+    def limited(self):
+        return bool(self.limit_reason)
+
     def add(self, hits, names, *, keep=None):
+        if not self.limited:
+            try:
+                if shutil.disk_usage(self.temp.name).free <= DISK_RESERVE:
+                    self.limit_reason = _DISK_LIMIT
+            except OSError:
+                self.limit_reason = _DISK_LIMIT
         for hit in hits:
             self.count += 1
             if self.limited or (keep is not None and self.count > keep):
                 continue
-            if self.count * len(names) > MAX_CELLS:
-                self.limited = True
+            if self.count * len(names) > self.max_cells:
+                self.limit_reason = (
+                    f"筛选后的明细超出此指标 {self.max_cells:,} 个单元格预算"
+                    f"（{len(names)} 列，最多 {self.max_cells // len(names):,} 行）；"
+                    "未发布部分明细。请收窄范围、减少列，或由部署管理员评估预算"
+                )
                 continue
             src = hit.get("_source")
             if not isinstance(src, dict):
@@ -154,12 +184,12 @@ class Spool:
                                 separators=(",", ":")).encode()
             self.bytes += len(packed)
             if self.bytes > MAX_BYTES:
-                self.limited = True
+                self.limit_reason = _BYTES_LIMIT
                 continue
             try:
                 self.db.execute("INSERT INTO rows VALUES (?, ?)", (self.count, packed))
             except (OSError, sqlite3.Error):
-                self.limited = True
+                self.limit_reason = _DISK_LIMIT
 
     def read(self, names):
         if self.limited:
