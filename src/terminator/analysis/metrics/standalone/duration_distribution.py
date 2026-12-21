@@ -8,6 +8,8 @@ from terminator.analysis.metrics.standalone.contributions import numeric
 
 EDGES = "duration_distribution_edges"
 UNIT = "duration_distribution_unit"
+ROWS = "duration_distribution_rows"
+SUMMARY = "duration_distribution_summary_rows"
 ROW_COUNTS = ("total_denominator", "valid_denominator")
 SUMMARY_COUNTS = ("total", "valid", "zero", "overdue", "invalid", "missing_time", "invalid_time", "reversed", "status_excluded")
 UNITS = {"hours": (3_600_000_000, "小时"), "minutes": (60_000_000, "分钟")}
@@ -59,6 +61,40 @@ def _pct(count, denominator):
     return round(count / denominator * 100, 6) if count is not None and denominator else None
 
 
+def _bins(spec):
+    _, unit_label = UNITS[spec.unit]
+
+    def label(value):
+        text = format(value, "f")
+        return text.rstrip("0").rstrip(".") if "." in text else text
+
+    bounds = (Decimal(0), *spec.edges)
+    yield "zero", f"0 {unit_label}", None, Decimal(0)
+    for lo, hi in zip(bounds[:-1], bounds[1:], strict=True):
+        yield "interval", f"({label(lo)}, {label(hi)}] {unit_label}", lo, hi
+    yield "overflow", f"> {label(bounds[-1])} {unit_label}", bounds[-1], None
+    yield "invalid", "不计入有效时长", None, None
+
+
+def matches_exact_scan(spec, rows, exact):
+    """Verify the configured partition against the scoped reader's independent total."""
+    if spec is None or not isinstance(rows, list) or len(rows) != len(spec.edges) + 3:
+        return False
+    valid = 0
+    for index, (row, (kind, _label, lower, upper)) in enumerate(zip(rows, _bins(spec), strict=True)):
+        if (not isinstance(row, dict) or type(row.get("bucket_order")) is not int or row["bucket_order"] != index
+                or row.get("kind") != kind or row.get("unit") != spec.unit
+                or "lower_exclusive" not in row or row["lower_exclusive"] != numeric(lower)
+                or "upper_inclusive" not in row or row["upper_inclusive"] != numeric(upper)
+                or type(row.get("count")) is not int or row["count"] < 0
+                or type(row.get("total_denominator")) is not int or row["total_denominator"] != exact):
+            return False
+        if kind != "invalid":
+            valid += row["count"]
+    return (valid + rows[-1]["count"] == exact
+            and all(type(r.get("valid_denominator")) is int and r["valid_denominator"] == valid for r in rows))
+
+
 class Distribution:
     def __init__(self, spec, limit_micros):
         self.spec = spec
@@ -76,10 +112,8 @@ class Distribution:
         self.overdue[index] += elapsed > self.limit_micros
 
     def finish(self):
-        _, unit_label = UNITS[self.spec.unit]
         valid, invalid = sum(self.counts), sum(self.invalid.values())
         total = valid + invalid
-        bounds = (Decimal(0), *self.spec.edges)
         def make_row(order, kind, label, lower, upper, count, overdue):
             return {
                 "bucket_order": order, "kind": kind, "bucket": label, "unit": self.spec.unit,
@@ -88,20 +122,14 @@ class Distribution:
                 "all_pct": _pct(count, total), "valid_pct": _pct(count, valid) if kind != "invalid" else None,
             }
 
-        def label(value):
-            text = format(value, "f")
-            return text.rstrip("0").rstrip(".") if "." in text else text
-
-        bins = [("zero", f"0 {unit_label}", None, Decimal(0))]
-        bins += [("interval", f"({label(lo)}, {label(hi)}] {unit_label}", lo, hi)
-                 for lo, hi in zip(bounds[:-1], bounds[1:], strict=True)]
-        bins.append(("overflow", f"> {label(bounds[-1])} {unit_label}", bounds[-1], None))
-        rows = [make_row(i, kind, title, lo, hi, self.counts[i] if valid else None, self.overdue[i] if valid else None)
-                for i, (kind, title, lo, hi) in enumerate(bins)]
-        rows.append(make_row(len(rows), "invalid", "不计入有效时长", None, None, invalid if total else None, None))
+        rows = [
+            make_row(i, kind, title, lo, hi, invalid if kind == "invalid" else self.counts[i],
+                     self.overdue[i] if kind != "invalid" and valid else None)
+            for i, (kind, title, lo, hi) in enumerate(_bins(self.spec))
+        ]
         return {
-            "duration_distribution_rows": rows,
-            "duration_distribution_summary_rows": [{
+            ROWS: rows,
+            SUMMARY: [{
                 "status": "complete" if valid else "no_valid" if total else "empty",
                 "status_label": "完整" if valid else "无有效时长" if total else "授权范围没有记录",
                 "total": total, "valid": valid, "zero": self.counts[0] if valid else None,

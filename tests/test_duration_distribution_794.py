@@ -68,11 +68,11 @@ def test_empty_no_valid_and_exclusive_reasons():
     assert summary["status"] == "no_valid"
     assert [summary[k] for k in ("total", "valid", "zero", "overdue", "invalid")] == [6, 0, None, None, 6]
     assert [summary[k] for k in ("status_excluded", "missing_time", "invalid_time", "reversed")] == [2, 1, 2, 1]
-    assert all(r["count"] is r["all_pct"] is r["valid_pct"] is None for r in no_valid[ROWS][:-1])
+    assert all(r["count"] == r["all_pct"] == 0 and r["valid_pct"] is None for r in no_valid[ROWS][:-1])
     assert no_valid[ROWS][-1]["count"] == 6 and no_valid[ROWS][-1]["all_pct"] == 100
     empty = local([])
     assert empty[SUMMARY][0]["status"] == "empty"
-    assert all(r["count"] is r["all_pct"] is r["valid_pct"] is None for r in empty[ROWS])
+    assert all(r["count"] == 0 and r["all_pct"] is r["valid_pct"] is None for r in empty[ROWS])
 
 
 @pytest.mark.parametrize("changes", [

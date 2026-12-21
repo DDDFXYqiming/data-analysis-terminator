@@ -12,7 +12,7 @@ from openpyxl.styles import PatternFill
 from openpyxl.utils.cell import get_column_letter, quote_sheetname
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, TypeAdapter
 
-from terminator.analysis.metrics.result_contract import composition_coverage, describe
+from terminator.analysis.metrics.result_contract import EXACT_DURATION_ROWSETS, composition_coverage, describe
 from terminator.render.ledger_rows import write_excel_row
 from terminator.render.table_rows import table_cell
 
@@ -306,7 +306,9 @@ def _trusted(parts_info):
     if parts_info is None:
         return False
     audit, data = parts_info.audit, parts_info.data
+    scoped_partition = audit.source in EXACT_DURATION_ROWSETS
     return (audit.source == str(parts_info.block.get("rows") or "").strip()
+            and (not scoped_partition or audit.available == audit.returned)
             and audit.remaining == 0 and composition_coverage(data, audit.source) == "complete"
             and not data.get("mock") and not data.get("sample")
             and "结果集中的非数据行未写入" not in audit.notes)
@@ -334,6 +336,15 @@ def _actual_formula(parts_info, term, row, metadata):
         return None, "未找到正式数据区，未核对实际合计"
     parts, block = parts_info.parts, parts_info.block
     if not _trusted(parts_info):
+        audit, data = parts_info.audit, parts_info.data
+        if audit.source in EXACT_DURATION_ROWSETS:
+            coverage = composition_coverage(data, audit.source)
+            if coverage == "unavailable":
+                return None, "上游不可用或未获授权，未核对实际合计"
+            if coverage == "limited" or audit.remaining or data.get("sample") or data.get("mock"):
+                return None, "上游不完整、使用样本或台账只导出部分数据，未核对实际合计"
+            if coverage == "complete" and audit.filter_used and audit.available != audit.returned:
+                return None, "台账筛选排除部分原范围分组或档位，未核对实际合计"
         return None, "上游未知、取数不完整或导出截取，未核对实际合计"
     if len(parts) > MAX_PARTS:
         return None, "续表超过勾稽公式容量，未核对实际合计"

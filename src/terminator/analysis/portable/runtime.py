@@ -111,12 +111,12 @@ def record_scope(module, definition, context: dict) -> Query:
     return primary_query(context, all_periods=definition.params.get("scope") == "all")
 
 
-def record_pages(scope, context, fields):
+def record_pages(scope, context, fields, *, exact_total=False):
     engine = engine_of(context["data_profile"])
     if engine == "duckdb":
         from terminator.analysis.portable.duckdb import record_pages as pages
 
-        return pages(scope, context["snapshot"], fields)
+        return pages(scope, context["snapshot"], fields, exact_total=exact_total)
     raise ValueError(f"引擎 {engine} 不支持明细读取")
 
 
