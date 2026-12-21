@@ -157,7 +157,7 @@ def measure(action, share, scratch):
         changes.enter_context(patch.object(duplicate_exact.ExactRows, "add_page", add))
         changes.enter_context(patch.object(duplicate_exact.ExactRows, "finish", finish))
         if not share:
-            changes.enter_context(patch.object(execution, "_scan_groups", lambda _: {}))
+            changes.enter_context(patch.object(execution, "_scan_groups", lambda _, **_options: {}))
         wall, cpu = time.perf_counter(), time.process_time()
         result = action()
         stats["elapsed_s"] = round(time.perf_counter() - wall, 4)

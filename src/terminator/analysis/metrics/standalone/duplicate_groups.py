@@ -250,10 +250,15 @@ class Module:
 
     def normalize_pages(self, definition: MetricDefinition, pages, context: dict[str, Any]) -> dict[str, Any]:
         collector = self.record_collector(definition, context)
+        measure = context.get("_scan_measure")
         with collector:
+            if measure is None:
+                for page in pages:
+                    collector.consume(page)
+                return collector.finish()
             for page in pages:
-                collector.consume(page)
-            return collector.finish()
+                measure("consume", collector.consume, page)
+            return measure("finish", collector.finish)
 
     def record_collector(self, definition: MetricDefinition, context: dict[str, Any]) -> RecordCollector:
         params = definition.params
@@ -262,7 +267,7 @@ class Module:
             return diagnostic_collector(definition, fields)
         mode = intake.Rules.parse({**params, "inputs": definition.inputs}, context.get("data_profile") or {})
         if mode is not None:
-            audit = intake.Audit(mode, profile=context.get("profile_path"))
+            audit = intake.Audit(mode, profile=context.get("profile_path"), max_rows=context.get("_intake_scan_rows"))
             return RecordCollector(audit.consume, lambda: audit.finish(definition.id), audit.close)
         content_field = str(params.get("content_field", "content"))
         grid_field = str(params.get("grid_field", "entity_id"))
@@ -284,7 +289,7 @@ class Module:
             if policy.attribution or joint_enabled:
                 raise ValueError("仅相似不会计算旧精确统计或归因；请使用独立的指标")
             review = Review(rules, context.get("snapshot"), min_chars, profile=context.get("profile_path"),
-                            checkpoint=context.get("_scan_checkpoint"))
+                            checkpoint=context.get("_scan_checkpoint"), limits=context.get("_review_spill_limits"))
 
             def consume_only(page):
                 for hit in page:
@@ -327,7 +332,8 @@ class Module:
                 raise ValueError("逐记录归因须配置互不相同的正文、脱敏分类、区域网格、记录号、创建时间和账期字段")
         try:
             review = Review(rules, context.get("snapshot"), min_chars, profile=context.get("profile_path"),
-                            checkpoint=context.get("_scan_checkpoint") if rules.spill else None) if rules else None
+                            checkpoint=context.get("_scan_checkpoint") if rules.spill else None,
+                            limits=context.get("_review_spill_limits")) if rules else None
         except BaseException:
             exact.close()
             raise
@@ -345,12 +351,14 @@ class Module:
                 if review:
                     review.add(hit, src)
                 raw = as_text(src.get(content_field))
-                content = "".join(raw.split())
+                # Joint mode is explicitly combined raw equality. It publishes
+                # no legacy normalized sample or positional/day evidence.
+                content = "" if joint is not None else "".join(raw.split())
                 grid = as_text(src.get(grid_field))
                 province = as_text(src.get(province_field))
                 if policy.raw and not province.strip():
                     province = ""
-                day = as_text(src.get(time_field))[:10]
+                day = "" if joint is not None else as_text(src.get(time_field))[:10]
                 month = calendar_month(src.get(month_field)) if policy.window == "per_month" else ""
                 order = as_text(src.get(record_field))
                 if policy.raw and not order.strip():
@@ -360,7 +368,7 @@ class Module:
                 fallback_object = obj in fallback_objects
                 if review:
                     obj = ""
-                if theme:
+                if theme and joint is None:
                     theme_totals[theme] += 1
                     if province:
                         theme_provinces[theme][province] += 1
@@ -372,7 +380,7 @@ class Module:
                 else:
                     if policy.raw:
                         province_eligible[province] += 1
-                    created = timestamp(src.get(time_field)) if policy.raw else ""
+                    created = timestamp(src.get(time_field)) if policy.raw and joint is None else ""
                     actual_period = calendar_month(src.get(month_field)) if policy.attribution else ""
                     batch.append((*key, total, province, day, order, created, theme, obj, fallback_object, actual_period))
                 # Similar and semantic candidates remain separate from exact counts.
@@ -390,7 +398,7 @@ class Module:
                     elif len(bucket) < bucket_cap:
                         bucket.append([content, province, order, obj])
                         kept += 1
-                if not review and (not policy.attribution or obj.strip()) and permitted and theme and theme not in fallback_labels and obj not in fallback_objects:
+                if joint is None and not review and (not policy.attribution or obj.strip()) and permitted and theme and theme not in fallback_labels and obj not in fallback_objects:
                     skey = (*window_key, grid, theme, obj)
                     bucket = semantic.get(skey)
                     if bucket is None:

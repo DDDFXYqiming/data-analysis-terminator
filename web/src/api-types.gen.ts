@@ -6478,6 +6478,10 @@ export interface components {
             reason: "verified" | "not_verified" | "dependency" | "model" | "incomplete" | "raw_sample" | "unavailable" | "coverage_unknown" | "snapshot_recompute" | "snapshot_verified";
             /** Estimatedrows */
             estimatedRows?: number;
+            /** Scanround */
+            scanRound?: number;
+            /** Scanrounds */
+            scanRounds?: number;
             /** Snapshotnote */
             snapshotNote?: string;
         };

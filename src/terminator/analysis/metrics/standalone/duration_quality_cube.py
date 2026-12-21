@@ -134,23 +134,27 @@ class Tally:
         self.score_sum = Decimal(0)
         self.micros = 0
 
-    def add(self, flags, score, completed, state, elapsed, limit):
+    def add(self, flags, score, completed, state, elapsed, limit, weight=1):
         c = self.counts
-        c["count"] += 1
-        c.update(flags)
+        c["count"] += weight
+        if weight == 1:
+            c.update(flags)
+        else:
+            for flag in flags:
+                c[flag] += weight
         if score is not None:
             c["valid_score"] += 1
             self.score_sum += score[0]
             c["low_score"] += score[1]
-        c["completed"] += completed is True
-        c["time_reversed"] += state == "reversed"
-        c["time_equal"] += elapsed == 0
-        c["time_missing"] += state.endswith("_missing")
-        c["time_invalid"] += state.endswith("_invalid")
+        c["completed"] += weight if completed is True else 0
+        c["time_reversed"] += weight if state == "reversed" else 0
+        c["time_equal"] += weight if elapsed == 0 else 0
+        c["time_missing"] += weight if state.endswith("_missing") else 0
+        c["time_invalid"] += weight if state.endswith("_invalid") else 0
         if completed is not False and elapsed is not None and elapsed >= 0:
-            c["valid_duration"] += 1
-            c["overdue"] += elapsed > limit
-            self.micros += elapsed
+            c["valid_duration"] += weight
+            c["overdue"] += weight if elapsed > limit else 0
+            self.micros += elapsed * weight
 
     def dump(self, rules, has_status):
         c = self.counts
@@ -170,6 +174,10 @@ class Tally:
         }
 
 
+class SharedQualityLimit(RuntimeError):
+    """Allow the executor to use ordinary bounded collectors on the same source view."""
+
+
 class Cube:
     def __init__(self, rules, has_status, limit):
         self.rules, self.has_status, self.limit = rules, has_status, limit
@@ -186,9 +194,7 @@ class Cube:
             if len(self.groups) >= MAX_GROUPS:
                 raise ValueError("质量分组过多，请缩小范围；未返回截断结果")
             self.groups[key] = Tally()
-        flags = [metric for metric, (field, accepted) in rules.flags.items() if label(fields(field)) in accepted]
-        score = decimal(fields(rules.score)) if rules.score else None
-        score = ((score, score <= rules.low_max) if score is not None and rules.score_min <= score <= rules.score_max else None)
+        flags, score = self.measurement(fields, label)
         for tally in (self.total, self.groups[key]):
             tally.add(flags, score, completed, state, elapsed, self.limit)
         if rules.low_mode and score is not None and score[1] and len(self.low_rows) < rules.low_limit:
@@ -207,6 +213,22 @@ class Cube:
                 value = fields(field)
                 if value is None or isinstance(value, str) and not value.strip():
                     stat[1][field] += 1
+
+    def measurement(self, fields, label):
+        rules = self.rules
+        flags = tuple(metric for metric, (field, accepted) in rules.flags.items() if label(fields(field)) in accepted)
+        score = decimal(fields(rules.score)) if rules.score else None
+        return flags, ((score, score <= rules.low_max)
+                       if score is not None and rules.score_min <= score <= rules.score_max else None)
+
+    def add_shared(self, key, flags, score, completed, state, elapsed, weight, remaining):
+        tally = self.groups.get(key)
+        if tally is None:
+            if remaining[0] == 0:
+                raise SharedQualityLimit("共享质量分组达到内存预算")
+            remaining[0] -= 1
+            tally = self.groups[key] = Tally()
+        tally.add(flags, score, completed, state, elapsed, self.limit, weight)
 
     def finish(self):
         columns = AXIS_FIELDS[:len(self.rules.axes)]

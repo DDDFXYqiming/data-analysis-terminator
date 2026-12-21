@@ -108,6 +108,12 @@ def _intake_reader(req):
     return enabled(req.definition.params)
 
 
+def _intake_settings(context):
+    from terminator.config.settings import get_settings
+
+    return context.get("_metric_settings") or get_settings()
+
+
 def _legacy_intake_selector(index):
     # Standalone, deployment-configured native scans already accepted local
     # index selectors. This is not a fallback from a failed PIT or an alias probe.
@@ -124,9 +130,21 @@ def _legacy_intake_selector(index):
 # Other collectors must opt in after their source and lifecycle are audited.
 _SHARED_SCAN_MODULES = frozenset(("elapsed_duration_audit", "duplicate_groups"))
 _MAX_SCAN_CONSUMERS = 4
+_MAX_DURATION_SUBSCRIBERS = 16
+_MAX_DURATION_PROJECTION = 32
 
 
-def _scan_groups(requests):
+def _duration_family(jobs):
+    if len(jobs) < 2:
+        return False
+    key = getattr(jobs[0].module, "duration_family_key", None)
+    if key is None or len({f for item in jobs for f in item.body["_source"]}) > _MAX_DURATION_PROJECTION:
+        return False
+    first = key(jobs[0].definition, jobs[0].context)
+    return first is not None and all(key(item.definition, item.context) == first for item in jobs[1:])
+
+
+def _scan_groups(requests, *, allow_duration_family=False):
     candidates = {}
     for req in requests:
         if (not req.scroll or not req.body or req.definition.inputs
@@ -154,48 +172,84 @@ def _scan_groups(requests):
             continue
     groups = {}
     for items in candidates.values():
-        for i in range(0, len(items), _MAX_SCAN_CONSUMERS):
-            group = tuple(items[i:i + _MAX_SCAN_CONSUMERS])
+        families = {}
+        if allow_duration_family:
+            for req in items:
+                key = getattr(req.module, "duration_family_key", None)
+                if key and (signature := key(req.definition, req.context)) is not None:
+                    families.setdefault(signature, []).append(req)
+        admitted = set()
+        for requests in families.values():
+            if len(requests) < len(items) and len(requests) <= _MAX_SCAN_CONSUMERS:
+                # A small cohort already shares the original scan with
+                # other compatible collectors. Do not create an extra read.
+                continue
+            for i in range(0, len(requests), _MAX_DURATION_SUBSCRIBERS):
+                group = tuple(requests[i:i + _MAX_DURATION_SUBSCRIBERS])
+                if _duration_family(group):
+                    groups[group[0].definition.id] = group
+                    admitted.update(item.definition.id for item in group)
+        rest = [item for item in items if item.definition.id not in admitted]
+        for i in range(0, len(rest), _MAX_SCAN_CONSUMERS):
+            group = tuple(rest[i:i + _MAX_SCAN_CONSUMERS])
             if len(group) > 1:
                 groups[group[0].definition.id] = group
     return groups
 
 
-def _consume_shared_scan(page, consumers):
+def _planned_rounds(requests, groups):
+    followers = {item.definition.id: leader for leader, group in groups.items() for item in group[1:]}
+    rounds = {req.definition.id: i for i, req in enumerate(
+        (req for req in requests if req.scroll and req.definition.id not in followers), start=1)}
+    return rounds, followers
+
+
+def _consume_shared_scan(page, consumers, phases=None, labels=()):
     projections = {}
     prepared = {}
-    for collector, fields, key in consumers:
+    for i, (collector, fields, key) in enumerate(consumers):
         if fields not in projections:
+            started = monotonic()
             projections[fields] = [
                 {**hit, "_source": {k: v for k, v in (hit.get("_source") or {}).items() if k in fields}}
                 for hit in page
             ]
+            if phases is not None:
+                phases["projection"] += monotonic() - started
         hits = projections[fields]
         hook = getattr(collector, "shared_page", None)
+        if hook is not None and key is not None and key not in prepared:
+            started = monotonic()
+            prepared[key] = hook.prepare(hits)
+            if phases is not None:
+                phases["shared_prepare"] += monotonic() - started
+        started = monotonic()
         if hook is None or key is None:
             collector.consume(hits)
         else:
-            if key not in prepared:
-                prepared[key] = hook.prepare(hits)
             hook.consume(hits, prepared[key])
+        if phases is not None:
+            phases["consume:" + labels[i]] += monotonic() - started
 
 
 def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_total, *, partners=(),
-                       snapshot=None, collector_stack=None, legacy_intake_scroll=False):
+                       snapshot=None, collector_stack=None, legacy_intake_scroll=False,
+                       allow_duration_family=True, scan_round=""):
     """Read once, preserve each original projection, publish at the requested positions."""
     jobs = (req, *partners)
     mid = " + ".join(job.definition.id for job in jobs)
     fields = list(dict.fromkeys(field for job in jobs for field in job.body["_source"])) if partners else None
     scan_body = {**req.body, "_source": fields} if partners else req.body
     page_budget = None
-    if legacy_intake_scroll:
-        scan_body = {**scan_body, "size": min(scan_body["size"], 256)}
-    elif _intake_reader(req):
-        from terminator.config.settings import get_settings
-
-        settings = req.context.get("_metric_settings") or get_settings()
-        page_budget = PageBudget(min(scan_body["size"], settings.es_intake_page_rows),
-                                 settings.es_intake_page_bytes, settings.es_intake_row_bytes)
+    intake_scan_rows = None
+    if _intake_reader(req):
+        settings = _intake_settings(req.context)
+        intake_scan_rows = settings.es_intake_scan_rows
+        if legacy_intake_scroll:
+            scan_body = {**scan_body, "size": min(scan_body["size"], 256)}
+        else:
+            page_budget = PageBudget(min(scan_body["size"], settings.es_intake_page_rows),
+                                     settings.es_intake_page_bytes, settings.es_intake_row_bytes)
     started = monotonic()
     last_update = started
     wait = 0.0
@@ -209,15 +263,29 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
 
     spill = [job for job in jobs if job.definition.module == "duplicate_groups"
              and job.definition.params.get(SPILL) is True and similar_enabled(job.definition.params)]
-    limits = [(job.definition.id, deployment_limits(job.definition.params)) for job in spill]
+    limits = [(job.definition.id, job.context.get("_review_spill_limits") or deployment_limits(job.definition.params))
+              for job in spill]
     local_exact = req.record_scope is not None and (bool(spill) or any(has_distribution(job) for job in jobs))
     requires_exact = local_exact or req.record_scope is None and any(
         getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition)
         for job in jobs
     )
     complete = exhausted = False
+    from collections import defaultdict
 
-    def report(state, *, force=False):
+    phases = defaultdict(float)
+    reducing = None
+    family = allow_duration_family and (snapshot is not None or req.record_scope is not None) and _duration_family(jobs)
+    labels = [job.definition.id for job in jobs]
+
+    def measure_next(pages):
+        before = monotonic()
+        try:
+            return next(pages, None)
+        finally:
+            phases["page_fetch_elapsed"] += monotonic() - before
+
+    def report(state, *, force=False, active=None):
         nonlocal last_update
         if on_progress is None:
             return
@@ -226,8 +294,10 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             return
         last_update = now
         count = f"{scanned:,}/{exact:,}" if exact else f"{scanned:,}"
-        emit(on_progress, "metrics", position, metric_total,
-             f"{mid}：{state} · 已扫描 {count} 条明细 · 本地已处理 {processed:,} 条")
+        current, at = (mid, position) if active is None else active
+        prefix = scan_round if active is None else ""
+        emit(on_progress, "metrics", at, metric_total,
+             f"{prefix}{current}：{state} · 已扫描 {count} 条明细 · 本地已处理 {processed:,} 条")
 
     def read_hits(pages, pool=None):
         nonlocal wait, exact, pages_seen, scanned, processed, exhausted, nonempty_pages
@@ -235,7 +305,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
         while True:
             before = monotonic()
             try:
-                page = next(pages, None) if pending_page is None else pending_page.result()
+                page = measure_next(pages) if pending_page is None else pending_page.result()
                 pending_page = None
             finally:
                 wait += monotonic() - before
@@ -250,6 +320,9 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
                 if requires_exact and exact is None:
                     raise IncompleteSearch("数据源未确认准确明细总数，不能生成全量指标结果")
                 if exact is not None:
+                    if intake_scan_rows is not None and exact > intake_scan_rows:
+                        raise ValueError(f"入库核对需要完整读取 {exact:,} 行，超过本部署扫描预算 "
+                                         f"{intake_scan_rows:,} 行；未返回部分结果")
                     for metric_id, limit in limits:
                         try:
                             limit.check_scan(exact, trusted=True)
@@ -262,7 +335,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
                 nonempty_pages += 1
                 report("正在处理当前页", force=pages_seen == 1)
                 if pool is not None and exact is not None and scanned < exact:
-                    pending_page = pool.submit(next, pages, None)
+                    pending_page = pool.submit(measure_next, pages)
                 yield rows
                 processed += len(rows)
                 if exact is None or scanned < exact:
@@ -282,10 +355,39 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             source = scroll_pages(es, index, scan_body)
         with closing(source) as pages:
             def checkpoint():
-                report("正在归并结果")
+                report("正在归并结果" if reducing is None else f"正在归并 {reducing[0]}",
+                       active=reducing)
 
-            context = {**req.context, "metric_inputs": inputs, "_scan_checkpoint": checkpoint}
-            if not partners:
+            def measure_single(kind, callback, *args):
+                nonlocal reducing
+                if kind == "finish":
+                    reducing = (req.definition.id, position)
+                before = monotonic()
+                try:
+                    if reducing is not None:
+                        report(f"正在归并 {reducing[0]}", force=True, active=reducing)
+                    return callback(*args)
+                finally:
+                    reducing = None
+                    phases[f"{kind}:{req.definition.id}"] += monotonic() - before
+
+            context = {**req.context, "metric_inputs": inputs, "_scan_checkpoint": checkpoint,
+                       "_scan_measure": measure_single, "_intake_scan_rows": intake_scan_rows}
+            if family:
+                consume_family, finish_family = req.module.record_family([job.definition for job in jobs], context, fields)
+                selected = frozenset(fields)
+                with (ThreadPoolExecutor(max_workers=1) if req.record_scope is None else nullcontext()) as pool:
+                    for page in read_hits(pages, pool):
+                        before = monotonic()
+                        # Give the fused consumer only the union already
+                        # authorized for this family, never metadata or other fields.
+                        rows = [{"_source": {k: v for k, v in (hit.get("_source") or {}).items() if k in selected}}
+                                for hit in page]
+                        phases["projection"] += monotonic() - before
+                        before = monotonic()
+                        consume_family(rows)
+                        phases["consume:duration_family"] += monotonic() - before
+            elif not partners:
                 result = req.module.normalize_pages(req.definition, read_hits(pages), context)
             else:
                 def register(job, context):
@@ -301,6 +403,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
 
                 collectors = [register(job, context if job is req else {
                     **job.context, "metric_inputs": {}, "_scan_checkpoint": checkpoint,
+                    "_intake_scan_rows": intake_scan_rows,
                 }) for job in jobs]
                 keys = [collector.shared_page.key if getattr(collector, "shared_page", None) else None
                         for collector in collectors]
@@ -311,7 +414,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
                 with (ThreadPoolExecutor(max_workers=1) if req.record_scope is None and page_budget is None
                       else nullcontext()) as pool:
                     for page in read_hits(pages, pool):
-                        _consume_shared_scan(page, consumers)
+                        _consume_shared_scan(page, consumers, phases, labels)
         if not exhausted or (requires_exact and (exact is None or scanned != exact)):
             raise IncompleteSearch("指标未读取全部分页，未使用不完整结果")
         complete = True
@@ -324,9 +427,26 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
                 return mark_native_exact(job.definition, output, exact)
             return output
 
+        def finish(job, callback, at=position):
+            nonlocal reducing
+            reducing = (job.definition.id, at)
+            before = monotonic()
+            try:
+                if job is req:
+                    report(f"正在归并 {job.definition.id}", force=True, active=reducing)
+                return mark(job, callback())
+            finally:
+                reducing = None
+                logger.info("Metric finish %s elapsed=%.3fs", job.definition.id, monotonic() - before)
+
+        if family:
+            return finish(req, lambda: finish_family(req.definition.id)), {
+                job.definition.id: (lambda at=position, job=job: finish(job, lambda: finish_family(job.definition.id), at))
+                for job in partners
+            }
         if partners:
-            return mark(req, collectors[0].finish()), {
-                job.definition.id: (lambda job=job, collector=collector: mark(job, collector.finish()))
+            return finish(req, collectors[0].finish), {
+                job.definition.id: (lambda at=position, job=job, collector=collector: finish(job, collector.finish, at))
                 for job, collector in zip(partners, collectors[1:], strict=True)
             }
         return mark(req, result)
@@ -338,6 +458,8 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             mid, "finished" if complete else "incomplete", pages_seen, scanned, processed,
             exact if exact is not None else "unknown", wait, max(0, monotonic() - started - wait), len(jobs), nonempty_pages,
         )
+        logger.info("Record scan phases %s %s", mid,
+                    json.dumps({k: round(v, 4) for k, v in phases.items()}, separators=(",", ":")))
         if page_budget is not None:
             logger.info("Intake pages %s peak_admitted_bytes=%d resize_retries=%d max_rows=%d",
                         mid, page_budget.peak_bytes, page_budget.retries, page_budget.max_rows)
@@ -408,6 +530,9 @@ def _reuse_blocker(value: Any) -> str | None:
         state in ("unavailable", "denied") for state in states
     ):
         return "unavailable"
+    similarity = value.get("similar_review")
+    if isinstance(similarity, dict) and similarity.get("status") not in ("ok", "empty"):
+        return "incomplete"
     if ("_error" in value or value.get("mock") or value.get("sample")
             or value.get("complete") is False or value.get("approximate") is True
             or any(value.get(key) for key in ("truncated", "truncatedRowSets", "rows_omitted", "errors"))
@@ -439,6 +564,29 @@ def _mixed_es(requests, context):
             and any(req.scroll for req in requests))
 
 
+def _audited_text_reader(req):
+    if not req.scroll or req.definition.module != "duplicate_groups":
+        return False
+    from .standalone import duplicate_exact, same_record_signals, similar_review
+
+    params = req.definition.params
+    # Joint review publishes only its deterministic public count tables. The
+    # adjacent summary has no position/record evidence and uses sorted partitions.
+    return (params.get(duplicate_exact.DIAGNOSTICS) is True
+            or params.get(same_record_signals.DUPLICATE_MODE) is True
+            or (params.get(similar_review.ONLY) is True and params.get(similar_review.SPILL) is True
+                and params.get(similar_review.SUMMARY) is True and params.get(similar_review.MODE) is not True
+                and params.get(similar_review.METHOD) == similar_review.ADJACENT))
+
+
+def _mixed_similarity_limits(requests):
+    from .standalone.similar_review import SPILL, deployment_limits, enabled
+
+    return {req.definition.id: deployment_limits(req.definition.params) for req in requests
+            if req.scroll and req.definition.module == "duplicate_groups"
+            and req.definition.params.get(SPILL) is True and enabled(req.definition.params)}
+
+
 def _mixed_receipt_plan(requests, context):
     # Audit each source shape before opting it in. Other native modules can
     # read metadata, auxiliary sources, or opaque DSL outside this proof.
@@ -447,7 +595,7 @@ def _mixed_receipt_plan(requests, context):
     approved = all(
         (req.definition.module == "aggregate" and req.analysis is not None)
         or (req.definition.module == "elapsed_duration_audit" and req.scroll)
-        or _intake_reader(req)
+        or _intake_reader(req) or _audited_text_reader(req)
         or (req.definition.module in ("row_formula", "result_key_join", "result_projection")
             and req.body is None and req.analysis is None and bool(req.definition.inputs))
         for req in requests
@@ -458,8 +606,16 @@ def _mixed_receipt_plan(requests, context):
     from dataclasses import asdict
     from terminator.data.revisions import digest
 
-    return digest([(req.definition.id, req.definition.inputs, req.body,
-                    asdict(req.analysis) if req.analysis is not None else None) for req in requests])
+    plan = [(req.definition.id, req.definition.inputs, req.body,
+             asdict(req.analysis) if req.analysis is not None else None) for req in requests]
+    # Deployment capacity belongs to this sealed plan, not to the profile.
+    budget = {}
+    if any(_intake_reader(req) for req in requests):
+        budget["intakeScanRows"] = _intake_settings(context).es_intake_scan_rows
+    similarity = _mixed_similarity_limits(requests)
+    if similarity:
+        budget["similarity"] = {mid: asdict(limit) for mid, limit in similarity.items()}
+    return digest({"metrics": plan, **budget} if budget else plan), similarity
 
 
 def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
@@ -491,8 +647,22 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
         # each separate result happens to have a matching legacy key.
         cached = {}
         if receipt is not None and (plan := _mixed_receipt_plan(requests, metric_context)):
+            seal, similarity = plan
+            if similarity:
+                scan_requests = tuple(requests)
+                for req in scan_requests:
+                    if req.definition.id in similarity:
+                        req.context["_review_spill_limits"] = similarity[req.definition.id]
+
+                def same_similarity_capacity():
+                    try:
+                        return _mixed_similarity_limits(scan_requests) == similarity
+                    except ValueError:
+                        return False
+
+                receipt.require_runtime(same_similarity_capacity)
             metric_context["_active_mixed_receipt"] = receipt
-            whole = receipt.load(plan)
+            whole = receipt.load(seal)
             snapshot_note = receipt.note
         elif receipt is None:
             snapshot_note = "当前没有可核实的同源完整快照回执"
@@ -540,7 +710,15 @@ def _prepared_requests(es, metric_ids, metrics_config, context, skip_llm):
 def inspect_metric_work(es, metric_ids, metrics_config, context):
     """Preview actual work selection; a bounded ES count never fetches detail rows."""
     requests, _, prepared, _, _, _, work = _prepared_requests(es, metric_ids, metrics_config, context, False)
-    if _mixed_es(requests, prepared) and es is not None:
+    mixed = _mixed_es(requests, prepared)
+    groups = _scan_groups(requests, allow_duration_family=mixed or local(prepared.get("data_profile") or {}))
+    rounds, followers = _planned_rounds(requests, groups)
+    for item in work:
+        if item["work"] == "scan":
+            mid = item["metric"]
+            item["scanRound"] = rounds[followers.get(mid, mid)]
+            item["scanRounds"] = len(rounds)
+    if mixed and es is not None:
         estimated = {}
         for req, item in zip(requests, work, strict=True):
             if item["work"] != "scan":
@@ -575,12 +753,14 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
     batch = [req for req in requests if req.body is not None and not req.standalone]
     index = context.get("es_index", "")
     responses: dict[str, Any] = {}
-    groups = _scan_groups(requests)
+    mixed_es = _mixed_es(requests, metric_context)
+    groups = _scan_groups(requests, allow_duration_family=mixed_es or local(metric_context.get("data_profile") or {}))
+    scan_rounds, _ = _planned_rounds(requests, groups)
+    logger.info("Record scan plan rounds=%d requested_metrics=%d", len(scan_rounds), sum(req.scroll for req in requests))
     if groups:
         logger.info("Shared record scan groups=%d consumers=%d", len(groups), sum(map(len, groups.values())))
     deferred = {}
     snapshot = None
-    mixed_es = _mixed_es(requests, metric_context)
     if mixed_es:
         snapshot = stack.enter_context(PointInTime(es, index))
         scoped = SimpleNamespace(search=snapshot.read, count=snapshot.count,
@@ -682,21 +862,50 @@ def _execute(es, metric_ids, metrics_config, context, stack, skip_llm, on_progre
                 intake = _intake_reader(req)
                 record_snapshot = intake_snapshot if intake else snapshot
                 scroll_selector = intake and legacy_intake_scroll
+                scan_round = (f"第 {scan_rounds[mid]}/{len(scan_rounds)} 计划扫描轮 · "
+                              if mid in scan_rounds else "")
                 if evidence and req.record_scope is None:
                     evidence(mid, req.body, {})
                 if mid in deferred:
-                    results[mid] = deferred.pop(mid)()
+                    emit(on_progress, "metrics", position, total_metrics, f"正在归并 {mid}（已完成明细扫描）")
+                    results[mid] = deferred.pop(mid)(position)
                 elif mid in groups:
-                    results[mid], pending_finishes = _normalize_scanned(
-                        es, index, req, inputs, on_progress, position, total_metrics,
-                        partners=groups[mid][1:], snapshot=record_snapshot, collector_stack=stack,
-                        legacy_intake_scroll=scroll_selector,
-                    )
+                    group = groups[mid]
+                    from .standalone.duration_quality_cube import SharedQualityLimit
+
+                    try:
+                        results[mid], pending_finishes = _normalize_scanned(
+                            es, index, req, inputs, on_progress, position, total_metrics,
+                            partners=group[1:], snapshot=record_snapshot, collector_stack=stack,
+                            legacy_intake_scroll=scroll_selector, scan_round=scan_round,
+                        )
+                    except SharedQualityLimit:
+                        # Only fused scans can raise this and those require
+                        # the same PIT or a pinned local dataset. Existing
+                        # per-consumer cardinality still governs the fallback.
+                        logger.info("Duration family reached group budget; retry within the original snapshot: %s", mid)
+                        pending_finishes = {}
+                        size = _MAX_SCAN_CONSUMERS
+                        batches = (len(group) + size - 1) // size
+                        for batch, start in enumerate(range(0, len(group), size), start=1):
+                            first, *other = group[start:start + size]
+                            retry_round = f"同快照补扫 {batch}/{batches}（共享分组超过预算） · "
+                            answer = _normalize_scanned(
+                                es, index, first, {}, on_progress, position, total_metrics,
+                                partners=other, snapshot=record_snapshot, collector_stack=stack,
+                                allow_duration_family=False, scan_round=retry_round,
+                            )
+                            output, tail = answer if other else (answer, {})
+                            pending_finishes.update(tail)
+                            if first is req:
+                                results[mid] = output
+                            else:
+                                pending_finishes[first.definition.id] = lambda _at, value=output: value
                     deferred.update(pending_finishes)
                 else:
                     results[mid] = _normalize_scanned(
                         es, index, req, inputs, on_progress, position, total_metrics, snapshot=record_snapshot,
-                        legacy_intake_scroll=scroll_selector,
+                        legacy_intake_scroll=scroll_selector, scan_round=scan_round,
                     )
                 continue
             if req.analysis is not None:

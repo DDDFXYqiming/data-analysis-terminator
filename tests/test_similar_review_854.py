@@ -870,3 +870,23 @@ def test_formal_xlsx_distinguishes_unknown_dimension_total_from_zero_rows(tmp_pa
     finally:
         book.close()
     print(f"Formal DuckDB XLSX {job}: partial total blank / returned 0; complete total 2 with detail window 0")
+
+
+def test_banded_adjacent_score_is_strict_and_exact_on_unicode_and_common_ends():
+    rng = Random(1850)
+    thresholds = (Fraction(0), Fraction(1, 3), Fraction(3, 5), Fraction(4, 5),
+                  Fraction(9, 10), Fraction(99, 100), Fraction(1))
+    pairs = [
+        ("ab", "a"), ("aaaaa", "aaaab"), ("a", "👨‍🔧ab"), ("", "é"),
+        ("👩‍🔧" * 43 + "青a" + "图" * 94, "👩‍🔧" * 43 + "青abb" + "图" * 94),
+        ("缓存" * 40 + "é" + "🧪" * 65, "缓存" * 40 + "e\u0301" + "🧪" * 65),
+        ("皮" * 130, "月" * 130), ("青" * 90, "青" * 93),
+    ]
+    for _ in range(150):
+        left = "".join(rng.choices("abc我数🙂é\u0301", k=rng.randint(1, 32)))
+        right = left[:len(left)//2] + "".join(rng.choices("abcd你☀", k=rng.randint(0, 32)))
+        pairs.extend([(left, right), (right, left)])
+    for a, b in pairs:
+        want = distant(a, b)
+        for cutoff in (*thresholds, want):
+            assert similarity._adjacent_above_threshold(a, b, cutoff) == (want if want > cutoff else None)

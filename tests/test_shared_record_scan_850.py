@@ -182,3 +182,38 @@ def test_normal_formal_job_uses_shared_scan_and_downloads_both_files(tmp_path, c
     logs = [r.message for r in caplog.records if r.message.startswith("Metric scan ")]
     assert logs and any("scanned=32" in msg and "consumers=4" in msg for msg in logs)
     print("formal shared-scan Word and XLSX", job, "32")
+
+
+def test_deferred_finish_checkpoint_keeps_current_metric_and_can_cancel(monkeypatch):
+    from itertools import count
+
+    ticks = count(step=2)
+    events, closed = [], []
+    monkeypatch.setattr(execution, "monotonic", lambda: next(ticks))
+
+    def collector(definition, context):
+        def finish():
+            if definition.id == "m2":
+                context["_scan_checkpoint"]()
+                pytest.fail("deferred cancellation must stop the reducer")
+            return {"mid": definition.id}
+        return RecordCollector(lambda page: None, finish, lambda: closed.append(definition.id))
+
+    def pages(body):
+        yield {"hits": {"total": {"value": 1, "relation": "eq"}, "hits": [{"_source": {"start": "same"}}]}}
+
+    def progress(*event):
+        events.append(event)
+        if event[1] == 2 and "正在归并 m2" in event[-1]:
+            raise PreviewCancelled("停止归并第 3 个指标")
+
+    group = tuple(replace(request(f"m{i}", {}, ["start"]), module=SimpleNamespace(record_collector=collector))
+                  for i in range(3))
+    with pytest.raises(PreviewCancelled, match="停止归并第 3 个指标"), ExitStack() as resources:
+        first, late = execution._normalize_scanned(None, "scope", group[0], {}, progress, 0, 4,
+            snapshot=SimpleNamespace(pages=pages), partners=group[1:], collector_stack=resources)
+        assert first == {"mid": "m0"}
+        late["m2"](2)
+    assert events[-1][1:3] == (2, 4)
+    assert "m0 + m1 + m2" not in events[-1][-1]
+    assert closed == ["m2", "m1", "m0"]

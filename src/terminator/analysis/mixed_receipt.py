@@ -8,9 +8,13 @@ class MixedReceipt:
         self.key = key
         self.observe = observe
         self.verify_key = verify_key
+        self._verify_runtime = None
         self.plan = self.source = self.statistics = None
         self.reused = False
         self.note = ""
+
+    def require_runtime(self, verify):
+        self._verify_runtime = verify
 
     def load(self, plan):
         self.plan = plan
@@ -23,7 +27,7 @@ class MixedReceipt:
             return None
         result = self.store.load_mixed(self.key, plan, self.source)
         self.note = ("已有快照回执缺少完整指标或依赖" if result is not None
-                     else "数据版本、授权、范围或口径已变，或旧回执无法核实")
+                     else "数据版本、授权、范围、口径或运行额度已变，或旧回执无法核实")
         return result
 
     def capture(self, results):
@@ -33,11 +37,13 @@ class MixedReceipt:
             self.statistics = deepcopy(results)
 
     def current(self):
-        return self.source and self.verify_key() and self.observe() == self.source
+        return (self.source and self.verify_key()
+                and (self._verify_runtime is None or self._verify_runtime())
+                and self.observe() == self.source)
 
     def check_reuse(self):
         if self.reused and not self.current():
-            raise ValueError("生成期间 ES 来源、授权或统计口径已变化；未发布复用结果，请重新核对运行")
+            raise ValueError("生成期间 ES 来源、授权、统计口径或运行额度已变化；未发布复用结果，请重新核对运行")
 
     def publish(self):
         if self.statistics is not None:

@@ -26,6 +26,7 @@ class Settings(BaseSettings):
     )
     es_password: str | None = Field(default=None, alias="ES_PASSWORD")
     es_verify_certs: bool = Field(default=True, alias="ES_VERIFY_CERTS")
+    es_intake_scan_rows: int = Field(default=4_000_000, ge=1, le=5_000_000, alias="ES_INTAKE_SCAN_ROWS")
     es_intake_page_rows: int = Field(default=4096, ge=1, le=10_000, alias="ES_INTAKE_PAGE_ROWS")
     es_intake_page_bytes: int = Field(default=4 * 1024**2, ge=256 * 1024, le=32 * 1024**2,
                                      alias="ES_INTAKE_PAGE_BYTES")
