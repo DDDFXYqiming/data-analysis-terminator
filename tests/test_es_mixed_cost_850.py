@@ -132,7 +132,7 @@ def test_complete_sealed_group_or_no_reuse_and_preflight_quotes_rows(tmp_path, m
     state.capture(values)
     state.publish()
     reused, work = inspect()
-    assert all((i["work"], i["reason"]) == ("reuse", "snapshot_verified") for i in work)
+    assert all((i["work"], i["reason"]) == ("reuse", "snapshot_verified") and "scanRound" not in i for i in work)
     reused.check_reuse()
     es.seq += 1
     with pytest.raises(ValueError, match="未发布"):
@@ -452,3 +452,69 @@ def test_legacy_selector_never_replaces_mixed_or_connected_pit(mixed, connected)
     with pytest.raises(ValueError, match="未授权读取" if connected else "单个索引"):
         execute_metrics(reader, tuple(m["id"] for m in metrics), metrics, context)
     assert not reader.calls
+
+
+def test_only_complete_audited_public_text_statistics_can_join_mixed_receipt():
+    from types import SimpleNamespace
+    from terminator.analysis.metrics.execution import _audited_text_reader, _reuse_blocker
+    from terminator.analysis.metrics.standalone import duplicate_exact, same_record_signals, similar_review as sim
+
+    def allow(params):
+        return _audited_text_reader(SimpleNamespace(
+            scroll=True, definition=SimpleNamespace(module="duplicate_groups", params=params)))
+
+    assert allow({duplicate_exact.DIAGNOSTICS: True})
+    assert allow({same_record_signals.DUPLICATE_MODE: True})
+    public = {sim.ONLY: True, sim.SPILL: True, sim.SUMMARY: True, sim.METHOD: sim.ADJACENT}
+    assert allow(public)
+    assert not allow({**public, sim.MODE: True})
+    assert not allow({**public, sim.SPILL: False})
+    assert not allow({**public, sim.METHOD: "representative"})
+    assert not allow({})
+    assert _reuse_blocker({"similar_review": {"status": "ok"},
+                           "rowset_coverage": {"rows": "limited"}}) == "incomplete"
+    assert _reuse_blocker({"similar_review": {"status": "partial"}}) == "incomplete"
+    assert _reuse_blocker({"similar_review": {"status": "empty"}}) is None
+
+
+def test_exact_intake_runtime_capacity_rejects_before_consuming_and_changes_receipt(monkeypatch, tmp_path):
+    from terminator.analysis.metrics import execution
+    from terminator.analysis.metrics.standalone import duplicate_intake as intake
+    from terminator.config.schema import MetricDefinition
+    from terminator.config.settings import Settings
+
+    monkeypatch.delenv("ES_INTAKE_SCAN_ROWS", raising=False)
+    assert Settings(_env_file=None).es_intake_scan_rows == 4_000_000
+    assert Settings(ES_INTAKE_SCAN_ROWS=2**22).es_intake_scan_rows == 2**22
+    with pytest.raises(ValueError):
+        Settings(ES_INTAKE_SCAN_ROWS=5_000_001)
+    fields = {"month": "keyword", "branch": "keyword", "loan": "keyword", "text": "text"}
+    params = {intake.MODE: True, intake.MONTH: "month", "province_field": "branch",
+              "record_field": "loan", "content_field": "text"}
+    ctx = {"profile_path": str(tmp_path), "es_index": "synthetic", "data_profile": {"field_types": fields},
+           "_metric_settings": Settings(ES_INTAKE_SCAN_ROWS=2)}
+    definition = MetricDefinition("intake", "duplicate_groups", params=params)
+    exhausted = []
+
+    def pages(body, **kwargs):
+        try:
+            yield {"hits": {"total": {"value": 3, "relation": "eq"}, "hits": [
+                {"_source": {"month": "2024-01", "branch": "A", "loan": str(i), "text": "example"}}
+                for i in range(3)
+            ]}}
+        finally:
+            exhausted.append("closed")
+
+    view = SimpleNamespace(pages=pages)
+    req = execution._request(definition, ctx)
+    plan = execution._mixed_receipt_plan([req], ctx)
+    with monkeypatch.context() as private:
+        private.setattr(intake.Audit, "consume", lambda *_: pytest.fail("over capacity must never consume the page"))
+        with pytest.raises(ValueError, match="完整读取 3 行，超过本部署扫描预算 2 行"):
+            execution._normalize_scanned(None, "synthetic", req, {}, None, 0, 1, snapshot=view)
+    allowed = {**ctx, "_metric_settings": Settings(ES_INTAKE_SCAN_ROWS=3)}
+    ready = execution._request(definition, allowed)
+    assert execution._mixed_receipt_plan([ready], allowed) != plan
+    value = execution._normalize_scanned(None, "synthetic", ready, {}, None, 0, 1, snapshot=view)
+    assert value["intake_summary_rows"][0]["global_distinct_ids"] == 3
+    assert exhausted == ["closed", "closed"] and not list(tmp_path.rglob("keys.sqlite3"))

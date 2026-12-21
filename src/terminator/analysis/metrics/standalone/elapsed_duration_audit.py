@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+import json
 from math import isfinite
 import re
 
@@ -141,10 +143,10 @@ class Tally:
     valid: int = 0
     exceeded: int = 0
 
-    def add(self, valid, exceeded):
-        self.total += 1
-        self.valid += int(valid)
-        self.exceeded += int(exceeded)
+    def add(self, valid, exceeded, weight=1):
+        self.total += weight
+        self.valid += weight if valid else 0
+        self.exceeded += weight if exceeded else 0
 
     def result(self, basis):
         denominator = self.valid if basis == "valid_only" else self.total
@@ -248,11 +250,31 @@ class Module:
 
     def normalize_pages(self, definition, pages, context):
         collector = self.record_collector(definition, context)
+        measure = context.get("_scan_measure")
+        if measure is None:
+            for page in pages:
+                collector.consume(page)
+            return collector.finish()
         for page in pages:
-            collector.consume(page)
-        return collector.finish()
+            measure("consume", collector.consume, page)
+        return measure("finish", collector.finish)
 
-    def record_collector(self, definition, context):
+    def duration_family_key(self, definition, context):
+        params = definition.params
+        if "duration_quality_axes" not in params:
+            return None
+        r = Rules.parse(params, context.get("data_profile") or {})
+        q = r.quality
+        if (not q or q.low_mode or q.missing_region or r.review or r.distribution
+                or params.get(joint_signals.DURATION_MODE) is True):
+            return None
+        return json.dumps({k: v for k, v in params.items() if k != "duration_quality_axes"},
+                          ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+    def record_family(self, definitions, context, fields):
+        return self.record_collector(definitions[0], context, family=definitions, fields=fields)
+
+    def record_collector(self, definition, context, *, family=(), fields=()):
         r = Rules.parse(definition.params, context.get("data_profile") or {})
         joint = (joint_signals.DurationJoint(definition.params,context.get("data_profile") or {})
                  if joint_signals.enabled(definition.params,joint_signals.DURATION_MODE,joint_signals.DURATION_PARAMS) else None)
@@ -267,93 +289,161 @@ class Module:
         cube = quality_cube.Cube(r.quality, bool(r.status), r.limit_micros) if r.quality else None
         distribution = duration_distribution.Distribution(r.distribution, r.limit_micros) if r.distribution else None
         local_snapshot = (context.get("data_profile") or {}).get("engine") == "duckdb"
+        family_cubes = {}
+        if family:
+            signature = self.duration_family_key(definition, context)
+            if signature is None or any(self.duration_family_key(item, context) != signature for item in family):
+                raise ValueError("时长共享只允许完全相同的统计口径")
+            family_cubes[definition.id] = cube
+            by_axes = {cube.rules.axes: cube}
+            for item in family[1:]:
+                spec = quality_cube.QualitySpec.parse(item.params)
+                if spec.axes not in by_axes:
+                    extra = by_axes[spec.axes] = quality_cube.Cube(spec, bool(r.status), r.limit_micros)
+                    extra.total = cube.total
+                family_cubes[item.id] = by_axes[spec.axes]
+        unique_cubes = tuple(dict.fromkeys(family_cubes.values()))
+        family_axes = tuple(dict.fromkeys(axis for c in unique_cubes for axis in c.rules.axes))
+        remaining = [quality_cube.MAX_GROUPS]
 
         def parse(hit):
             row = hit.get("_source") or {}
             raw_start, raw_end = _source_value(row, r.start), _source_value(row, r.end)
             return raw_start, raw_end, _time(raw_start, r.offset), _time(raw_end, r.offset)
 
-        def consume(page, times=None):
-            parsed = ((hit, parse(hit)) for hit in page) if times is None else zip(page, times, strict=True)
-            for hit, (raw_start, raw_end, start, end) in parsed:
-                row = hit.get("_source") or {}
-                time_state = _time_reason(raw_start, raw_end, start, end)
-                quality[time_state] += 1
-                status = _label(_source_value(row, r.status)) if r.status else None
-                business_state = ("status_missing" if status is None else "status_ineligible") if r.status and status not in r.accepted else None
-                reason = business_state or time_state
-                valid = reason == "valid"
-                exceeded = valid and _elapsed_micros(start, end) > r.limit_micros
-                overall.add(valid, exceeded)
-                if not valid:
-                    exclusions[reason] += 1
-                try:
-                    local_start = start + r.local_delta if start is not None else None
-                except OverflowError:
-                    local_start = None
-                derived_month, weekday, day_type, slot = _calendar(local_start, r.slot_hours)
-                month = _month(_source_value(row, r.month)) if r.month else derived_month
-                region = _label(_source_value(row, r.region)) if r.region else None
-                category = _label(_source_value(row, r.category)) if r.category else None
-                if review is not None and business_state is None:
-                    # DuckDB datetime columns are already stored as UTC instants.
-                    # Explicitly preserve that basis in the new evidence without
-                    # changing earlier duration and calendar results.
-                    review_start = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
-                    review_end = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
-                    review_state = _time_reason(raw_start, raw_end, review_start, review_end)
-                    review_month = month
-                    if r.month is None and review_start is not start:
+        def consume_one(row, parts, weight=1):
+            raw_start, raw_end, start, end = parts
+            time_state = _time_reason(raw_start, raw_end, start, end)
+            quality[time_state] += weight
+            status = _label(_source_value(row, r.status)) if r.status else None
+            business_state = ("status_missing" if status is None else "status_ineligible") if r.status and status not in r.accepted else None
+            reason = business_state or time_state
+            valid = reason == "valid"
+            elapsed_base = _elapsed_micros(start, end) if start is not None and end is not None else None
+            exceeded = valid and elapsed_base > r.limit_micros
+            overall.add(valid, exceeded, weight)
+            if not valid:
+                exclusions[reason] += weight
+            try:
+                local_start = start + r.local_delta if start is not None else None
+            except OverflowError:
+                local_start = None
+            derived_month, weekday, day_type, slot = _calendar(local_start, r.slot_hours)
+            month = _month(_source_value(row, r.month)) if r.month else derived_month
+            region = _label(_source_value(row, r.region)) if r.region else None
+            category = _label(_source_value(row, r.category)) if r.category else None
+            if review is not None and business_state is None:
+                # DuckDB datetime columns are already stored as UTC instants.
+                # Explicitly preserve that basis in the new evidence without
+                # changing earlier duration and calendar results.
+                review_start = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
+                review_end = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
+                review_state = _time_reason(raw_start, raw_end, review_start, review_end)
+                review_month = month
+                if r.month is None and review_start is not start:
+                    try:
+                        review_month = (review_start + r.local_delta).date().isoformat()[:7] if review_start else None
+                    except OverflowError:
+                        review_month = None
+                topic = _label(_source_value(row, r.review.topic))
+                marker = _label(_source_value(row, r.review.marker))
+                evidence = _label(_source_value(row, r.review.evidence)) if review_state == "reversed" else None
+                review.add((review_month, region, topic), review_state, marker, evidence, review_start, review_end)
+            if cube is not None or distribution is not None or joint is not None:
+                # Imported DuckDB datetime columns are already normalized UTC.
+                audit_start = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
+                audit_end = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
+                audit_state = time_state if audit_start is start and audit_end is end else _time_reason(
+                    raw_start, raw_end, audit_start, audit_end)
+                elapsed = elapsed_base if audit_start is start and audit_end is end else (
+                    _elapsed_micros(audit_start, audit_end) if audit_start is not None and audit_end is not None else None)
+                if joint is not None:
+                    def local(dt):
                         try:
-                            review_month = (review_start + r.local_delta).date().isoformat()[:7] if review_start else None
+                            return dt + r.local_delta if dt is not None else None
                         except OverflowError:
-                            review_month = None
-                    topic = _label(_source_value(row, r.review.topic))
-                    marker = _label(_source_value(row, r.review.marker))
-                    evidence = _label(_source_value(row, r.review.evidence)) if review_state == "reversed" else None
-                    review.add((review_month, region, topic), review_state, marker, evidence, review_start, review_end)
-                if cube is not None or distribution is not None or joint is not None:
-                    # Imported DuckDB datetime columns are already normalized UTC.
-                    audit_start = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
-                    audit_end = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
-                    audit_state = _time_reason(raw_start, raw_end, audit_start, audit_end)
-                    elapsed = _elapsed_micros(audit_start, audit_end) if audit_start is not None and audit_end is not None else None
-                    if joint is not None:
-                        def local(dt):
-                            try:
-                                return dt + r.local_delta if dt is not None else None
-                            except OverflowError:
-                                return None
-                        joint.add(region, month, local(audit_start), local(audit_end),
-                                  lambda f: _source_value(row, f), _label)
-                    if distribution is not None:
-                        distribution.add(business_state, audit_state, elapsed)
-                    if cube is not None:
+                            return None
+                    joint.add(region, month, local(audit_start), local(audit_end),
+                              lambda f: _source_value(row, f), _label)
+                if distribution is not None:
+                    distribution.add(business_state, audit_state, elapsed)
+                if cube is not None:
+                    if audit_start is start:
+                        cube_local = local_start
+                        bucket_month, bucket_weekday, bucket_slot = derived_month, weekday, slot
+                    else:
                         try:
                             cube_local = audit_start + r.local_delta if audit_start is not None else None
                         except OverflowError:
                             cube_local = None
                         bucket_month, bucket_weekday, _, bucket_slot = _calendar(cube_local, r.slot_hours)
-                        calendar = {"@day": cube_local.date().isoformat() if cube_local is not None else None,
-                                    "@month": month if r.month else bucket_month, "@weekday": bucket_weekday, "@slot": bucket_slot}
+                    calendar = {"@day": cube_local.date().isoformat() if cube_local is not None else None,
+                                "@month": month if r.month else bucket_month, "@weekday": bucket_weekday, "@slot": bucket_slot}
+                    completed = business_state is None if r.status else None
+                    if family:
+                        flags, score = cube.measurement(lambda f: _source_value(row, f), _label)
+                        cube.total.add(flags, score, completed, audit_state, elapsed, r.limit_micros, weight)
+                        labels = {axis: calendar[axis] if axis in quality_cube.CALENDAR else
+                                  _label(_source_value(row, axis)) for axis in family_axes}
+                        for variant in unique_cubes:
+                            variant.add_shared(tuple(labels[axis] for axis in variant.rules.axes),
+                                               flags, score, completed, audit_state, elapsed, weight, remaining)
+                    else:
                         cube.add(lambda field: _source_value(row, field), _label, calendar,
-                                 business_state is None if r.status else None, audit_state, elapsed)
-                dimensions = {"month": month, "region": region, "category": category, "weekday": weekday,
-                              "day_type": day_type, "slot": slot}
-                if r.flag:
-                    dimensions["flag"] = _label(_source_value(row, r.flag))
-                for axis, value in dimensions.items():
-                    by_dimension[axis][value].add(valid, exceeded)
-                key = (month, region, category, weekday, slot)
-                if key not in crossings and len(crossings) >= _BUCKET_LIMIT:
-                    raise ValueError("交叉统计分组过多，缩小取数范围后重新试跑；未返回截断结果")
-                crossings[key].add(valid, exceeded)
+                                 completed, audit_state, elapsed)
+            dimensions = {"month": month, "region": region, "category": category, "weekday": weekday,
+                          "day_type": day_type, "slot": slot}
+            if r.flag:
+                dimensions["flag"] = _label(_source_value(row, r.flag))
+            for axis, value in dimensions.items():
+                by_dimension[axis][value].add(valid, exceeded, weight)
+            key = (month, region, category, weekday, slot)
+            if key not in crossings and len(crossings) >= _BUCKET_LIMIT:
+                raise ValueError("交叉统计分组过多，缩小取数范围后重新试跑；未返回截断结果")
+            crossings[key].add(valid, exceeded, weight)
+
+
+        def consume(page, times=None):
+            parsed = ((hit, parse(hit)) for hit in page) if times is None else zip(page, times, strict=True)
+            for hit, parts in parsed:
+                consume_one(hit.get("_source") or {}, parts)
+
+        def consume_family(page):
+            # Weight only byte-preserving scalars of the exact selected
+            # projection, and only for order-insensitive additive outputs.
+            # No raw keys escape this page or change an evidence sampler.
+            # Decimal score totals retain the old sequence and operation
+            # order, including arbitrary-scale inputs with context rounding.
+            if r.quality.score:
+                for hit in page:
+                    consume_one(hit.get("_source") or {}, parse(hit))
+                return
+            repeated = {}
+            for hit in page:
+                row = hit.get("_source") or {}
+                values = tuple(_source_value(row, field) for field in fields)
+                if not all(type(value) in (str, int, bool, type(None)) for value in values):
+                    consume_one(row, parse(hit))
+                    continue
+                key = tuple((type(value), value) for value in values)
+                observation = repeated.get(key)
+                if observation is None:
+                    repeated[key] = [hit, 1]
+                else:
+                    observation[1] += 1
+            for hit, weight in repeated.values():
+                consume_one(hit.get("_source") or {}, parse(hit), weight)
 
         def reasons(counts):
             return [{"reason_code": key, "reason": _REASONS[key], "count": count}
                     for key, count in sorted(counts.items())]
 
-        def finish():
+        base_result = None
+
+        def finish(mid=None):
+            nonlocal base_result
+            if family and base_result is not None:
+                return {**deepcopy(base_result), **family_cubes[mid].finish(), "id": mid}
             if joint is not None:
                 return {"id":definition.id, "duration_joint_rows":joint.finish(),
                         "rowset_coverage":{"duration_joint_rows":"complete"}}
@@ -361,9 +451,8 @@ class Module:
             specs = {key: [{"key": value, "label": _axis_label(key, value), **tally.result(r.basis)}
                            for value, tally in sorted(counts.items(), key=lambda kv: _order(kv[0]))]
                      for key, counts in by_dimension.items()}
-            return {
+            base_result = {
                 **(review.finish() if review is not None else {}),
-                **(cube.finish() if cube is not None else {}),
                 **(distribution.finish() if distribution is not None else {}),
                 "id": definition.id, "duration_totals": totals, "duration_rules": {
                     "start_field": r.start, "end_field": r.end, "status_field": r.status,
@@ -383,7 +472,12 @@ class Module:
                                 "weekday_label": _axis_label("weekday", key[3]), **row.result(r.basis)}
                                for key, row in sorted(crossings.items(), key=lambda item: tuple(map(_order, item[0])))],
             }
+            if family:
+                return {**deepcopy(base_result), **family_cubes[mid].finish(), "id": mid}
+            return {**base_result, **(cube.finish() if cube is not None else {})}
 
+        if family:
+            return consume_family, finish
         shared = SharedPage((self.module, r.start, r.end, r.offset),
                             lambda page: list(map(parse, page)), consume)
         return RecordCollector(consume, finish, shared_page=shared)

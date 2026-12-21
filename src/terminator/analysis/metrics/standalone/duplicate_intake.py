@@ -132,8 +132,9 @@ def _receipt():
 
 
 class Audit:
-    def __init__(self, rules, *, profile=None):
+    def __init__(self, rules, *, profile=None, max_rows=None):
         self.rules = rules
+        self.max_rows = MAX_ROWS if max_rows is None else max_rows
         self.keys = exact_keys.ExactKeys(root=exact_keys.profile_scratch(profile))
         self.months = {}
         self.counts = {}
@@ -156,7 +157,7 @@ class Audit:
                 except UnicodeError:
                     raise ValueError("入库核对遇到无法处理的文本；未返回部分结果") from None
                 self.bytes += sum(len(text) for text in (identifier, region, body) if text is not None)
-                if self.rows > MAX_ROWS or self.bytes > MAX_BYTES:
+                if self.rows > self.max_rows or self.bytes > MAX_BYTES:
                     raise ValueError("入库核对超出完整读取预算，请缩小范围；未返回部分结果")
                 group = self.months.setdefault(month, len(self.months) + 1)
                 count = self.counts.setdefault(group, Counter())

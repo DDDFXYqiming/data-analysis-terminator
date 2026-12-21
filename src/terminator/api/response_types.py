@@ -36,6 +36,8 @@ class GenerationMetricWork(TypedDict):
     reason: Literal["verified", "not_verified", "dependency", "model", "incomplete", "raw_sample", "unavailable",
                     "coverage_unknown", "snapshot_recompute", "snapshot_verified"]
     estimatedRows: NotRequired[int]
+    scanRound: NotRequired[int]
+    scanRounds: NotRequired[int]
     snapshotNote: NotRequired[str]
 
 

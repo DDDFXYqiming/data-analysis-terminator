@@ -300,8 +300,8 @@ class Review:
             threshold = Fraction(str(self.rules.threshold))
             for (left, lp), (right, rp) in pairwise(items):
                 self._charge(1 + len(left) * len(right))
-                value = _edit_similarity(left, right)
-                if value > threshold:
+                value = _adjacent_above_threshold(left, right, threshold)
+                if value is not None:
                     accepted(lp, rp, value, not connected)
                     connected = True
                 else:
@@ -340,8 +340,8 @@ class Review:
                     if previous is not None:
                         left, lp = previous
                         self._charge(1 + len(left) * len(text))
-                        score = _edit_similarity(left, text)
-                        if score > threshold:
+                        score = _adjacent_above_threshold(left, text, threshold)
+                        if score is not None:
                             accept(lp, pos, score, not connected)
                             connected = True
                         else:
@@ -490,8 +490,8 @@ class Review:
                         counts["comparison_omitted"] += 1
                         incomplete = True
                         continue
-                    score = _edit_similarity(left, right)
-                    if score <= threshold:
+                    score = _adjacent_above_threshold(left, right, threshold)
+                    if score is None:
                         connected = False
                         continue
                     counts["candidate_groups"] += not connected
@@ -603,13 +603,48 @@ class Review:
         return out
 
 
-def _edit_similarity(left: str, right: str) -> Fraction:
-    """Only the ordinary insertion/deletion/substitution distance of business text."""
-    row = list(range(len(right) + 1))
-    for i, a in enumerate(left, 1):
-        current = [i]
-        for j, b in enumerate(right, 1):
-            current.append(min(current[-1] + 1, row[j] + 1, row[j - 1] + (a != b)))
-        row = current
+def _adjacent_above_threshold(left: str, right: str, threshold: Fraction) -> Fraction | None:
+    """Return the exact score when strictly above threshold; otherwise no score."""
     length = max(len(left), len(right))
-    return Fraction(length - row[-1], length)
+    # score > threshold iff d * denominator < L * (denominator - numerator).
+    budget = (length * (threshold.denominator - threshold.numerator) - 1) // threshold.denominator
+    if abs(len(left) - len(right)) > budget:
+        return None
+    prefix = 0
+    common = min(len(left), len(right))
+    while prefix < common and left[prefix] == right[prefix]:
+        prefix += 1
+    suffix = 0
+    while suffix < common - prefix and left[-1 - suffix] == right[-1 - suffix]:
+        suffix += 1
+    left = left[prefix:len(left) - suffix]
+    right = right[prefix:len(right) - suffix]
+    if len(left) > len(right):
+        left, right = right, left
+    if not left:
+        return Fraction(length - len(right), length)
+    if not budget:
+        return None
+    # Paths within the edit budget cannot visit a cell outside |i-j| <= budget.
+    # Keep just that strip, and quit when the entire reachable frontier is gone.
+    unreachable = budget + 1
+    start = 0
+    row = list(range(min(len(right), budget) + 1))
+    for i, a in enumerate(left, 1):
+        first = max(0, i - budget)
+        last = min(len(right), i + budget)
+        current = []
+        minimum = unreachable
+        for j in range(first, last + 1):
+            up = row[j - start] + 1 if start <= j < start + len(row) else unreachable
+            diagonal = (row[j - 1 - start] + (a != right[j - 1])
+                        if j and start <= j - 1 < start + len(row) else unreachable)
+            west = current[-1] + 1 if current else unreachable
+            value = i if not j else min(up, diagonal, west)
+            minimum = min(minimum, value)
+            current.append(value)
+        if minimum > budget:
+            return None
+        start, row = first, current
+    distance = row[len(right) - start]
+    return Fraction(length - distance, length) if distance <= budget else None

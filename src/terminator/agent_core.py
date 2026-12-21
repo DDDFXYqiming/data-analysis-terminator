@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from time import monotonic
 from functools import cached_property
 from typing import Any
 
@@ -175,7 +176,8 @@ class TerminatorAgent:
         def observe():
             live = get_settings()
             if any(getattr(live, key) != getattr(self.settings, key) for key in
-                   ("es_url", "es_index", "es_user", "es_password", "es_verify_certs", "es_profile_bind_index")):
+                   ("es_url", "es_index", "es_user", "es_password", "es_verify_certs", "es_profile_bind_index",
+                    "es_intake_scan_rows")):
                 return None
             return observable_revision(context["es"], context["es_index"])
 
@@ -321,14 +323,18 @@ class TerminatorAgent:
         log_section(logger, "Step 2: 叙事生成 (LLM)")
         logger.info("调用工具: terminator.narrative.builder + llm_client.chat")
         self.last_rule_usage = []
+        started = monotonic()
         narratives = generate_narratives(
             report_data, profile_path, self.llm if engine != "duckdb" and self.llm.is_available else None,
             on_progress=on_progress, business_scope=self.last_rule_scope, business_usage=self.last_rule_usage
         )
 
+        logger.info("Report phase narrative elapsed=%.3fs", monotonic() - started)
+
         emit(on_progress, "markdown")
         log_section(logger, "Step 3: 渲染 Markdown")
         logger.info("调用工具: terminator.render.markdown")
+        started = monotonic()
         md_dir = output_dir / "markdown"
         self.last_finding_review = None
         observed_findings: dict = {}
@@ -336,16 +342,22 @@ class TerminatorAgent:
         with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "markdown"), publishing(audit_plan.prose if audit_plan else ()):
             md_results = render_all_markdown(report_data, narratives, md_dir, profile_path)
 
+        logger.info("Report phase markdown elapsed=%.3fs", monotonic() - started)
+
         emit(on_progress, "html")
         log_section(logger, "Step 4: 渲染 HTML")
         logger.info("调用工具: terminator.render.html_report")
+        started = monotonic()
         html_dir = output_dir / "html"
         with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "html"), publishing(audit_plan.prose if audit_plan else ()):
             html_results = render_all_html(report_data, narratives, html_dir, profile_path)
 
+        logger.info("Report phase html elapsed=%.3fs", monotonic() - started)
+
         emit(on_progress, "docx")
         log_section(logger, "Step 5: 渲染 DOCX")
         logger.info("调用工具: terminator.render.docx_report")
+        started = monotonic()
         docx_results: dict[str, Path] = {}
         if spec.docx_outputs:
             from terminator.render.docx_report import render_all_docx
@@ -353,11 +365,14 @@ class TerminatorAgent:
             with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "docx"), publishing(audit_plan.prose if audit_plan else ()):
                 docx_results = render_all_docx(report_data, narratives, output_dir / "docx", profile_path)
 
+        logger.info("Report phase docx elapsed=%.3fs", monotonic() - started)
+
         emit(on_progress, "xlsx")
         log_section(logger, "Step 6: 渲染台账 XLSX")
         logger.info("调用工具: terminator.render.xlsx_ledger")
         from terminator.render.xlsx_ledger import render_all_ledger
 
+        started = monotonic()
         ledger_scopes = []
         ledger_data = report_data
         if workbook_detail:
@@ -376,6 +391,7 @@ class TerminatorAgent:
         with capture(self.last_rule_usage, "ledger"):
             ledger_results = render_all_ledger(ledger_data, output_dir / "ledger", profile_path, receipt=ledger_scopes)
 
+        logger.info("Report phase xlsx elapsed=%.3fs", monotonic() - started)
         artifacts = {**md_results, **html_results, **docx_results, **ledger_results}
         try:
             artifact_checks = read_artifacts(

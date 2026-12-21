@@ -16188,6 +16188,14 @@
             "type": "integer",
             "title": "Estimatedrows"
           },
+          "scanRound": {
+            "type": "integer",
+            "title": "Scanround"
+          },
+          "scanRounds": {
+            "type": "integer",
+            "title": "Scanrounds"
+          },
           "snapshotNote": {
             "type": "string",
             "title": "Snapshotnote"
