@@ -170,7 +170,7 @@ def execute_records(query: Query, metric_id: str, schema: dict[str, str], conn, 
     return finish(query, metric_id, rows, total, engine, version)
 
 
-def projected_batches(snap: Snapshot, fields: list[str], query: Query | None, *, limit: int | None = None):
+def _projection_scope(snap, fields, query):
     names = {name: f"c{idx}" for idx, name in enumerate(snap.schema)}
     filters, args = [], []
     if query:
@@ -178,11 +178,14 @@ def projected_batches(snap: Snapshot, fields: list[str], query: Query | None, *,
             if name not in names or snap.schema[name] != query.types.get(name):
                 raise ValueError(f"字段「{name}」不符合当前固定的数据版本")
         filters, args = scoped_filters(query, names)
+    source = " FROM records" + (" WHERE " + " AND ".join(filters) if filters else "")
+    return names, source, args
+
+
+def projected_batches(snap: Snapshot, fields: list[str], query: Query | None, *, limit: int | None = None):
+    names, source, args = _projection_scope(snap, fields, query)
     selection = ", ".join([*(names[k] for k in fields), "rowid"])
-    sql = f"SELECT {selection} FROM records"
-    if filters:
-        sql += " WHERE " + " AND ".join(filters)
-    sql += " ORDER BY rowid"
+    sql = f"SELECT {selection}" + source + " ORDER BY rowid"
     if limit is not None:
         sql += " LIMIT ?"
         args.append(limit)
@@ -192,11 +195,29 @@ def projected_batches(snap: Snapshot, fields: list[str], query: Query | None, *,
             yield rows
 
 
-def record_pages(query: Query, snap: Snapshot, fields: list[str]):
+def record_pages(query: Query, snap: Snapshot, fields: list[str], *, exact_total=False):
     selected = list(dict.fromkeys(name for name in fields if name in query.types))
-    for rows in projected_batches(snap, selected, query):
-        hits = [{"_source": dict(zip(selected, row[:-1], strict=True)), "_source_row": row[-1] + 1} for row in rows]
-        yield {"hits": {"hits": hits}}
+    def page(rows):
+        return {"hits": {"hits": [
+            {"_source": dict(zip(selected, row[:-1], strict=True)), "_source_row": row[-1] + 1} for row in rows
+        ]}}
+
+    if not exact_total:
+        for rows in projected_batches(snap, selected, query):
+            yield page(rows)
+        return
+    # Both statements are bound to the same immutable dataset version and
+    # exact WHERE. COUNT does not materialize or project any raw values.
+    names, source, args = _projection_scope(snap, selected, query)
+    selection = ", ".join([*(names[k] for k in selected), "rowid"])
+    with closing(connect(snap.path)) as conn:
+        count = conn.execute("SELECT count(*)" + source, args).fetchone()[0]
+        cursor = conn.execute(f"SELECT {selection}" + source + " ORDER BY rowid", args)
+        first = page(cursor.fetchmany(10000))
+        first["hits"]["total"] = {"value": count, "relation": "eq"}
+        yield first
+        while rows := cursor.fetchmany(10000):
+            yield page(rows)
 
 
 def legacy_scope_read(scope, snap: Snapshot) -> dict:

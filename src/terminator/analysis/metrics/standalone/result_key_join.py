@@ -120,23 +120,43 @@ def check_binding(item, definitions):
 
 
 def mark_native_exact(definition, result, exact):
-    """Called only after the real ES reader accepts accurate total + exhausted pagination."""
+    """Only the executor can supply a trusted total from an exhausted reader."""
     from ..result_contract import composition_coverage, composition_fields, describe
+    from .duration_distribution import EDGES, ROWS, Spec, matches_exact_scan
 
-    rows = "quality_detail_rows"
-    if (definition.module != "elapsed_duration_audit" or not isinstance(result, dict) or type(exact) is not int
-            or composition_coverage(result, rows) != "unknown"
-            or (result.get("rowset_coverage") or {}).get(rows) is not None):
+    if (definition.module != "elapsed_duration_audit" or not isinstance(result, dict)
+            or type(exact) is not int or exact < 0 or result.get("status") in ("unknown", "cancelled")
+            or result.get("sample") or result.get("mock")):
         return result
-    fields = composition_fields(describe(definition.module, definition.params), rows)
-    if not fields:
+    original = result.get("rowset_coverage", {})
+    if not isinstance(original, dict):
         return result
-    records = result.get(rows)
-    if (not isinstance(records, list) or any(not isinstance(x, dict) or type(x.get("count")) is not int
-            or x["count"] < 0 for x in records) or sum(x["count"] for x in records) != exact):
+    coverage = original.copy()
+    units = result.get("_join_units") or {}
+
+    def needs_evidence(rows):
+        return rows not in coverage and composition_coverage(result, rows) == "unknown"
+
+    quality = "quality_detail_rows"
+    if needs_evidence(quality):
+        fields = composition_fields(describe(definition.module, definition.params), quality)
+        records = result.get(quality)
+        if (fields and isinstance(records, list)
+                and all(isinstance(x, dict) and type(x.get("count")) is int and x["count"] >= 0 for x in records)
+                and sum(x["count"] for x in records) == exact):
+            coverage[quality] = "complete"
+            units = {**units, quality: {key: col["unit"] for key, col in fields.items() if col.get("unit")}}
+
+    if EDGES in definition.params and needs_evidence(ROWS):
+        if matches_exact_scan(Spec.parse(definition.params), result.get(ROWS), exact):
+            coverage[ROWS] = "complete"
+        else:
+            # A failed proof for one projection must not certify or invalidate its sibling.
+            coverage[ROWS] = "unknown"
+
+    if coverage == original:
         return result
-    return {**result, "rowset_coverage": {**(result.get("rowset_coverage") or {}), rows: "complete"},
-            "_join_units": {rows: {key: col["unit"] for key, col in fields.items() if col.get("unit")}}}
+    return {**result, "rowset_coverage": coverage, **({"_join_units": units} if units else {})}
 
 
 def _numeric(value):

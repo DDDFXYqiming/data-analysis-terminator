@@ -25,6 +25,7 @@ def composition_fields(schema, row_set):
 
 
 _UNAVAILABLE = {"incompatible", "error", "failed", "unavailable", "missing_source", "denied"}
+EXACT_DURATION_ROWSETS = frozenset({"quality_detail_rows", "duration_distribution_rows"})
 
 
 def composition_coverage(result, row_set):
@@ -39,11 +40,11 @@ def composition_coverage(result, row_set):
             or result.get("complete") is False or row_set in (result.get("truncatedRowSets") or ())
             or row_state in {"limited", "partial"} or result.get("status") in {"incomplete", "partial"}):
         return "limited"
-    if row_state == "unknown":
+    exact_duration = row_set in EXACT_DURATION_ROWSETS
+    if row_state == "unknown" or (exact_duration and result.get("status") == "unknown"):
         return "unknown"
-    # Native ES quality is marked by the exact-scan producer for this particular row set.
-    # A top-level completion flag on a legacy or cached result is not equivalent evidence.
-    if row_state == "complete" or (row_set != "quality_detail_rows" and result.get("complete") is True):
+    # These projections need independent coverage from the exhausted native reader.
+    if row_state == "complete" or (not exact_duration and result.get("complete") is True):
         return "complete"
     return "unknown"
 

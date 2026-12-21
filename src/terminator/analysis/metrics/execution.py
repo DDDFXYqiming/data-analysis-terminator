@@ -172,7 +172,13 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
     wait = 0.0
     pages_seen = scanned = processed = 0
     exact = None
-    requires_exact = req.record_scope is None and any(
+    from .standalone.duration_distribution import EDGES
+
+    def has_distribution(job):
+        return job.definition.module == "elapsed_duration_audit" and EDGES in job.definition.params
+
+    local_exact = req.record_scope is not None and any(has_distribution(job) for job in jobs)
+    requires_exact = local_exact or req.record_scope is None and any(
         getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition)
         for job in jobs
     )
@@ -209,7 +215,7 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             if pages_seen == 0:
                 exact = exact_hit_count(hits)
                 if requires_exact and exact is None:
-                    raise IncompleteSearch("Elasticsearch 未确认准确明细总数，不能生成全量指标结果")
+                    raise IncompleteSearch("数据源未确认准确明细总数，不能生成全量指标结果")
             rows = hits["hits"]
             pages_seen += 1
             scanned += len(rows)
@@ -224,7 +230,8 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
 
     try:
         if req.record_scope is not None:
-            source = runtime.record_pages(req.record_scope, req.context, scan_body["_source"])
+            source = (runtime.record_pages(req.record_scope, req.context, scan_body["_source"], exact_total=True)
+                      if local_exact else runtime.record_pages(req.record_scope, req.context, scan_body["_source"]))
         elif snapshot is not None:
             source = snapshot.pages(scan_body)
         else:
@@ -264,7 +271,8 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
         complete = True
 
         def mark(job, output):
-            if requires_exact and getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition):
+            if (requires_exact and getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition)
+                    and (req.record_scope is None or has_distribution(job))):
                 from .standalone.result_key_join import mark_native_exact
 
                 return mark_native_exact(job.definition, output, exact)
@@ -355,6 +363,13 @@ def _reuse_blocker(value: Any) -> str | None:
             or status in ("failed", "error", "incomplete", "cancelled", "partial", "incompatible", "undefined")
             or any(state in ("limited", "partial") for state in states)):
         return "incomplete"
+    # Old duration output carried no receipt for this partition. Do not let
+    # an existing cache prevent the exact reader from verifying it now.
+    from .standalone import duration_distribution
+
+    if (any(key in value for key in (duration_distribution.ROWS, duration_distribution.SUMMARY))
+            and (not isinstance(coverage, dict) or coverage.get(duration_distribution.ROWS) != "complete")):
+        return "coverage_unknown"
     # Omission, as on legacy exact/native outputs, is not an explicit claim
     # of unknown coverage. A published rowset state must be verified complete.
     if (status == "unknown" or ("complete" in value and value["complete"] is not True)
