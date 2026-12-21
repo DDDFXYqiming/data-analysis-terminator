@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 import math
 import re
 
@@ -103,6 +104,40 @@ def _identity(value):
     return None
 
 
+def _join_issue(data, rows, plan):
+    from terminator.analysis.metrics.result_contract import composition_coverage
+
+    marker = data.get("_join_view")
+    try:
+        shape = json.loads(marker) if isinstance(marker, str) and len(marker) <= 8_192 else None
+    except ValueError:
+        shape = None
+    coverage = data.get("rowset_coverage")
+    if (not isinstance(shape, dict) or not isinstance(coverage, dict) or coverage.get("rows") != "complete"
+            or data.get("complete") is not True or composition_coverage(data, "rows") != "complete"
+            or not (data.get("status") == ("ok" if rows else "empty"))
+            or type(shape.get("rowCount")) is not int or shape["rowCount"] != len(rows)):
+        return "缺少一致的完整关联证据，或结果已截断、近似、不可用；请重新计算。"
+    keys, measures = shape.get("keys"), shape.get("measures")
+    if not isinstance(keys, list) or len(keys) != 1:
+        return "关联结果为多列身份或未发布身份；排名区间目前不支持省略父键。"
+    if keys != [plan.identity] or not isinstance(measures, list) or plan.measure not in measures:
+        return "仅可选关联公开的完整身份键和数值度量。"
+    counts = data.get("joinCounts")
+    if (not isinstance(counts, dict) or any(type(counts.get(k)) is not int or counts[k] != 0
+                                            for k in ("leftEmpty", "rightEmpty"))):
+        return "任一来源有空身份键，或未确认空键计数，未排位。"
+    identities = set()
+    for row in rows:
+        identity = _identity(row.get(plan.identity))
+        if identity is None or identity in identities:
+            return "关联行的稳定对象键为空、重复或精度不受支持，未排位。"
+        if plan.measure not in row:
+            return "关联行缺少已发布排序度量，未排位。"
+        identities.add(identity)
+    return None
+
+
 def select_rank_window(data: dict, block: dict) -> RankSelection | None:
     plan = rank_window(block)
     if plan is None:
@@ -113,7 +148,12 @@ def select_rank_window(data: dict, block: dict) -> RankSelection | None:
     source = data.get(block["rows"])
     if not isinstance(source, list) or not all(isinstance(row, dict) for row in source):
         return RankSelection([], "没有取得配置的普通结果集，未回退到其他结果。")
-    if not _complete(data, block["rows"], source):
+    if block["rows"] == "rows":
+        if reason := _join_issue(data, source, plan):
+            source_label = block.get("metric")
+            label = f"{source_label} / rows" if _key(source_label) else "rows"
+            return RankSelection([], f"来源「{label}」：{reason}")
+    elif not _complete(data, block["rows"], source):
         return RankSelection([], "来源已截断、近似或覆盖未知，未对部分结果排位。")
     rows = filter_rows(source, block["row_filter"]) if "row_filter" in block else source
     found, records = set(), []

@@ -19,6 +19,35 @@ function complete(data: Row, name: string, source: Row[]) {
   return name === "ranking" && data.rankSeries === true && data.status === "ok" && data.ranked === source.length;
 }
 
+export function joinRankLayout(marker: unknown): Row | null {
+  if (typeof marker !== "string" || Array.from(marker).length > 8192) return null;
+  try { const parsed = JSON.parse(marker); return isRow(parsed) ? parsed : null; } catch { return null; }
+}
+
+function joinIssue(data: Row, input: Row[], key: string, measure: string): string | null {
+  const shape = joinRankLayout(data._join_view);
+  const coverage = data.rowset_coverage;
+  if (!shape || !isRow(coverage) || coverage.rows !== "complete" || data.complete !== true
+      || data.status !== (input.length ? "ok" : "empty") || shape.rowCount !== input.length
+      || ["_error","errors","truncated","approximate","rows_omitted"].some(k => enabled(data[k]))
+      || Array.isArray(data.truncatedRowSets) && data.truncatedRowSets.includes("rows"))
+    return "缺少一致的完整关联证据，或结果已截断、近似、不可用；请重新计算。";
+  if (!Array.isArray(shape.keys) || shape.keys.length !== 1)
+    return "关联结果为多列身份或未发布身份；排名区间目前不支持省略父键。";
+  if (shape.keys[0] !== key || !Array.isArray(shape.measures) || !shape.measures.includes(measure))
+    return "仅可选关联公开的完整身份键和数值度量。";
+  if (!isRow(data.joinCounts) || data.joinCounts.leftEmpty !== 0 || data.joinCounts.rightEmpty !== 0)
+    return "任一来源有空身份键，或未确认空键计数，未排位。";
+  const ids = new Set<string | number>();
+  for (const row of input) {
+    const id = identity(row[key]);
+    if (id === null || ids.has(id)) return "关联行的稳定对象键为空、重复或精度不受支持，未排位。";
+    if (!Object.prototype.hasOwnProperty.call(row,measure)) return "关联行缺少已发布排序度量，未排位。";
+    ids.add(id);
+  }
+  return null;
+}
+
 function identity(value: unknown) {
   if (typeof value === "number" && Number.isSafeInteger(value)) return value;
   if (typeof value === "string" && value.trim()) return value;
@@ -55,8 +84,12 @@ export function tableRankWindow(data: Row | null, config: Row, predicate: ((row:
   const input = data[config.rows];
   if (!Array.isArray(input) || !input.every(isRow))
     return empty("没有取得配置的普通结果集，未回退到其他结果。");
-  if (!complete(data, config.rows, input))
+  if (config.rows === "rows") {
+    const issue = joinIssue(data,input,key,order.key);
+    if (issue) return empty(`来源「${prop(config.metric) ? config.metric + " / rows" : "rows"}」：${issue}`);
+  } else if (!complete(data, config.rows, input)) {
     return empty("来源已截断、近似或覆盖未知，未对部分结果排位。");
+  }
   const found = new Set<string | number>();
   const records: {value: number; id: string | number; row: Row}[] = [];
   let nulls = 0, invalid = 0;
