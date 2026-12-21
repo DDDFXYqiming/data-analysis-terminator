@@ -17,3 +17,11 @@ PYTHONPATH=src:. python scripts/verify_exact_intake_853.py /path/to/isolated-scr
 ```
 
 脚本生成超过旧一百万组合键与 256 MiB 文本预算的借阅流水，使用真实本地数据库、独立 SQL，再经正式报表接口下载 Word 与 Excel 校对。也可用 `--rows 20` 仅检查端到端流程。不要指向生产数据或生产服务。
+
+## 混合类型的借阅编号
+
+默认 `duplicate_intake_id_mode: text_only`，保留原始文本，前导零、首尾非空白原文不改；数字仍不当成文本号。仅在确认来源业务定义允许时选择 `text_or_safe_integer`：把 JSON 的**整数类型**且在 ±9,007,199,254,740,991 内的值转换为标准十进制文本。整数 `1` 与字符串 `"1"` 同号，但与 `"001"` 不同。浮点数（包括无法从解析结果证明原精度的数）、布尔、超范围整数和其它类型各自保留排除原因；空白/空值另计。统计不显示原号。
+
+总计与月表可选择 `scan_state`（成功读完本次范围）及 `id_coverage_state` / `id_coverage_label`（实际可用编号覆盖）；扫描完不表示每一行都能参与去重。未归月的编号仍参与全局，不冒称有明确账期。可显式启用 `duplicate_intake_group_rows: true` 来配置 `intake_group_rows`，它逐月给出匿名分组的有效/缺失/各原因、组内唯一号和重复余量；不将原始分组值放进报告。匿名组号仅能在同次报告内使用。
+
+`tests/test_intake_id_modes_853.py` 可用独立 SQL 检查同一份虚构数据的两种口径。另可显式在隔离的 loopback Elasticsearch 上设 `DAT_TEST_ES_INTAKE_853_URL`，执行该文件的 `-k live`，用确认为 keyword 的字段真实写入这些混合类型，按日期限制跑一次正式 Word/Excel 并逐表读回。

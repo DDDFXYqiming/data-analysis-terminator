@@ -246,14 +246,25 @@ def describe(module, params=None, result=None):
                                   **dict.fromkeys(("confirmed_subtotal", "confirmed_total"), nullable_count),
                                   "source_version": column("integer", nullable=True)}
     elif module == "duplicate_groups" and params and params.get("duplicate_intake_audit") is True:
-        from .standalone.duplicate_intake import COUNTS, PERIOD_COUNTS, SUMMARY_COUNTS
+        from .standalone.duplicate_intake import (
+            COUNTS, COVERAGE_FIELDS, GROUP_RESULT, GROUP_ROWS, ID_COUNTS, PERIOD_COUNTS, SUMMARY_COUNTS,
+        )
 
+        coverage = dict.fromkeys(COVERAGE_FIELDS, label)
         measures = {**dict.fromkeys(COUNTS, count), **dict.fromkeys(PERIOD_COUNTS, column("integer", "条", nullable=True)),
+                    **coverage,
                     "received_sheets": column("integer", "张", nullable=True), "receipt_status": label, "receipt_note": label}
         rowsets = {
             "intake_month_rows": {"month": column("string", nullable=True, group=True), "period_state": label, **measures},
             "intake_summary_rows": {**measures, **dict.fromkeys(SUMMARY_COUNTS, count), "status": label, "status_label": label},
         }
+        if params.get(GROUP_ROWS) is True:
+            rowsets[GROUP_RESULT] = {
+                "month": column("string", nullable=True, group=True),
+                "group_id": column("string", nullable=True, group=True),
+                **dict.fromkeys((*ID_COUNTS, "distinct_ids", "id_excess"), count),
+                **coverage,
+            }
     elif module == "duplicate_groups" and params and params.get("duplicate_exact_diagnostics") is True:
         from .standalone.duplicate_exact import DIAG_COUNTS, DIAG_GROUPS, DIAG_LAYERS, DIAG_SUMMARY, EXCLUSIONS
 
