@@ -16178,9 +16178,19 @@
               "incomplete",
               "raw_sample",
               "unavailable",
-              "coverage_unknown"
+              "coverage_unknown",
+              "snapshot_recompute",
+              "snapshot_verified"
             ],
             "title": "Reason"
+          },
+          "estimatedRows": {
+            "type": "integer",
+            "title": "Estimatedrows"
+          },
+          "snapshotNote": {
+            "type": "string",
+            "title": "Snapshotnote"
           }
         },
         "type": "object",

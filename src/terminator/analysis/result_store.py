@@ -74,6 +74,7 @@ class ResultStore:
         self.target = Path(target)
         self.path = storage(self.target) / "preview.json"
         self.formal_index = self.path.with_name("formal-metric-proof.json")
+        self.mixed_report = self.path.with_name("mixed-es-report.json")
         self.cfg = cfg
         self.data = cfg["data"]
         self.metrics = cfg["metrics"]
@@ -275,6 +276,45 @@ class ResultStore:
                 self._save_formal_index(key, statistics)
         except (OSError, TypeError, ValueError, KeyError, RecursionError):
             get_logger().info("本次正式指标不适合保留复用检查点")
+
+    def load_mixed(self, key, plan, source):
+        if not key.canvas or not source:
+            return None
+        try:
+            if self.mixed_report.resolve() != self.mixed_report:
+                return None
+            with self.mixed_report.open("rb") as f:
+                checksum, body = f.readline(66), f.read(_MAX_BYTES + 1)
+            if len(body) > _MAX_BYTES or hashlib.sha256(body).hexdigest().encode() + b"\n" != checksum:
+                return None
+            payload = json.loads(body)
+            if (not isinstance(payload, dict)
+                    or payload.get("proof") != ["mixed-es-v1", key.canvas, plan, source]):
+                return None
+            return payload.get("statistics")
+        except (OSError, TypeError, ValueError, RecursionError):
+            return None
+
+    def save_mixed(self, key, plan, source, statistics, verify):
+        if not key.canvas or not source:
+            return
+        try:
+            content = json.dumps({"proof": ["mixed-es-v1", key.canvas, plan, source], "statistics": statistics},
+                                 ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+            if len(content) > _MAX_BYTES or json.loads(content)["statistics"] != statistics:
+                get_logger().info("ES mixed receipt not sealed: statistics are not a bounded JSON round trip")
+                return
+            checksum = hashlib.sha256(content).hexdigest().encode()
+            with _WRITE_LOCK:
+                # Revalidate just before replacing the single complete group.
+                # Interrupted preparation leaves any previous envelope intact.
+                if verify():
+                    atomic_write(self.mixed_report, checksum, b"\n", content)
+                    get_logger().info("ES mixed receipt sealed: %d metrics", len(statistics))
+                else:
+                    get_logger().info("ES mixed receipt not sealed: source version, authorization or plan changed")
+        except (OSError, TypeError, ValueError, KeyError, RecursionError):
+            get_logger().info("未留存本次 ES 混合统计回执")
 
     def _save_formal_index(self, key, statistics):
         if not key.metric_proofs:

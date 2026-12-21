@@ -1,11 +1,15 @@
 """One Elasticsearch point in time for a metric run. Never reopens a lost view."""
 from __future__ import annotations
 
+import json
+from dataclasses import dataclass
 from threading import Event, Lock, Thread
+from time import monotonic
 
 from elasticsearch import ApiError, TransportError
 
 from terminator.data.es_client import IncompleteSearch, exact_hit_count
+from terminator.data.es_response_limit import limit_response
 from terminator.logger import get_logger
 
 logger = get_logger()
@@ -15,6 +19,42 @@ HEARTBEAT_SECONDS = 30
 
 class SnapshotLost(IncompleteSearch):
     """The task must restart; a new PIT cannot be substituted for this view."""
+
+
+@dataclass
+class PageBudget:
+    """One native intake reader: JSON byte budget for pages admitted to collectors."""
+    max_rows: int
+    page_bytes: int
+    row_bytes: int
+    wait: float = 0.0
+    retries: int = 0
+    peak_bytes: int = 0
+
+    def __post_init__(self):
+        self.size = min(self.max_rows, 256)
+
+    def accept(self, rows: list[dict]) -> bool:
+        if not rows:
+            return True
+        if len(rows) > self.size:
+            raise IncompleteSearch("ES 分页返回超出请求行数；未返回部分结果")
+        weight = 0
+        for row in rows:
+            # Account for ES hit fields as well as the exact projected values.
+            # Measure one hit at a time, never by re-encoding the entire page.
+            encoded = len(json.dumps(row, ensure_ascii=False, separators=(",", ":")).encode("utf-8")) + 1
+            if encoded > min(self.row_bytes, self.page_bytes):
+                raise IncompleteSearch("单条 ES 明细超出入库读取字节预算；请调整部署预算或统计范围，未返回部分结果")
+            weight += encoded
+        if weight > self.page_bytes:
+            # Same PIT and previous accepted cursor; no consumed record is replayed.
+            self.retries += 1
+            self.size = max(1, min(self.size - 1, self.size // 2, self.page_bytes * len(rows) // weight))
+            return False
+        self.peak_bytes = max(self.peak_bytes, weight)
+        self.size = max(1, min(self.max_rows, self.page_bytes * len(rows) * 9 // (10 * weight)))
+        return True
 
 
 class PointInTime:
@@ -142,7 +182,7 @@ class PointInTime:
         self._require_index(index)
         return self.client.indices.get_field_mapping(index=index, fields=fields)
 
-    def pages(self, body: dict):
+    def pages(self, body: dict, *, budget: PageBudget | None = None, checkpoint=None):
         """Native record scans under the same snapshot as portable queries."""
         sort = body.get("sort") or []
         sort = [sort] if isinstance(sort, (str, dict)) else list(sort)
@@ -150,7 +190,18 @@ class PointInTime:
         exact = None
         scanned = 0
         while True:
-            page = self.search(query, phase="明细分页")
+            if budget is None:
+                page = self.search(query, phase="明细分页")
+            else:
+                query["size"] = budget.size
+                started = monotonic()
+                try:
+                    # Read the complete response to capture rotated PIT IDs
+                    # while under the hard cap; never retry a cut-off response.
+                    with limit_response(budget.page_bytes * 2 + 64 * 1024):
+                        page = self.search(query, phase="明细分页", request_timeout=30)
+                finally:
+                    budget.wait += monotonic() - started
             shards = page.get("_shards")
             hits = page["hits"]
             if (page.get("terminated_early")
@@ -160,6 +211,11 @@ class PointInTime:
             if total is None or (exact is not None and total != exact):
                 raise IncompleteSearch("ES 数据快照的明细总数不确切或发生变化")
             exact = total
+            if budget is not None and not budget.accept(hits["hits"]):
+                del page, hits
+                if checkpoint is not None:
+                    checkpoint()
+                continue
             scanned += len(hits["hits"])
             if scanned > exact or not hits["hits"] and scanned != exact:
                 raise IncompleteSearch("ES 数据快照的明细分页未覆盖全部记录")

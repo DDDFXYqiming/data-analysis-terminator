@@ -6,6 +6,7 @@ from typing import Any
 from elasticsearch import Elasticsearch
 
 from terminator.config.settings import Settings
+from terminator.data.es_response_limit import BoundedResponseNode
 from terminator.logger import get_logger
 
 logger = get_logger()
@@ -30,6 +31,7 @@ def create_es_client(settings: Settings | None = None) -> Elasticsearch:
         "hosts": [_resolve_loopback(s.es_url)],
         "verify_certs": s.es_verify_certs,
         "request_timeout": 120,
+        "node_class": BoundedResponseNode,
     }
 
     if s.es_user and s.es_password:

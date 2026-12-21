@@ -37,6 +37,7 @@ class TerminatorAgent:
         self.last_rule_scope: RuleExecutionScope | None = None
         self.last_rule_usage: list[dict] = []
         self.last_finding_review = None
+        self._mixed_receipt = None
 
     @cached_property
     def es(self):
@@ -88,7 +89,7 @@ class TerminatorAgent:
         data_config = profile["data"]
         context = self._build_context(start_date, end_date, data_config)
         context.update(data_profile=data_config, profile_path=str(profile["_dir"]),
-                       es=None if local(data_config) else self.es)
+                       es=None if local(data_config) else self.es, _metric_settings=self.settings)
         if not local(data_config):
             context["es_index"] = data_config.get("es_index") or self.settings.es_index
         if data_config.get("connected_read_only") is True:
@@ -161,13 +162,44 @@ class TerminatorAgent:
                 context["archive_order_capture"] = evidence
                 context["_verified_preview"] = None
 
+    def _configure_mixed_receipt(self, profile, context, pins, store, key):
+        from terminator.analysis.mixed_receipt import MixedReceipt
+        from terminator.data.es_reuse import observable_revision
+
+        if (not getattr(key, "canvas", None) or local(profile["data"])
+                or getattr(self, "archive_order_capture", None)
+                or self.last_rule_scope and self.last_rule_scope.rules
+                or self.confirmed_rule_scope and self.confirmed_rule_scope.profile != profile["_dir"]):
+            return None
+
+        def observe():
+            live = get_settings()
+            if any(getattr(live, key) != getattr(self.settings, key) for key in
+                   ("es_url", "es_index", "es_user", "es_password", "es_verify_certs", "es_profile_bind_index")):
+                return None
+            return observable_revision(context["es"], context["es_index"])
+
+        receipt = MixedReceipt(store, key, observe=observe,
+                               verify_key=lambda: self._verified_metric_key(profile, store, key, pins))
+        context["_mixed_es_receipt"] = receipt
+        return receipt
+
+    def check_mixed_publication(self):
+        if self._mixed_receipt:
+            self._mixed_receipt.check_reuse()
+
+    def publish_mixed_receipt(self):
+        if self._mixed_receipt:
+            self._mixed_receipt.publish()
+
     def inspect_generation(self, profile):
         """Describe the saved configuration's next formal run without executing analysis."""
         required = metric_requirements_from_profile(profile)
         context, metrics, pins, _ = self._metric_inputs(profile)
         context[source_detail.WORKBOOK] = source_detail.workbook_metrics(profile)
-        _, _, loaded = self._metric_reuse(profile, required, pins, True)
+        store, key, loaded = self._metric_reuse(profile, required, pins, True)
         self._require_native_archive(profile, context, metrics, loaded)
+        self._configure_mixed_receipt(profile, context, pins, store, key)
         return inspect_metric_work(context["es"], required.ids, metrics, context)
 
     def analyze(
@@ -195,10 +227,13 @@ class TerminatorAgent:
         emit(on_progress, "profile", 1, 1, f"方案就绪：{len(required.ids)} 个指标")
         context, metrics_config, pins, shared_facts = self._metric_inputs(profile, start_date, end_date)
         context[source_detail.WORKBOOK] = source_detail.workbook_metrics(profile) if workbook_detail is not None else ()
+        self._mixed_receipt = None
         store = key = loaded = None
         if not skip_llm and not start_date and not end_date:
             store, key, loaded = self._metric_reuse(profile, required, pins, checkpoint_for_render)
             self._require_native_archive(profile, context, metrics_config, loaded)
+            if checkpoint_for_render:
+                self._mixed_receipt = self._configure_mixed_receipt(profile, context, pins, store, key)
         results = execute_metrics(
             context["es"],
             required.ids,
@@ -223,7 +258,9 @@ class TerminatorAgent:
             if elastic_source(data_config, context["es"], self.settings) != source_proof:
                 raise ValueError("共享规则出品期间 ES 来源发生变化；未出具报告，请核实版本后重新运行")
             logger.info("shared_threshold_run ES 来源 %s · 绑定指标 %d", source_proof.short, len(shared_facts))
-        if checkpoint_for_render and store is not None and key:
+        if checkpoint_for_render and store is not None and key and not (
+            self._mixed_receipt and self._mixed_receipt.plan
+        ):
             if self._verified_metric_key(profile, store, key, pins):
                 store.save_checkpoint(key, results)
             elif context.get("_verified_preview_used", bool(loaded)):

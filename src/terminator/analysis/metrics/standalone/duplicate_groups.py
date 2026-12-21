@@ -207,10 +207,7 @@ class Module:
         if diagnostic_fields(params, context.get("data_profile") or {}) is not None:
             ExactPolicy.parse(params)
         intake.Rules.parse(params, context.get("data_profile") or {})
-        query = scan_query(context, self.scan_fields(definition))
-        if intake.enabled(definition.params):
-            query["size"] = min(query["size"], 256)
-        return query
+        return scan_query(context, self.scan_fields(definition))
 
     def requires_exact_scan(self, definition: MetricDefinition) -> bool:
         return (definition.params.get(SUMMARY) is True or definition.params.get(ATTRIBUTION) is True

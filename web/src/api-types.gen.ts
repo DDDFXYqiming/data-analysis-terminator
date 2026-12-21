@@ -6475,7 +6475,11 @@ export interface components {
              * Reason
              * @enum {string}
              */
-            reason: "verified" | "not_verified" | "dependency" | "model" | "incomplete" | "raw_sample" | "unavailable" | "coverage_unknown";
+            reason: "verified" | "not_verified" | "dependency" | "model" | "incomplete" | "raw_sample" | "unavailable" | "coverage_unknown" | "snapshot_recompute" | "snapshot_verified";
+            /** Estimatedrows */
+            estimatedRows?: number;
+            /** Snapshotnote */
+            snapshotNote?: string;
         };
         /** SourceCheck */
         SourceCheck: {
