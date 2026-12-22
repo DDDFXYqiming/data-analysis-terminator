@@ -375,3 +375,30 @@
 .merge-fields { display: flex; flex-wrap: wrap; gap: 8px 18px; border: 0; padding: 0 0 4px 24px; min-width: 0; }
 .merge-fields legend { padding: 6px 0; font-size: 13px; }
 .merge-fields label { overflow-wrap: anywhere; cursor: pointer; }
+
+.import-setup-guide,
+.import-setup {
+  display: grid;
+  gap: 9px;
+  margin: 0 0 12px;
+  padding: 11px 12px;
+  border: 1px solid var(--hairline, #e6e7ea);
+  border-radius: 8px;
+  background: var(--panel-muted, #f5f6f8);
+}
+
+.import-setup-guide p,
+.import-setup p {
+  margin: 0 0 4px;
+}
+
+.import-setup-guide details {
+  color: var(--ink-secondary, #596170);
+  font-size: 12px;
+}
+
+.import-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}

@@ -4,7 +4,7 @@ import { Button, Modal, Segmented, Upload, message } from "antd";
 import { DownloadOutlined, InboxOutlined } from "@ant-design/icons";
 import type { UploadFile } from "antd";
 import { confirmAction, ImportWriteUncertain } from "../operations";
-import { discardArchive, fetchProfile, readImportHeaders, saveFieldAliases, testConnection } from "../api";
+import { discardArchive, fetchProfile, readImportHeaders, saveFieldAliases, saveProfile, testConnection } from "../api";
 import type { ConnectionTestResult } from "../api";
 import type { DataImported, DatasetState, HeaderMatchRow, HeaderPreview } from "../api";
 import { readBackup } from "../backup";
@@ -12,6 +12,31 @@ import { splitMappingRows } from "../importMapping";
 import { ArchiveDetails } from "./ArchiveDetails";
 import { getESMonthSource, type ESMonthSource } from "../api";
 import ESMonthAppend from "./ESMonthAppend";
+import ImportDataSetup, { type ImportSetupChange, type ImportSetupPane } from "./ImportDataSetup";
+
+const emptyTarget = { title: "", index: "", keys: [] as string[], revision: "", local: false,
+  readOnly: false, editable: false, keyedReview: false, fields: [] as { value: string; label: string }[] };
+
+function importTarget(detail: Awaited<ReturnType<typeof fetchProfile>>) {
+  const data = detail.parts?.data ?? {};
+  const title = detail.parts?.report?.title;
+  const local = !!detail.dataset || data.engine === "duckdb";
+  const readOnly = data.connected_read_only === true;
+  const scoped = Array.isArray(data.row_filters) ? data.row_filters.length > 0 : !!data.row_filters;
+  return {
+    title: typeof title === "string" ? title.trim() : "",
+    index: typeof data.es_index === "string" ? data.es_index.trim() : "",
+    keys: Array.isArray(data.identity_fields)
+      ? data.identity_fields.filter((k): k is string => typeof k === "string" && !!k) : [],
+    revision: detail.revision,
+    local,
+    readOnly,
+    editable: !local && !readOnly && !data.portable && !scoped,
+    keyedReview: data.adapter === "field_pool" && !!data.field_types,
+    fields: (detail.fields ?? []).filter(f => /^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(f.name))
+      .map(f => ({ value: f.name, label: f.alias && f.alias !== f.name ? f.alias + "（" + f.name + "）" : f.name })),
+  };
+}
 
 const importLimitMB = 100;
 const archiveLimitMB = 512;
@@ -63,28 +88,22 @@ export default function ImportDataModal({
   const [saving, setSaving] = useState(false);
   const [esCheck, setEsCheck] = useState<ConnectionTestResult | null>(null);
   const [dataset, setDataset] = useState<DatasetState>();
-  const [targetInfo, setTargetInfo] = useState<{ title: string; index: string; keys: string[]; keyedReview?: boolean }>({ title: "", index: "", keys: [] });
+  const [targetInfo, setTargetInfo] = useState(emptyTarget);
+  const [setupPane, setSetupPane] = useState<ImportSetupPane>();
   useEffect(() => {
     let alive = true;
-    setTargetInfo({ title: "", index: "", keys: [] });
+    setTargetInfo(emptyTarget);
+    setSetupPane(undefined);
     setColumns(null);
     setAppendByContent(false);
     setDataset(undefined);
     setEsCheck(null);
     fetchProfile(profile).then((detail) => {
       if (!alive) return;
-      const parts = (detail.parts ?? {}) as {
-        data?: Record<string, unknown> | null;
-        report?: Record<string, unknown> | null;
-      };
-      const title = typeof parts.report?.title === "string" ? parts.report.title.trim() : "";
-      const index = typeof parts.data?.es_index === "string" ? parts.data.es_index.trim() : "";
-      const keys = Array.isArray(parts.data?.identity_fields)
-        ? parts.data.identity_fields.filter((k): k is string => typeof k === "string" && !!k) : [];
-      const keyedReview = parts.data?.adapter === "field_pool" && !!parts.data?.field_types;
-      setTargetInfo({ title, index, keys, keyedReview });
+      const target = importTarget(detail);
+      setTargetInfo(target);
       setDataset(detail.dataset);
-      if (detail.dataset || parts.data?.engine === "duckdb") return;
+      if (target.local) return;
       void testConnection("es", {})
         .then((r) => { if (alive) setEsCheck(r); })
         .catch((e) => { if (alive) setEsCheck({ ok: false, kind: "es", message: e instanceof Error ? e.message : String(e) }); });
@@ -219,7 +238,37 @@ export default function ImportDataModal({
     });
   }, [initialFile, profile]);
 
+  const saveSetup = async (change: ImportSetupChange) => {
+    if (saving || busy || !targetInfo.editable) return;
+    setSaving(true);
+    const request = headerRequest.current;
+    try {
+      const live = await fetchProfile(profile);
+      const data = live.parts?.data;
+      if (request !== headerRequest.current) return;
+      if (!data || !importTarget(live).editable || live.revision !== targetInfo.revision) {
+        throw new Error("方案设置已变化，请重新打开导入窗口核对。");
+      }
+      await saveProfile(profile, { data: { ...data, ...change } }, undefined, live.revision);
+      const refreshed = await fetchProfile(profile);
+      if (request !== headerRequest.current) return;
+      setTargetInfo(importTarget(refreshed));
+      setSetupPane(undefined);
+      setColumns(null);
+      setRecreate(false);
+      setError("");
+      if ("identity_fields" in change) setAppendByContent(false);
+      if (file) void readHeaders(file);
+      message.success("已保存本方案的导入设置");
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const local = preview?.dataset || dataset;
+  const needsIndex = !!targetInfo.revision && !targetInfo.local && !targetInfo.index;
+  const needsIdentity = !!targetInfo.revision && !targetInfo.local && !targetInfo.keys.length;
+  const setupBusy = busy || reading || saving || backingUp;
   const duplicates = new Set<string>();
   for (const target of Object.values(overrides)) {
     if (!target) continue;
@@ -239,7 +288,8 @@ export default function ImportDataModal({
   const reused = !updating && !recreate && preview?.previousMapping &&
     Object.entries(preview.previousMapping).every(([key, value]) => overrides[key] === value)
     ? preview.reusableRows ?? 0 : 0;
-  const canImport = local?.writable !== false && file && preview && !result && !reading && !saving && !busy && !backingUp &&
+  const canImport = !!targetInfo.revision && !needsIndex && !targetInfo.readOnly && local?.writable !== false &&
+    file && preview && !result && !reading && !saving && !busy && !backingUp && !setupPane &&
     !(archiveToken && error) &&
     (!updating || !local || !!mergeFields?.length) && mergeModeSelected && !missing.length && !duplicates.size && !problems.some((item) => item.severity === "blocking");
 
@@ -295,7 +345,7 @@ export default function ImportDataModal({
           <span>导入数据到 {targetInfo.title || profile}</span>
           {local ? <span className="import-modal-index">
             本地文件 · {result?.dataset ? `v${result.dataset.version}` : local.version ? `v${local.version} · ${local.rowCount} 行` : "尚未导入"}
-          </span> : targetInfo.title && <span className="import-modal-index">目标索引 <code>{targetInfo.index || "（未配置）"}</code></span>}
+          </span> : targetInfo.index && <span className="import-modal-index">写入位置 <code>{targetInfo.index}</code></span>}
         </div>
       }
       open
@@ -333,10 +383,37 @@ export default function ImportDataModal({
         onImported={onImported} onPreview={onPreview}
       /> : <>
       <p className="inspect-note">
-        {!local && !targetInfo.title ? "正在核对数据源…" : local ? "先核对列名和行数。导入成功后才会启用新版本，失败不会替换原数据。"
-          : targetInfo.keys.length ? "先核对表头映射。合并更新只更新标识相同记录的所选列，其他记录保留。"
-            : "此方案没有记录标识，不能按工单号合并。请配置方案的 identity_fields，或明确选择按整行追加。"}
+        {!targetInfo.revision ? "正在核对数据源…" : targetInfo.local ? "先核对列名和行数。导入成功后才会启用新版本，失败不会替换原数据。"
+          : "先核对表头映射。合并更新只更新标识相同记录的所选列，其他记录保留。"}
       </p>
+      {!result && (needsIdentity || needsIndex) && <div className="import-setup-guide">
+        {needsIdentity && <div>
+          <p>系统还不知道用哪一列区分每条记录，暂不能按工单号合并。</p>
+          <div className="import-setup-actions">
+            {targetInfo.editable && <Button size="small" disabled={setupBusy} onClick={() => setSetupPane("identity")}>去设置记录标识</Button>}
+            {!targetInfo.readOnly && <Button size="small" type="link" disabled={setupBusy} onClick={() => {
+              setSetupPane(undefined);
+              setColumns(null);
+              setRecreate(false);
+              setAppendByContent(true);
+            }}>先按整行追加导入</Button>}
+          </div>
+        </div>}
+        {needsIndex && <div>
+          <p>还没选这份方案的写入位置。先选好，再导入，避免把数据写错地方。</p>
+          {targetInfo.editable && <Button size="small" disabled={setupBusy} onClick={() => setSetupPane("index")}>去配置索引</Button>}
+        </div>}
+        {!targetInfo.editable && <p>{targetInfo.readOnly ? "这是只读方案，不能设置写入位置或导入。"
+          : "这份方案的来源范围受保护，请在可写方案中配置后导入。"}</p>}
+        <details>
+          <summary>技术细节</summary>
+          {needsIdentity && <div><code>identity_fields</code>：用于合并更新的记录标识字段。</div>}
+          {needsIndex && <div><code>data.es_index</code>：本方案写入的具体 Elasticsearch 索引，不沿用系统默认。</div>}
+        </details>
+      </div>}
+      {setupPane && targetInfo.editable && <ImportDataSetup key={setupPane} pane={setupPane}
+        fields={targetInfo.fields} keys={targetInfo.keys} busy={saving}
+        close={() => setSetupPane(undefined)} save={saveSetup} />}
       {local && !result && <details className="dataset-details">
         <summary>本地数据集 · {local.datasetId.slice(-8)} · 版本记录</summary>
         <code>{local.datasetId}</code>
@@ -424,7 +501,7 @@ export default function ImportDataModal({
         <ArchiveDetails summary={result?.archive ?? preview.archive} result={result} />
       )}
 
-      {!archiveComplete && !result && (local || targetInfo.title) && <div className="import-method" role="radiogroup" aria-label="导入方式">
+      {!archiveComplete && !result && (local || targetInfo.revision) && <div className="import-method" role="radiogroup" aria-label="导入方式">
         <div className="import-method-title">导入方式</div>
         {local ? (
           <div className={`import-method-option${!updating && !recreate ? " is-selected" : ""}`}>
