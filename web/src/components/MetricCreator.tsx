@@ -17,7 +17,10 @@ import { SavedAggregateFields } from "./SavedAggregateFields";
 import { displayRuleProblem, type DisplayPolicy, type NumberDisplay } from "../numberDisplay";
 import { metricDelta, savedAggregate, seedMetric, type MetricUse } from "../metricEdit";
 import { AggregateFields, aggregateParams } from "./AggregateFields";
+import { AdjacentPeriodFields, adjacentInputs, adjacentParams } from "./AdjacentPeriodFields";
 import { aliasOf, formModule, moduleRestriction, omittedFormParams, sourceRestriction, requiredParam, usableModule } from "../catalogInfo";
+
+const creatableMetric = (schema: ModuleSchema) => schema.name === "period_decomposition" || usableModule(schema);
 
 function fieldGroup(param: Param, moduleName: string): "required" | "common" | "advanced" {
   if (requiredParam(param)) return "required";
@@ -289,7 +292,7 @@ export default function MetricCreator({
   onClose: () => void;
   onCreated: (id: string, revision: MetricRevisionReceipt | null) => void | Promise<void>;
 }) {
-  const usable = useMemo(() => modules.filter(m => usableModule(m) && !sourceRestriction(m, local)).map(formModule), [modules, local]);
+  const usable = useMemo(() => modules.filter(m => creatableMetric(m) && !sourceRestriction(m, local)).map(formModule), [modules, local]);
   if (!initialModule && local) initialModule = "aggregate";
   const initial = usable.find(m => m.name === initialModule);
   const [error, setError] = useState("");
@@ -302,7 +305,8 @@ export default function MetricCreator({
   const genericEdit = !!editId && !cleaning;
   const [seed] = useState<Draft>(() => ({...(initial ? buildDraft(initial) : {}),...(existing ? seedMetric(existing) : {}),
     ...(existing?.module==="auxiliary_evidence" ? {evidence_fact_id:(existing.inputs as Draft)?.facts} : {}),
-    ...(existing?.module==="result_key_join" ? {join_left_id:(existing.inputs as Draft)?.left,join_right_id:(existing.inputs as Draft)?.right} : {})}));
+    ...(existing?.module==="result_key_join" ? {join_left_id:(existing.inputs as Draft)?.left,join_right_id:(existing.inputs as Draft)?.right} : {}),
+    ...(existing?.module==="period_decomposition" ? {adjacentFactId:(existing.inputs as Draft)?.facts,adjacentReportId:(existing.inputs as Draft)?.reporting} : {})}));
   const [draft, setDraft] = useState<Draft>(seed);
   const [baseFormat,setBaseFormat] = useState(() => editId ? numberDisplay?.metrics?.[editId] : undefined);
   const [format,setFormat] = useState<NumberDisplay | undefined>(baseFormat);
@@ -363,6 +367,8 @@ export default function MetricCreator({
   const projection = moduleName === "result_projection";
   const keyJoin = moduleName === "result_key_join";
   const movement = moduleName === "rank_movement";
+  const decomposesPeriod = moduleName === "period_decomposition";
+  const adjacentPeriod = decomposesPeriod && draft.adjacent_periods === true;
   const rankMode = moduleName === "within_group_rank";
   const concentration = moduleName === "category_concentration";
   const exactConcentration = concentration && (local || draft.concentrationUseResult===true || !!draft.concentration_category_key);
@@ -385,7 +391,7 @@ export default function MetricCreator({
   const summaryRebound = summaryEdit && JSON.stringify(summarySources) !== JSON.stringify(initialSummarySources);
   const summarySourcesReady = !summaryRebound || Object.keys(summarySources).length > 0 &&
     Object.entries(summarySources).every(([alias, metric]) => initialSummarySources[alias] === metric || !!summaryPicks[alias]?.length);
-  const inputs: Record<string, string> | undefined = versionedEvidence ? evidenceInputs(draft) : keyJoin ? joinInputs(draft) : summaryRebound ? summarySources : calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
+  const inputs: Record<string, string> | undefined = adjacentPeriod ? adjacentInputs(draft) : versionedEvidence ? evidenceInputs(draft) : keyJoin ? joinInputs(draft) : summaryRebound ? summarySources : calc ? calc.inputs : projection && typeof draft.source_id === "string" && draft.source_id ? {source:draft.source_id}
     : boundRank || concentrationReady ? {source: String(draft.source_id)}
     : movement && typeof draft.current_id === "string" && typeof draft.previous_id === "string" && draft.current_id !== draft.previous_id
       && chosenRanks.includes(draft.current_id) && chosenRanks.includes(draft.previous_id)
@@ -393,6 +399,7 @@ export default function MetricCreator({
   const paramsFor = (data: Draft) => summaryEdit && schema
     ? Object.fromEntries(["prompt","pick","narrative_digits"].filter(k => data[k] !== undefined && data[k] !== null)
         .map(k => [k, data[k]]))
+    : decomposesPeriod && data.adjacent_periods === true ? adjacentParams(data)
     : keyJoin ? joinParams(data)
     : calc ? calculationDefinition(moduleName,data).params
     : portable ? genericEdit ? savedAggregate(data) : aggregateParams(poolFields, data) : schema ? {
@@ -416,7 +423,7 @@ export default function MetricCreator({
       JSON.stringify(inputs ?? existing?.inputs) !== JSON.stringify(existing?.inputs)));
   const missing = schema?.params.filter((param) => requiredParam(param) && !(param.key in params)
     && !(projection && Array.isArray(params.projection_columns) && ["key_column","value_column"].includes(param.key))
-    && !(rankResult && rawRankKeys.includes(param.key)) && !hideConcentration(param.key)) ?? [];
+    && !adjacentPeriod && !(rankResult && rawRankKeys.includes(param.key)) && !hideConcentration(param.key)) ?? [];
   const paramErrors = schema?.params.filter((param) => paramProblem(param, draft[param.key])) ?? [];
   const advancedError = windowEdit ? undefined : paramErrors.find(param => fieldGroup(param, moduleName) === "advanced")?.key;
   useEffect(() => {
@@ -455,9 +462,9 @@ export default function MetricCreator({
     ? "主题核对仅用于主表；请同时选择评分列、主题列和低评分阈值" : "";
   const windowIssue = windowEdit && ((params.window_anomaly_pct === undefined) !== (params.window_anomaly_delta === undefined))
     ? "异常判据需同时设置环比和变化量下限，或同时清空" : "";
-  const canTrial = !!schema && (!versionedEvidence || evidenceReady(draft)) && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && !windowIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement || keyJoin || rankResult || exactConcentration) || !!inputs) && (!calc || !!calc.ok);
+  const canTrial = !!schema && (!versionedEvidence || evidenceReady(draft)) && !durationIssue && !historyIssue && !nestedIssue && !scoreIssue && !windowIssue && summarySourcesReady && revisionReady && !busy && !styleBusy && !missing.length && !paramErrors.length && (!(projection || movement || keyJoin || rankResult || exactConcentration || adjacentPeriod) || !!inputs) && (!calc || !!calc.ok);
   const summaryReady = !summaryEdit || typeof draft.prompt === "string" && !!draft.prompt.trim();
-  const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged && (!keyJoin || !!trial && !trial.mock && (trial.data as Draft|undefined)?.complete===true);
+  const canSave = canTrial && summaryReady && !!id && (genericEdit || !idError) && (!editId || !!editingSnapshot) && calculationChanged && (!(keyJoin || adjacentPeriod) || !!trial && !trial.mock && (trial.data as Draft|undefined)?.complete===true);
 
   const changeParams = (next: Draft) => {
     setDraft(next);
@@ -788,9 +795,9 @@ export default function MetricCreator({
             showSearch={{ optionFilterProp: "label" }}
             value={moduleName || undefined}
             placeholder="选择模块"
-            options={[...usable, ...modules.filter(m => !usableModule(m) || sourceRestriction(m, local))].map(m => {
+            options={[...usable, ...modules.filter(m => !creatableMetric(m) || sourceRestriction(m, local))].map(m => {
               const restriction = sourceRestriction(m, local);
-              const disabled = !!restriction || (!usableModule(m) && !(savedFields && m.name === moduleName));
+              const disabled = !!restriction || (!creatableMetric(m) && !(savedFields && m.name === moduleName));
               const name = aliasOf(m.name) ? `${aliasOf(m.name)} · ${m.name}` : m.name;
               return { value: m.name, disabled, label: disabled ? `${name} · 暂不支持（${restriction || moduleRestriction(m)}）` : name };
             })}
@@ -825,6 +832,11 @@ export default function MetricCreator({
           {!advancedOpen && !genericEdit && omittedParams.filter(p => p.formOmitChangesShape === true).map(p => (
             <p className="metric-note" key={p.key}>{String(p.formOmit)}</p>
           ))}
+          {decomposesPeriod && !editId && <label>连续相邻自然月
+            <Switch aria-label="连续相邻自然月" checked={adjacentPeriod} disabled={!!busy}
+              onChange={v=>changeParams({adjacent_periods:v})}/>
+          </label>}
+          {adjacentPeriod && <AdjacentPeriodFields draft={draft} definitions={definitions} owner={id} busy={!!busy} change={changeParams}/>}
           {rankMode && !editId && <label>排名来源
             <select aria-label="排名来源" disabled={!!busy} value={rankResult ? "result" : "raw"}
               onChange={event => changeParams({...draft, rankUseResult: event.target.value === "result",
@@ -891,7 +903,7 @@ export default function MetricCreator({
             ownerId={id} saved={draft} busy={!!busy} onChange={changeParams}/> : portable ? (
             genericEdit ? <SavedAggregateFields fields={poolFields} value={draft} onChange={changeParams} disabled={!!busy || styleBusy}/>
                 : <AggregateFields fields={poolFields} draft={draft} change={changeParams} disabled={!!busy} />
-          ) : schema?.params.length ? (() => {
+          ) : !adjacentPeriod && schema?.params.length ? (() => {
             const renderOne = (param: Param) => {
               if (rankResult && rawRankKeys.includes(param.key) || hideConcentration(param.key)) return null;
               if (moduleName === "duplicate_groups" && param.key === "duplicate_month_field" && draft.duplicate_window !== "per_month") return null;

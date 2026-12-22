@@ -46,6 +46,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from terminator.analysis.metrics.standalone import adjacent_periods as adjacent
 from terminator.config.schema import MetricDefinition
 
 MISSING_GROUP = "(未填)"
@@ -180,6 +181,7 @@ def _es_period_query(
 
 class Module:
     module = "period_decomposition"
+    PARAM_SCHEMA = adjacent.PARAMS
 
     PARAM_KEYS = (
         "before",
@@ -195,13 +197,14 @@ class Module:
         "top_n",
         "before_metric",
         "after_metric",
+        *adjacent.PARAMS,
     )
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> Any:
         """只在没有上游结果时才自己查 ES。"""
         params = definition.params or {}
         inputs = context.get("metric_inputs") or {}
-        if params.get("before_metric") or params.get("after_metric") or inputs:
+        if adjacent.enabled(params) or params.get("before_metric") or params.get("after_metric") or inputs:
             return None
         field = params.get("time_field")
         group_field = params.get("group_field")
@@ -228,6 +231,8 @@ class Module:
         self, definition: MetricDefinition, response: dict[str, Any], context: dict[str, Any]
     ) -> dict[str, Any]:
         params = definition.params or {}
+        if adjacent.enabled(params):
+            return adjacent.alignment(adjacent.Plan.parse(params), context.get("metric_inputs") or {})
         group_key = str(params.get("group_key") or "group")
         count_key = str(params.get("count_key") or "count")
         top_n = int(params.get("top_n") or 0)
