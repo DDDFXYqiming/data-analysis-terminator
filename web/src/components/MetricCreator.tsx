@@ -273,6 +273,7 @@ export default function MetricCreator({
   onClose,
   initialModule,
   profileLabel,
+  addTarget,
   local = false,
   editId, impact, onLocate, numberDisplay, onDisplaySaved, displayDisabled,
 }: {
@@ -290,6 +291,7 @@ export default function MetricCreator({
   definitions?: Record<string, Record<string, unknown>>;
   initialModule: string;
   profileLabel: string;
+  addTarget?: string;
   onClose: () => void;
   onCreated: (id: string, revision: MetricRevisionReceipt | null) => void | Promise<void>;
 }) {
@@ -763,6 +765,7 @@ export default function MetricCreator({
       styles={{ body: { maxHeight: "72dvh", overflowY: "auto" } }}>
       <div className="metric-form">
           <div>保存到 · {profileLabel}</div>
+          {addTarget && <p>添加到 · {addTarget}（指标配置先保存，正文内容进入草稿）</p>}
           <p className="metric-intro">
             指标就是一个分析问题的答案。选一种计算方式（模块），配置好要看的数据字段，系统就能算出结果放到报告里。
           </p>
@@ -790,7 +793,7 @@ export default function MetricCreator({
           </label>
           <Select
             id="metric-module" aria-readonly={!!editId}
-            disabled={!!busy || !!editId}
+            disabled={!!busy || !!editId || !!addTarget}
             size="small"
             style={{ width: "100%" }}
             showSearch={{ optionFilterProp: "label" }}
@@ -1003,7 +1006,7 @@ export default function MetricCreator({
             <Tooltip title={!id || idError ? "保存前请先填写指标 ID，或点上面的「自动生成」。" : "保存后可以放到报告的图表或表格里。"}>
               <span>
                 <Button size="small" block type="primary" loading={busy === "save"} disabled={!canSave} onClick={save}>
-                  {cleaning?"保存清洗规则":"保存指标"}
+                  {cleaning ? "保存清洗规则" : addTarget ? "保存指标并添加" : "保存指标"}
                 </Button>
               </span>
             </Tooltip>
