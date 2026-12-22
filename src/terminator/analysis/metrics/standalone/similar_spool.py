@@ -12,6 +12,8 @@ ROW_WINDOW = 50_000
 DIMENSION_WINDOW = 50_000
 MIB = 1024**2
 DISK_RESERVE = 64 * 1024**2
+DEFAULT_WORK = 1_000_000_000
+MAX_WORK = 5_000_000_000
 _LIMIT = "相似核对临时盘预算或存储不可用，未发布不完整统计"
 
 _KEY = "province,grid,theme,month"
@@ -23,6 +25,7 @@ class Limits:
     scan_rows: int
     distinct_texts: int
     disk_bytes: int
+    work_units: int = DEFAULT_WORK
 
     @classmethod
     def deployment(cls):
@@ -37,7 +40,8 @@ class Limits:
 
         return cls(bounded("DAT_SIMILAR_MAX_SCAN_ROWS", 1_000_000, 10_000_000),
                    bounded("DAT_SIMILAR_MAX_DISTINCT_TEXTS", 1_000_000, 2_000_000),
-                   bounded("DAT_SIMILAR_MAX_SPOOL_MIB", 512, 2048) * MIB)
+                   bounded("DAT_SIMILAR_MAX_SPOOL_MIB", 512, 2048) * MIB,
+                   bounded("DAT_SIMILAR_MAX_WORK_UNITS", DEFAULT_WORK, MAX_WORK))
 
     def check_scan(self, count, *, trusted=False):
         if count > self.scan_rows:

@@ -78,7 +78,7 @@ function paramProblem(param: Param, value: unknown): string {
   return "";
 }
 import { TrialResultView } from "./TrialResultView";
-import { DuplicateTrialResult } from "./DuplicateTrialResult";
+import { DuplicateTrialResult, SimilarityTrialResult } from "./DuplicateTrialResult";
 import { DurationAuditTrial } from "./DurationAuditTrial";
 import { ProjectionFields } from "./ProjectionFields";
 import { ResultKeyJoinFields, joinInputs, joinParams } from "./ResultKeyJoinFields";
@@ -258,6 +258,7 @@ function ResultView({ result }: { result: MetricPreviewResult }) {
   }
   if (data.duration_totals && data.duration_rules) return <DurationAuditTrial data={data}/>;
   if (data.exact_totals && data.exact_rules) return <DuplicateTrialResult data={data}/>;
+  if (data.similar_review) return <SimilarityTrialResult data={data}/>;
   if (data.derived === true) return <p className="metric-result">该指标依赖完整分析，请运行报告查看结果。</p>;
   return <TrialResultView data={data} />;
 }

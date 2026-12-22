@@ -531,8 +531,20 @@ def _reuse_blocker(value: Any) -> str | None:
     ):
         return "unavailable"
     similarity = value.get("similar_review")
-    if isinstance(similarity, dict) and similarity.get("status") not in ("ok", "empty"):
-        return "incomplete"
+    if isinstance(similarity, dict):
+        if similarity.get("status") not in ("ok", "empty"):
+            return "incomplete"
+        if "spool_disk_limit_bytes" in similarity:
+            from .standalone.similar_spool import Limits
+
+            try:
+                requested = similarity.get("work_requested")
+                if type(requested) is not int or similarity.get("work_limit") != min(
+                    requested, Limits.deployment().work_units
+                ):
+                    return "coverage_unknown"
+            except ValueError:
+                return "coverage_unknown"
     if ("_error" in value or value.get("mock") or value.get("sample")
             or value.get("complete") is False or value.get("approximate") is True
             or any(value.get(key) for key in ("truncated", "truncatedRowSets", "rows_omitted", "errors"))
