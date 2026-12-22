@@ -4,6 +4,7 @@ import "./ScrollCue.css";
 type Props = {
   target: RefObject<HTMLElement | null>;
   fade?: boolean;
+  thumb?: boolean;
   current?: string;
 };
 
@@ -18,12 +19,12 @@ function revealFocus(root: HTMLElement, item: HTMLElement) {
   else if (rect.bottom > box.bottom - edge) root.scrollTop += rect.bottom - box.bottom + edge;
 }
 
-export function ScrollCue({ target, fade = true, current }: Props) {
-  const thumb = useRef<HTMLDivElement>(null);
+export function ScrollCue({ target, fade = true, thumb = true, current }: Props) {
+  const thumbRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const root = target.current;
-    const bar = thumb.current;
-    if (!root || !bar) return;
+    const bar = thumbRef.current;
+    if (!root) return;
     root.dataset.scrollCue = fade ? "fade" : "plain";
     let frame = 0;
     let timer = 0;
@@ -32,9 +33,10 @@ export function ScrollCue({ target, fade = true, current }: Props) {
     let hovering = false;
     const hideLater = () => {
       clearTimeout(timer);
-      if (!drag && !hovering) timer = window.setTimeout(() => delete bar.dataset.visible, 1000);
+      if (bar && !drag && !hovering) timer = window.setTimeout(() => delete bar.dataset.visible, 1000);
     };
     const wake = () => {
+      if (!bar) return;
       if (!bar.hidden) bar.dataset.visible = "";
       hideLater();
     };
@@ -46,20 +48,7 @@ export function ScrollCue({ target, fade = true, current }: Props) {
       const extent = content - height;
       const offset = Math.max(0, Math.min(extent, root.scrollTop));
       const overflow = extent > 1 && height > 0;
-      const track = Math.max(0, height - 8);
-      const length = Math.min(track, Math.max(32, track * height / Math.max(1, content)));
-      ratio = overflow ? (track - length) / extent : 0;
-      const x = ratio ? root.offsetLeft + root.clientWidth - 15 : 0;
-      const y = ratio ? root.offsetTop + 4 + ratio * offset : 0;
       if (nativeTab === null && root.tabIndex !== (overflow ? 0 : -1)) root.tabIndex = overflow ? 0 : -1;
-      if (bar.hidden !== !ratio) bar.hidden = !ratio;
-      if (ratio) {
-        bar.style.height = length + "px";
-        bar.style.transform = "translate(" + x + "px," + y + "px)";
-      } else {
-        delete bar.dataset.visible;
-        hovering = false;
-      }
       if (fade) {
         const depth = Math.min(edge, height / 3);
         const alpha = (distance: number) => !overflow || distance <= 1 ? 1 :
@@ -67,6 +56,20 @@ export function ScrollCue({ target, fade = true, current }: Props) {
         root.style.setProperty("--fade-start", String(alpha(offset)));
         root.style.setProperty("--fade-end", String(alpha(extent - offset)));
         root.toggleAttribute("data-overflow", overflow);
+      }
+      if (!bar) return;
+      const track = Math.max(0, height - 8);
+      const length = Math.min(track, Math.max(32, track * height / Math.max(1, content)));
+      ratio = overflow ? (track - length) / extent : 0;
+      const x = ratio ? root.offsetLeft + root.clientWidth - 15 : 0;
+      const y = ratio ? root.offsetTop + 4 + ratio * offset : 0;
+      if (bar.hidden !== !ratio) bar.hidden = !ratio;
+      if (ratio) {
+        bar.style.height = length + "px";
+        bar.style.transform = "translate(" + x + "px," + y + "px)";
+      } else {
+        delete bar.dataset.visible;
+        hovering = false;
       }
     };
     const schedule = () => {
@@ -81,7 +84,7 @@ export function ScrollCue({ target, fade = true, current }: Props) {
     const enter = () => { hovering = true; wake(); };
     const leave = () => { hovering = false; hideLater(); };
     const down = (e: PointerEvent) => {
-      if (!ratio || e.button !== 0 || drag) return;
+      if (!bar || !ratio || e.button !== 0 || drag) return;
       e.preventDefault();
       e.stopPropagation();
       drag = { id: e.pointerId, y: e.clientY, top: root.scrollTop };
@@ -93,7 +96,7 @@ export function ScrollCue({ target, fade = true, current }: Props) {
       if (drag && e.pointerId === drag.id && ratio) root.scrollTop = drag.top + (e.clientY - drag.y) / ratio;
     };
     const finish = (e: PointerEvent) => {
-      if (drag?.id !== e.pointerId) return;
+      if (!bar || drag?.id !== e.pointerId) return;
       drag = undefined;
       delete bar.dataset.dragging;
       leave();
@@ -109,14 +112,16 @@ export function ScrollCue({ target, fade = true, current }: Props) {
     const controller = new AbortController();
     const { signal } = controller;
     root.addEventListener("scroll", scroll, { passive: true, signal });
-    root.addEventListener("pointermove", approach, { passive: true, signal });
     root.addEventListener("focusin", focus, { signal });
-    bar.addEventListener("pointerenter", enter, { signal });
-    bar.addEventListener("pointerleave", leave, { signal });
-    bar.addEventListener("pointerdown", down, { signal });
-    bar.addEventListener("pointermove", move, { signal });
-    bar.addEventListener("lostpointercapture", finish, { signal });
-    bar.addEventListener("wheel", wheel, { passive: false, signal });
+    if (bar) {
+      root.addEventListener("pointermove", approach, { passive: true, signal });
+      bar.addEventListener("pointerenter", enter, { signal });
+      bar.addEventListener("pointerleave", leave, { signal });
+      bar.addEventListener("pointerdown", down, { signal });
+      bar.addEventListener("pointermove", move, { signal });
+      bar.addEventListener("lostpointercapture", finish, { signal });
+      bar.addEventListener("wheel", wheel, { passive: false, signal });
+    }
     const resize = new ResizeObserver(schedule);
     resize.observe(root);
     if (root.parentElement) resize.observe(root.parentElement);
@@ -142,7 +147,7 @@ export function ScrollCue({ target, fade = true, current }: Props) {
       root.style.removeProperty("--fade-start");
       root.style.removeProperty("--fade-end");
     };
-  }, [target, fade]);
+  }, [target, fade, thumb]);
 
   useLayoutEffect(() => {
     const root = target.current;
@@ -154,5 +159,5 @@ export function ScrollCue({ target, fade = true, current }: Props) {
     return () => observer.disconnect();
   }, [target, current]);
 
-  return <div ref={thumb} className="scroll-cue" aria-hidden="true" hidden />;
+  return thumb ? <div ref={thumbRef} className="scroll-cue" aria-hidden="true" hidden /> : null;
 }

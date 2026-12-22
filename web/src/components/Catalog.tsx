@@ -1,4 +1,5 @@
 import { exampleFor } from "../catalogExamples";
+import { ScrollCue } from "./ScrollCue";
 import { MiniExample, ModuleExample } from "./ModuleExample";
 import "./ModuleExample.css";
 import "./Catalog.css";
@@ -582,7 +583,7 @@ export default function Catalog({
   );
   if (!modules.length) return <div className="catalog-page"><Empty description="当前服务没有可用模块" /></div>;
 
-  return (
+  return <>
     <div className="catalog-page" ref={pageRef} onKeyDown={event => {
       if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
       if (expanded) {
@@ -619,23 +620,24 @@ export default function Catalog({
             </h3>
             <div className="catalog-grid">
               {items.map(info => (
-                <CatalogCard key={info.schema.name} info={info} open={expanded === info.schema.name}
+                <CatalogCard key={info.schema.name} info={info}
                   toggle={toggle} refs={refs} usages={usages} local={local} profile={profile}
-                  sections={sections} definitions={definitions} onCreate={onCreate} onEditMetric={onEditMetric}
-                  onQuote={onQuote} onLocate={onLocate} />
+                  sections={sections} definitions={definitions}
+                  actions={expanded === info.schema.name ? { onCreate, onEditMetric, onQuote, onLocate } : null} />
               ))}
             </div>
           </section>
         ))
       )}
     </div>
-  );
+    <ScrollCue target={pageRef} thumb={false} />
+  </>;
 }
 
 // Stable inputs let opening one card skip the other examples and their icons.
-type CatalogCardProps = Pick<CatalogProps, "profile" | "sections" | "onCreate" | "onEditMetric" | "onQuote" | "onLocate"> & {
+type CatalogCardProps = Pick<CatalogProps, "profile" | "sections"> & {
   info: ModuleInfo;
-  open: boolean;
+  actions: Pick<CatalogProps, "onCreate" | "onEditMetric" | "onQuote" | "onLocate"> | null;
   toggle: (name: string, card?: HTMLElement) => void;
   refs: ReturnType<typeof actualInputs>;
   usages: Map<string, { section: Section; index: number }[]>;
@@ -644,9 +646,9 @@ type CatalogCardProps = Pick<CatalogProps, "profile" | "sections" | "onCreate" |
 };
 
 const CatalogCard = memo(function CatalogCard({
-  info, open, toggle, refs, usages, local, profile, sections, definitions,
-  onCreate, onEditMetric, onQuote, onLocate,
+  info, actions, toggle, refs, usages, local, profile, sections, definitions,
 }: CatalogCardProps) {
+  const open = actions !== null;
   const m = info.schema;
   const demo = exampleFor(m.name);
   const kind = demo?.[0] ?? "";
@@ -685,7 +687,7 @@ const CatalogCard = memo(function CatalogCard({
       </button>
       {open && <>
         {demo && <ModuleExample kind={demo[0]} chat={!usable || !profile}
-          onUse={() => usable && profile ? onCreate(m.name) : onQuote("module:" + m.name, starter)}/>}
+          onUse={() => usable && profile ? actions.onCreate(m.name) : actions.onQuote("module:" + m.name, starter)}/>}
         <div className="gallery-meta">
         <span className="catalog-badges">
           {m.execution === "portable" && <span className="pill">本地文件 / ES</span>}
@@ -728,11 +730,11 @@ const CatalogCard = memo(function CatalogCard({
       <div className="catalog-actions">
         {usable ? (
           <>
-            <Button className="catalog-quote-button" size="small" onClick={() => onQuote("module:" + m.name, starter)}>引用到对话</Button>
-            <Button size="small" type="primary" disabled={!profile} aria-label={`用它建指标 · ${label}`} onClick={() => onCreate(m.name)}>用它建指标</Button>
+            <Button className="catalog-quote-button" size="small" onClick={() => actions.onQuote("module:" + m.name, starter)}>引用到对话</Button>
+            <Button size="small" type="primary" disabled={!profile} aria-label={`用它建指标 · ${label}`} onClick={() => actions.onCreate(m.name)}>用它建指标</Button>
           </>
         ) : (
-          <Button className="catalog-quote-button" size="small" onClick={() => onQuote("module:" + m.name, starter)}>引用到对话</Button>
+          <Button className="catalog-quote-button" size="small" onClick={() => actions.onQuote("module:" + m.name, starter)}>引用到对话</Button>
         )}
       </div>
       </>}
@@ -837,14 +839,14 @@ const CatalogCard = memo(function CatalogCard({
                 return (
                   <div key={id} style={{ overflowWrap: "anywhere", marginTop: 6 }}>
                     <code>{id}</code>
-                    {usable && onEditMetric && <Button type="link" size="small"
-                      aria-label={`编辑指标 ${id}`} onClick={() => onEditMetric(id)}>编辑指标</Button>}
+                    {usable && actions.onEditMetric && <Button type="link" size="small"
+                      aria-label={`编辑指标 ${id}`} onClick={() => actions.onEditMetric?.(id)}>编辑指标</Button>}
                     <Button type="link" size="small" aria-label={`引用指标 ${id}`}
-                      onClick={() => onQuote("metric:" + id)}>引用到对话</Button>
+                      onClick={() => actions.onQuote("metric:" + id)}>引用到对话</Button>
                     <div>
                       {(usages.get(id) ?? []).map(({section, index}) =>
                         <Button type="link" size="small" key={section.id + ":" + index}
-                          onClick={() => onLocate(section, index)}>
+                          onClick={() => actions.onLocate(section, index)}>
                           {section.title} · {index < 0 ? "小节引用" : `第 ${index+1} 块`}
                         </Button>)}
                       {!usages.has(id) && <span className="muted">未被正文直接引用</span>}

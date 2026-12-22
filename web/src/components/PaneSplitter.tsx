@@ -58,7 +58,6 @@ export default function PaneSplitter({
         return;
       }
       if (s.collapsing) {
-        onCancel();
         onCollapse();
         return;
       }

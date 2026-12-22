@@ -768,7 +768,7 @@ export function ChatPanel({
           </div>
         )}
       </div>
-      <ScrollCue target={listRef} />
+      <ScrollCue target={listRef} thumb={false} />
     </RightPanel>
   );
 }

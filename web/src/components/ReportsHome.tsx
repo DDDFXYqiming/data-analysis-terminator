@@ -1,12 +1,13 @@
 import { BookCover, Panorama, StoryPrint, Wordmark } from "./ReportArt";
-import { recent, shelfRows } from "../reportShelf";
+import { readShelfPreferences, saveShelfPreferences, shelfOrders, shelfRows, type ShelfPreferences } from "../reportShelf";
+import ReportShelf from "./ReportShelf";
 import { covers } from "../storyCatalog";
 import { hasRecovery } from "../editorRecovery";
 import ReportReviewDialog from "./ReportReviewDialog";
-import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button, Dropdown, Empty, Input, message, Spin, Tooltip } from "antd";
+import { memo, useMemo, useState } from "react";
+import { Button, Dropdown, Empty, Input, message, Popover, Radio, Segmented, Spin } from "antd";
 import {
-  FileTextOutlined, FileAddOutlined, PlusOutlined,
+  RightOutlined, FileTextOutlined, FileAddOutlined, PlusOutlined,
   SearchOutlined, SettingOutlined, MoreOutlined, LinkOutlined, CopyOutlined,
 } from "@ant-design/icons";
 import type { ProfileMeta } from "../types";
@@ -14,7 +15,7 @@ import "./ReportsHome.css";
 
 type Props = {
   profiles: ProfileMeta[];
-  memory: React.MutableRefObject<{ search: string; scroll: number }>;
+  memory: React.MutableRefObject<{ search: string }>;
   status: "loading" | "ready" | "error";
   current: string;
   currentDraft: boolean;
@@ -47,25 +48,54 @@ const ReportMenu = memo(function ReportMenu({ name, title }: { name: string; tit
   ] }}>{button}</Dropdown>;
 });
 
+function ShelfSettings({ value, change, onSettings }: {
+  value: ShelfPreferences;
+  change: (prefs: ShelfPreferences) => void;
+  onSettings: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return <Popover trigger="click" placement="bottomRight" arrow={false} open={open} onOpenChange={setOpen}
+    getPopupContainer={trigger => trigger.parentElement!}
+    content={<div className="shelf-settings" onKeyDown={event => {
+      if (event.key === "Escape") {
+        event.currentTarget.closest(".library-tools")?.querySelector("button")?.focus();
+        setOpen(false);
+      }
+    }}>
+      <div className="shelf-label">我的报告 · 排序</div>
+      <Radio.Group aria-label="我的报告排序" value={value.order}
+        onChange={event => change({ ...value, order: event.target.value })}>
+        {Object.entries(shelfOrders).map(([key, label]) =>
+          <Radio key={key} value={key} title={key === "saved" ? "按本机正式保存时间排列" : undefined}>{label}</Radio>)}
+      </Radio.Group>
+      <div className="shelf-label">排列密度</div>
+      <Segmented block aria-label="排列密度" options={["舒展", "紧凑"]} value={value.compact ? "紧凑" : "舒展"}
+        onChange={next => change({ ...value, compact: next === "紧凑" })} />
+      <button className="shelf-system" type="button" onClick={() => { setOpen(false); onSettings(); }}>
+        系统配置 <RightOutlined />
+      </button>
+    </div>}>
+    <Button type="text" aria-expanded={open} aria-label="首页设置" title="首页设置" icon={<SettingOutlined />} />
+  </Popover>;
+}
+
 export default function ReportsHome({
   profiles, memory, status, current, currentDraft, visible, unsaved, onRetry, onOpen, onNew, onImport, onDesign, onSettings,
 }: Props) {
   const [search, setSearch] = useState(memory.current.search);
   const [review, setReview] = useState(false);
-  const root = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    if (root.current && status === "ready") root.current.scrollTop = memory.current.scroll;
-  }, [status, memory]);
+  const [prefs, setPrefs] = useState(readShelfPreferences);
+  const [showExamples, setShowExamples] = useState(false);
   const updateSearch = (query: string) => {
-    memory.current = { search: query, scroll: 0 };
+    memory.current.search = query;
     setSearch(query);
   };
-  // Avoid re-reading browser storage for every row during unrelated editor updates.
+  // Refresh browser-local visits and drafts on return, not on every editor update.
   const [reports, examples] = useMemo(() => [false, true].map(samples =>
-    shelfRows(profiles, samples, current, search).map(p => ({
-      ...p, touched: recent(p.name, "save"), hasDraft: (p.name === current && currentDraft) || hasRecovery(p.name),
-    }))
-  ), [profiles, current, currentDraft, search, visible]);
+    shelfRows(profiles, samples, current, search, prefs.order,
+      name => (name === current && currentDraft) || hasRecovery(name))
+  ), [profiles, current, currentDraft, search, visible, prefs.order]);
+  const both = reports.length > 0 && examples.length > 0;
   const create = <Dropdown trigger={["click"]} placement="bottomRight" menu={{items:[
     {key:"new",icon:<FileTextOutlined/>,label:"从表格、空白或副本创建",onClick:onNew},
     {key:"review",icon:<FileTextOutlined/>,label:"从已有报告创建",onClick:()=>setReview(true)},
@@ -77,7 +107,6 @@ export default function ReportsHome({
 
   const group = (samples: boolean) => {
     const rows = samples ? examples : reports;
-    if (!rows.length) return null;
     const names = new Set<string>();
     const duplicates = new Set<string>();
     for (const item of rows) {
@@ -86,25 +115,25 @@ export default function ReportsHome({
       names.add(name);
     }
     return (
-      <section className="report-shelf" data-examples={samples || undefined} aria-label={samples ? "示例报告" : "我的报告"}>
-        <h2>{samples ? "示例报告" : "我的报告"} <span>{rows.length}</span></h2>
-        <div className="report-grid">
-          {rows.map(p => {
-            const active = current === p.name;
-            const title = p.description || p.name;
-            const display = samples ? title.replace(/（虚构）$/, "") : title;
-            const duplicate = duplicates.has(title);
-            const cover = covers[p.name]?.title === title ? covers[p.name] : undefined;
-            const touched = p.touched;
-            const stamp = Math.max(touched, p.opened);
-            const edition = !samples && !duplicate && display.match(/^(.+)（([^（）]{1,16})）$/);
-            const draft = p.hasDraft ? "有草稿" : active && unsaved ? "待处理" : "";
-            return (
-              <div className="report-entry" key={p.name} data-current={active || undefined}>
+      <ReportShelf samples={samples} compact={prefs.compact} count={rows.length} search={search.trim()}
+        order={samples ? "opened" : prefs.order} selected={!both || samples === showExamples}>
+        {rows.map(p => {
+          const active = current === p.name;
+          const title = p.description || p.name;
+          const display = samples ? title.replace(/（虚构）$/, "") : title;
+          const duplicate = duplicates.has(title);
+          const cover = covers[p.name]?.title === title ? covers[p.name] : undefined;
+          const touched = p.touched;
+          const stamp = !samples && prefs.order === "saved" ? touched : Math.max(touched, p.opened);
+          const edition = !samples && !duplicate && display.match(/^(.+)（([^（）]{1,16})）$/);
+          const draft = p.hasDraft ? "有草稿" : active && unsaved ? "待处理" : "";
+          return (
+            <div className="report-entry" key={p.name} data-current={active || undefined}>
               <button type="button" className="report-card" aria-current={active || undefined}
+                aria-description={[draft, cover?.headline].filter(Boolean).join(" · ") || undefined}
                 onClick={() => onOpen(p.name)} aria-label={`${active ? "继续" : "打开"}${title}（${p.name}）`}>
                 {cover ? <StoryPrint name={p.name} ink={cover.color} /> : <BookCover name={p.name} />}
-                <span className="report-caption">
+                <span className="report-caption" data-headline={!!cover && !duplicate || undefined}>
                   <strong title={title}>{edition ? edition[1] : display}</strong>
                   <span className="report-id">
                     {draft && <em>{draft}</em>}
@@ -118,16 +147,15 @@ export default function ReportsHome({
                 {active && <span className="report-sample" aria-label="当前报告" />}
               </button>
               <ReportMenu name={p.name} title={title} />
-              </div>
-            );
-          })}
-        </div>
-      </section>
+            </div>
+          );
+        })}
+      </ReportShelf>
     );
   };
 
   return (
-    <div className="reports-home" ref={root} onScroll={e => { memory.current.scroll = e.currentTarget.scrollTop; }}>
+    <div className="reports-home">
       {review && <ReportReviewDialog close={() => setReview(false)} openProfile={name => {setReview(false);onRetry();onOpen(name);}} />}
       <main className="reports-main">
         <header className="reports-intro">
@@ -138,9 +166,7 @@ export default function ReportsHome({
             onChange={event => updateSearch(event.target.value)} />
           <div className="report-start">{create}</div>
           <div className="library-tools">
-            <Tooltip title="系统配置" arrow={false}>
-              <Button type="text" aria-label="系统配置" icon={<SettingOutlined />} onClick={onSettings} />
-            </Tooltip>
+            <ShelfSettings value={prefs} change={next => { setPrefs(next); saveShelfPreferences(next); }} onSettings={onSettings} />
           </div>
         </header>
         {current && unsaved && (
@@ -156,7 +182,11 @@ export default function ReportsHome({
           <Empty description="还没有报告。可以新建空白报告，也可以从 Excel 或 CSV 提取字段。"/>
         ) : <>
           {!reports.length && !examples.length && <Empty description="没有匹配的报告"><Button onClick={() => updateSearch("")}>显示全部</Button></Empty>}
-          <div className="report-library">
+          <div className="report-library" data-both={both || undefined}>
+            {both && <div className="shelf-switch">
+              <button type="button" aria-pressed={!showExamples} onClick={() => setShowExamples(false)}>我的报告 <span>{reports.length}</span></button>
+              <button type="button" aria-pressed={showExamples} onClick={() => setShowExamples(true)}>示例报告 <span>{examples.length}</span></button>
+            </div>}
             {group(false)}
             {group(true)}
           </div>
