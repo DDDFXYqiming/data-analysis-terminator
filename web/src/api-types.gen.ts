@@ -2675,6 +2675,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{name}/import/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Begin */
+        post: operations["begin_api_profiles__name__import_uploads_post"];
+        /** Discard */
+        delete: operations["discard_api_profiles__name__import_uploads_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/import/uploads/parts/{part}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put */
+        put: operations["put_api_profiles__name__import_uploads_parts__part__put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/import/uploads/complete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete */
+        post: operations["complete_api_profiles__name__import_uploads_complete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/profiles/{name}/import/uploads/headers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Staged Headers */
+        post: operations["staged_headers_api_profiles__name__import_uploads_headers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4433,11 +4502,8 @@ export interface components {
         Body_review_merge_api_operations_review_merge_post: {
             /** Request */
             request: string;
-            /**
-             * File
-             * Format: binary
-             */
-            file: string;
+            /** File */
+            file?: string | null;
         };
         /** Body_confirm_api_operations__op__confirm_post */
         Body_confirm_api_operations__op__confirm_post: {
@@ -5183,11 +5249,17 @@ export interface components {
             mapping: {
                 [key: string]: string;
             };
-            /** @default false */
+            /**
+             * Appendbycontent
+             * @default false
+             */
             appendByContent?: boolean;
+            /** Mergefields */
             mergeFields?: string[] | null;
             /** Archivetoken */
             archiveToken?: string | null;
+            /** Uploadtoken */
+            uploadToken?: string | null;
         };
         /** InspectField */
         InspectField: {
@@ -7345,6 +7417,30 @@ export interface components {
              * @default 20
              */
             max_raw: number;
+        };
+        UploadManifest: {
+            /** Filename */
+            filename: string;
+            /** Size */
+            size: number;
+            /** Parts */
+            parts: string[];
+        };
+        UploadReady: {
+            /** Sha256 */
+            sha256: string;
+        };
+        UploadStatus: {
+            /** Token */
+            token: string;
+            /** Received */
+            received: number;
+            /** Chunkbytes */
+            chunkBytes: number;
+            /** Complete */
+            complete: boolean;
+            /** Expiresat */
+            expiresAt: number;
         };
     };
     responses: never;
@@ -12985,6 +13081,176 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChapterTerminology"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    begin_api_profiles__name__import_uploads_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-DAT-Upload"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadManifest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    discard_api_profiles__name__import_uploads_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-DAT-Upload"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_api_profiles__name__import_uploads_parts__part__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-DAT-Upload"?: string | null;
+            };
+            path: {
+                name: string;
+                part: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    complete_api_profiles__name__import_uploads_complete_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-DAT-Upload"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadReady"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    staged_headers_api_profiles__name__import_uploads_headers_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "X-DAT-Upload"?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

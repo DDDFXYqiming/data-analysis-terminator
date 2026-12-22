@@ -430,12 +430,13 @@ export function discardArchive(token?: string) {
   }).catch(() => undefined);
 }
 
-export async function readImportHeaders(name: string, file: File): Promise<HeaderPreview> {
+export async function readImportHeaders(name: string, file: File, signal?: AbortSignal): Promise<HeaderPreview> {
   const form = new FormData();
   form.append("file", file);
   const res = await fetch(`/api/profiles/${encodeURIComponent(name)}/import/headers`, {
     method: "POST",
     body: form,
+    signal,
   });
   if (!res.ok) {
     let detail = `${res.status}`;

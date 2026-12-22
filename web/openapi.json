@@ -8652,6 +8652,299 @@
           }
         }
       }
+    },
+    "/api/profiles/{name}/import/uploads": {
+      "post": {
+        "summary": "Begin",
+        "operationId": "begin_api_profiles__name__import_uploads_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "X-DAT-Upload",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{48}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dat-Upload"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UploadManifest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Discard",
+        "operationId": "discard_api_profiles__name__import_uploads_delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "X-DAT-Upload",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{48}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dat-Upload"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{name}/import/uploads/parts/{part}": {
+      "put": {
+        "summary": "Put",
+        "operationId": "put_api_profiles__name__import_uploads_parts__part__put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "part",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Part"
+            }
+          },
+          {
+            "name": "X-DAT-Upload",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{48}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dat-Upload"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{name}/import/uploads/complete": {
+      "post": {
+        "summary": "Complete",
+        "operationId": "complete_api_profiles__name__import_uploads_complete_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "X-DAT-Upload",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{48}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dat-Upload"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadReady"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/profiles/{name}/import/uploads/headers": {
+      "post": {
+        "summary": "Staged Headers",
+        "operationId": "staged_headers_api_profiles__name__import_uploads_headers_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "X-DAT-Upload",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{48}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Dat-Upload"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -12134,6 +12427,18 @@
               }
             ],
             "title": "Archivetoken"
+          },
+          "uploadToken": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{48}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uploadtoken"
           }
         },
         "additionalProperties": false,
@@ -19901,16 +20206,22 @@
             "title": "Request"
           },
           "file": {
-            "type": "string",
-            "format": "binary",
-            "contentMediaType": "application/octet-stream",
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "binary",
+                "contentMediaType": "application/octet-stream"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "File"
           }
         },
         "type": "object",
         "required": [
-          "request",
-          "file"
+          "request"
         ],
         "title": "Body_review_merge_api_operations_review_merge_post"
       },
@@ -21379,6 +21690,86 @@
           "metric"
         ],
         "title": "TerminologyRequest"
+      },
+      "UploadManifest": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "maxLength": 512,
+            "minLength": 1,
+            "title": "Filename"
+          },
+          "size": {
+            "type": "integer",
+            "maximum": 536870912.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Size"
+          },
+          "parts": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "type": "array",
+            "maxItems": 128,
+            "minItems": 1,
+            "title": "Parts"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "filename",
+          "size",
+          "parts"
+        ],
+        "title": "UploadManifest"
+      },
+      "UploadReady": {
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "sha256"
+        ],
+        "title": "UploadReady"
+      },
+      "UploadStatus": {
+        "properties": {
+          "token": {
+            "type": "string",
+            "title": "Token"
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received"
+          },
+          "chunkBytes": {
+            "type": "integer",
+            "title": "Chunkbytes"
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete"
+          },
+          "expiresAt": {
+            "type": "number",
+            "title": "Expiresat"
+          }
+        },
+        "type": "object",
+        "required": [
+          "token",
+          "received",
+          "chunkBytes",
+          "complete",
+          "expiresAt"
+        ],
+        "title": "UploadStatus"
       }
     }
   }
