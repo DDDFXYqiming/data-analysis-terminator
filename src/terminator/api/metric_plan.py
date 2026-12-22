@@ -73,6 +73,15 @@ def _check_inputs(metric_id, item, by_id, findings):
             check_bindings(item, by_id)
         except (ValueError, KeyError, TypeError) as exc:
             findings.append(_finding("input_type", metric_id, "inputs", str(exc)))
+    if module == "period_decomposition":
+        from terminator.analysis.metrics.standalone.adjacent_periods import check_binding
+
+        try:
+            check_binding(item, by_id)
+        except ValueError as exc:
+            findings.append(_finding("input_type", metric_id, "inputs", str(exc)))
+        if item.get("adjacent_periods") is True:
+            return
     if module == "period_decomposition" and (inputs or item.get("before_metric") or item.get("after_metric")):
         for phase in ("before", "after"):
             if item.get(phase) is not None:

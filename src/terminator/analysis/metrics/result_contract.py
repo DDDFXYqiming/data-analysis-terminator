@@ -257,6 +257,12 @@ def describe(module, params=None, result=None):
                     "source_version": column("integer")
                 }
                 composable["receipt_rows"] = ["period", "region", "feedback_count", "receipts", "pending"]
+    elif module == "period_decomposition" and (params or {}).get("adjacent_periods") is True:
+        from .standalone.adjacent_periods import ROWS, SUMMARY, declared
+
+        rows, summary, permitted = declared(params)
+        rowsets = {ROWS:rows, SUMMARY:summary}
+        composable[ROWS] = permitted
     elif module == "expected_group_coverage":
         from .standalone.expected_group_coverage import COUNTS, KEYS
 
@@ -676,11 +682,14 @@ def validate_links(items, definitions):
     from .standalone.formulas import check_formula_links, check_saved_formula_binding
     from .standalone.contribution_windows import check_bindings as check_window_bindings
     from .standalone.category_concentration import check_exact_binding
+    from .standalone.adjacent_periods import check_binding as check_adjacent
 
     for item in items:
         if any(definitions.get(dep, {}).get("module") == "source_detail"
                for dep in (item.get("inputs") or {}).values()):
             raise ValueError("工作簿原始明细不可绑定为分析或模型输入")
+        if item["module"] == "period_decomposition":
+            check_adjacent(item, definitions)
         if item["module"] == "directional_contribution":
             check_window_bindings(item, definitions)
         if item["module"] == "row_formula":

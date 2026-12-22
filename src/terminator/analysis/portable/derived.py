@@ -22,6 +22,9 @@ def _require_shape(result: dict, dimensions: list[str], measures: dict[str, set[
 def check_inputs(definition: MetricDefinition, inputs: dict[str, dict[str, Any]]) -> None:
     if definition.module in ("directional_contribution", "cumulative_contribution", "result_projection", "result_key_join", "metric_formula", "auxiliary_evidence", "category_concentration"):
         return
+    if definition.module == "period_decomposition" and definition.params.get("adjacent_periods") is True:
+        # Opt-in requires both exact scopes and full grain in the dedicated normalizer.
+        return
     sources = [v for v in inputs.values() if isinstance(v.get("measures"), list) and v.get("engine")]
     if not sources:
         return

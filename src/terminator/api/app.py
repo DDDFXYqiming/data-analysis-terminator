@@ -504,7 +504,9 @@ def _append_metric(
         raise ValueError("只有通用聚合模块接受 analysis 定义")
     summary_rebind = (req.module == "chapter_summary" and req.expected_metric is not None
                       and "inputs" in req.model_fields_set)
-    if req.inputs and not summary_rebind and req.module not in {"result_projection", "rank_movement", "metric_formula", "result_key_join", "auxiliary_evidence", "within_group_rank", "row_formula", "category_concentration"}:
+    adjacent_candidate = req.module == "period_decomposition" and (
+        req.params.get("adjacent_periods") is True or req.expected_metric is not None)
+    if req.inputs and not (summary_rebind or adjacent_candidate) and req.module not in {"result_projection", "rank_movement", "metric_formula", "result_key_join", "auxiliary_evidence", "within_group_rank", "row_formula", "category_concentration"}:
         raise ValueError("此表单不支持绑定上游")
     unknown = req.params.keys() - allowed
     if unknown:
@@ -630,7 +632,10 @@ def _append_metric(
             definition = {"id": req.id, "module": req.module, **params}
         if "field" in allowed and not str(definition.get("field") or "").strip():
             raise ValueError("field 必填：请从字段池选择聚合字段")
-        if (req.module in {"result_projection", "rank_movement", "metric_formula", "result_key_join"}
+        adjacent_binding = req.module == "period_decomposition" and definition.get("adjacent_periods") is True
+        if adjacent_candidate and req.inputs and not adjacent_binding:
+            raise ValueError("旧两期表单不支持改绑上游")
+        if (adjacent_binding or req.module in {"result_projection", "rank_movement", "metric_formula", "result_key_join"}
                 or req.module == "within_group_rank" and (inputs or any(k.startswith("rank_result_") for k in definition))
                 or req.module == "row_formula" and (inputs or any(k.startswith("formula_result_") for k in definition))
                 or req.module == "category_concentration" and (inputs or any(k.startswith("concentration_") for k in definition))):
