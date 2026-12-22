@@ -390,7 +390,15 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
             elif not partners:
                 result = req.module.normalize_pages(req.definition, read_hits(pages), context)
             else:
+                exact_stores = {}
+                if requires_exact and collector_stack is not None and (snapshot is not None or req.record_scope is not None):
+                    from .standalone.duplicate_groups import shared_exact_stores
+
+                    exact_stores = shared_exact_stores(jobs, collector_stack)
+
                 def register(job, context):
+                    if (lease := exact_stores.get(job.definition.id)) is not None:
+                        context = {**context, "_scan_exact_store": lease}
                     collector = job.module.record_collector(job.definition, context)
                     if getattr(collector, "close", None) is not None:
                         # A later finish or another metric can fail. Register

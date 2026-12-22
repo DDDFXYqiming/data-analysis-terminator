@@ -128,33 +128,44 @@ def _metric(value):
     return round(float(value), 6) if value is not None else None
 
 
+def tally_inputs(flags, completed, state, elapsed, limit, weight=1):
+    """Project additive effects once; all affected groups keep the original score order."""
+    effects = ["count", *flags]
+    if completed is True:
+        effects.append("completed")
+    if state == "reversed":
+        effects.append("time_reversed")
+    elif state.endswith("_missing"):
+        effects.append("time_missing")
+    elif state.endswith("_invalid"):
+        effects.append("time_invalid")
+    if elapsed == 0:
+        effects.append("time_equal")
+    valid = completed is not False and elapsed is not None and elapsed >= 0
+    if valid:
+        effects.append("valid_duration")
+        if elapsed > limit:
+            effects.append("overdue")
+    return effects, elapsed * weight if valid else 0
+
+
 class Tally:
+    __slots__ = ("counts", "score_sum", "micros")
+
     def __init__(self):
         self.counts = Counter()
         self.score_sum = Decimal(0)
         self.micros = 0
 
-    def add(self, flags, score, completed, state, elapsed, limit, weight=1):
+    def add_prepared(self, effects, micros, score, weight):
         c = self.counts
-        c["count"] += weight
-        if weight == 1:
-            c.update(flags)
-        else:
-            for flag in flags:
-                c[flag] += weight
+        for key in effects:
+            c[key] += weight
         if score is not None:
             c["valid_score"] += 1
             self.score_sum += score[0]
             c["low_score"] += score[1]
-        c["completed"] += weight if completed is True else 0
-        c["time_reversed"] += weight if state == "reversed" else 0
-        c["time_equal"] += weight if elapsed == 0 else 0
-        c["time_missing"] += weight if state.endswith("_missing") else 0
-        c["time_invalid"] += weight if state.endswith("_invalid") else 0
-        if completed is not False and elapsed is not None and elapsed >= 0:
-            c["valid_duration"] += weight
-            c["overdue"] += weight if elapsed > limit else 0
-            self.micros += elapsed * weight
+        self.micros += micros
 
     def dump(self, rules, has_status):
         c = self.counts
@@ -195,8 +206,9 @@ class Cube:
                 raise ValueError("质量分组过多，请缩小范围；未返回截断结果")
             self.groups[key] = Tally()
         flags, score = self.measurement(fields, label)
+        effects, micros = tally_inputs(flags, completed, state, elapsed, self.limit)
         for tally in (self.total, self.groups[key]):
-            tally.add(flags, score, completed, state, elapsed, self.limit)
+            tally.add_prepared(effects, micros, score, 1)
         if rules.low_mode and score is not None and score[1] and len(self.low_rows) < rules.low_limit:
             # No source text, IDs, row positions or original classification are copied.
             self.low_rows.append({"month": calendar["@month"], "score": numeric(score[0]),
@@ -221,14 +233,14 @@ class Cube:
         return flags, ((score, score <= rules.low_max)
                        if score is not None and rules.score_min <= score <= rules.score_max else None)
 
-    def add_shared(self, key, flags, score, completed, state, elapsed, weight, remaining):
+    def add_shared(self, key, effects, micros, score, weight, remaining):
         tally = self.groups.get(key)
         if tally is None:
             if remaining[0] == 0:
                 raise SharedQualityLimit("共享质量分组达到内存预算")
             remaining[0] -= 1
             tally = self.groups[key] = Tally()
-        tally.add(flags, score, completed, state, elapsed, self.limit, weight)
+        tally.add_prepared(effects, micros, score, weight)
 
     def finish(self):
         columns = AXIS_FIELDS[:len(self.rules.axes)]

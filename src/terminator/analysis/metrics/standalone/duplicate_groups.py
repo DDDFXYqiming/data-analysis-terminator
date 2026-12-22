@@ -12,10 +12,60 @@ from terminator.analysis.metrics.standalone.duplicate_exact import (
     ATTRIBUTION, DIAGNOSTICS, ExactPolicy, ExactRows, calendar_month, diagnostic_collector, diagnostic_fields, scalar, timestamp,
 )
 from terminator.analysis.metrics.standalone import same_record_signals as joint_signals
-from terminator.analysis.metrics.standalone.similar_review import MODE, ONLY, PARAMS as SIMILAR_PARAMS, SUMMARY, Review, Rules
+from terminator.analysis.metrics.standalone.similar_review import (
+    MODE, ONLY, PARAMS as SIMILAR_PARAMS, SUMMARY, Review, Rules, enabled as similarity_enabled,
+)
 from terminator.config.schema import MetricDefinition
 from terminator.llm_client import get_llm_client
 from terminator.logger import get_logger
+
+_EXACT_FIELDS = ("content_field", "grid_field", "theme_field", "object_field",
+                 "province_field", "time_field", "record_field", "duplicate_month_field")
+
+
+def shared_exact_stores(jobs, stack):
+    """Allocate one ordered raw-key store for exactly equivalent exact/joint readers.
+
+    The executor calls this only inside one pinned, exact, authorized scan.
+    There is no sharing through requests, cache, snapshots, or scratch paths.
+    The ordinary exact result owns the writes (including its ordered metadata);
+    joint only reads this store and computes its own signals on reduction.
+    """
+    cohorts = defaultdict(list)
+    for job in jobs:
+        p = job.definition.params
+        if (job.definition.module != "duplicate_groups" or p.get(ATTRIBUTION) is not True
+                or p.get(DIAGNOSTICS) is True or intake.enabled(p) or similarity_enabled(p)
+                or p.get("scope", "default") != "default" or job.definition.inputs):
+            continue
+        try:
+            policy = ExactPolicy.parse(p)
+            fields = tuple(p.get(k) for k in _EXACT_FIELDS)
+            fallback = p.get("fallback_objects") or []
+            if (not policy.raw or policy.window != "combined"
+                    or any(not isinstance(f, str) or not f for f in fields)
+                    or not isinstance(fallback, list) or any(not isinstance(f, str) for f in fallback)):
+                continue
+            scope = job.record_scope
+            source_identity = id(job.context.get("data_profile")), id(job.context.get("es")), id(job.context.get("snapshot"))
+            reader = (tuple(job.body["_source"]), json.dumps({k: v for k, v in job.body.items() if k != "_source"},
+                      ensure_ascii=False, separators=(",", ":")), (scope.where, scope.timezone) if scope else None)
+            key = (source_identity, reader, policy, fields, frozenset(fallback))
+            joint = joint_signals.enabled(p, joint_signals.DUPLICATE_MODE, joint_signals.DUPLICATE_PARAMS)
+            cohorts[key].append((job.definition.id, joint))
+        except (KeyError, TypeError, ValueError):
+            # Ordinary validation still runs; a non-identical configuration never shares.
+            continue
+    leases = {}
+    for cohort in cohorts.values():
+        writer = next((mid for mid, joint in cohort if not joint), None)
+        if writer is None or not any(joint for _, joint in cohort):
+            continue
+        store = ExactRows()
+        stack.callback(store.close)
+        leases.update((mid, (store, mid == writer)) for mid, _ in cohort)
+    return leases
+
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.IGNORECASE)
 
@@ -310,7 +360,13 @@ class Module:
         bucket_cap = int(params.get("similar_bucket", 40))
         similar_budget = int(params.get("similar_limit", 400000))
         kept = 0
-        exact = ExactRows()
+        shared_exact = context.get("_scan_exact_store")
+        exact, writes_exact = shared_exact if shared_exact else (ExactRows(), True)
+
+        def close_exact():
+            if shared_exact is None:
+                exact.close()
+
         semantic: dict[tuple, dict[str, Any]] = {}
         theme_totals: Counter[str] = Counter()
         theme_provinces: dict[str, Counter[str]] = defaultdict(Counter)
@@ -318,8 +374,7 @@ class Module:
         record_field = definition.text_param("record_field", default="record_id")
         month_field = definition.text_param("duplicate_month_field") or time_field
         if policy.attribution:
-            bindings = ("content_field", "grid_field", "theme_field", "object_field",
-                        "province_field", "time_field", "record_field", "duplicate_month_field")
+            bindings = _EXACT_FIELDS
             fields = (content_field, grid_field, theme_field, object_field, province_field,
                       time_field, record_field, month_field)
             types = (context.get("data_profile") or {}).get("field_types") or {}
@@ -329,14 +384,14 @@ class Module:
                     or any(types.get(f) not in {"string", "keyword", "integer", "long"}
                            for f in (grid_field, theme_field, object_field, province_field))
                     or any(f not in types for f in fields)):
-                exact.close()
+                close_exact()
                 raise ValueError("逐记录归因须配置互不相同的正文、脱敏分类、区域网格、记录号、创建时间和账期字段")
         try:
             review = Review(rules, context.get("snapshot"), min_chars, profile=context.get("profile_path"),
                             checkpoint=context.get("_scan_checkpoint") if rules.spill else None,
                             limits=context.get("_review_spill_limits")) if rules else None
         except BaseException:
-            exact.close()
+            close_exact()
             raise
         province_totals: Counter[str] = Counter()
         province_eligible: Counter[str] = Counter()
@@ -381,9 +436,10 @@ class Module:
                 else:
                     if policy.raw:
                         province_eligible[province] += 1
-                    created = timestamp(src.get(time_field)) if policy.raw and joint is None else ""
-                    actual_period = calendar_month(src.get(month_field)) if policy.attribution else ""
-                    batch.append((*key, total, province, day, order, created, theme, obj, fallback_object, actual_period))
+                    if writes_exact:
+                        created = timestamp(src.get(time_field)) if policy.raw and joint is None else ""
+                        actual_period = calendar_month(src.get(month_field)) if policy.attribution else ""
+                        batch.append((*key, total, province, day, order, created, theme, obj, fallback_object, actual_period))
                 # Similar and semantic candidates remain separate from exact counts.
                 # The new policy never mixes independent province/month scopes.
                 scoped = policy.raw or policy.window == "per_month"
@@ -413,11 +469,13 @@ class Module:
                         bucket["count"] += 1
                         bucket["provinces"].add(province)
                         bucket["dates"].add(day)
-            exact.add_page(batch)
+            if writes_exact:
+                exact.add_page(batch)
 
         def finish():
             state = {
-                "details": exact.finish(policy.minimum, policy.attribution, joint),
+                "details": (exact.finish(policy.minimum, policy.attribution, joint) if shared_exact is None
+                            else exact.finish(policy.minimum, policy.attribution, joint, release=False)),
                 "policy": policy,
                 "exclusions": exclusions,
                 "semantic": semantic,
@@ -439,7 +497,7 @@ class Module:
 
         def close():
             try:
-                exact.close()
+                close_exact()
             finally:
                 if review is not None:
                     review.close()
