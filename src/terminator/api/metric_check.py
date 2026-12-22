@@ -26,7 +26,8 @@ def _referenced_metrics(profile: dict[str, Any], *, invalid=None) -> dict[str, l
     from terminator.analysis.metrics.result_contract import unavailable_duplicate_path
     from terminator.config.fact_references import EXPLICIT_FIELDS, FINDING_FIELDS, OVERVIEW_REF, PROSE_SLOTS, parts
     from terminator.render.ledger_reconciliation import configured_control_metrics, sheet_bindings
-    from terminator.render.xlsx_ledger import section_sheet_positions
+    from terminator.render.ledger_compose import resolve_composition, validate_composition_sources, workbook_sources
+    from terminator.render.xlsx_ledger import configured_route_names, section_sheet_positions
 
     required = metric_requirements_from_profile(profile, include_reconciliation=False)
     definitions = {str(m["id"]): m for m in (profile.get("metrics") or {}).get("metrics", []) if m.get("id")}
@@ -125,10 +126,25 @@ def _referenced_metrics(profile: dict[str, Any], *, invalid=None) -> dict[str, l
                 add(mid, chapter_path)
         touches((templates.get("chapter_overviews") or {}).get(chapter.id), OVERVIEW_REF, f"{chapter_path} / 概要")
 
-    for key, ledger in (render.get("ledgers") or {}).items():
+    ledgers = render.get("ledgers") or {}
+    available = workbook_sources(ledgers)
+    routed = configured_route_names(render)
+    for key, ledger in ledgers.items():
         add(ledger.get("metric"), f"台账「{key}」")
     for (ledger, index), (metric, title, block) in sheet_bindings(render, validate_ids=False)[1].items():
         where = f"台账「{ledger}」/ 工作表「{title}」(第 {index + 1} 张)"
+        try:
+            plan = resolve_composition(block, available, routed)
+            if plan is not None:
+                for source in plan.sources:
+                    add(source.metric, f"{where} / 来源工作表「{source.name}」")
+                validate_composition_sources(plan, definitions)
+                continue
+        except ValueError as exc:
+            if invalid is not None:
+                invalid.append({"kind": "invalid_ledger_composition", "severity": "blocking", "target": title,
+                                "message": str(exc), "where": [where], "fix": "在台账合并配置中核对实际来源和共同字段"})
+            continue
         add(metric, where)
         table(block, metric, where)
     for section, _, _, block in section_sheet_positions({**render, "report": profile.get("report")}):

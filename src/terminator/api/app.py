@@ -2217,7 +2217,7 @@ def create_app() -> FastAPI:
             from terminator.render.ledger_directory import business_sheet, worksheet_intro
 
             names = configured_route_names(render)
-            validate_compositions(render["ledgers"], names)
+            validate_compositions(render["ledgers"], names, definitions_of(cfg))
             validate_cross_ledger_layout(cfg.get("report") or {}, render)
             plan_rules(render, definitions_of(cfg), names)
             for ledger in render["ledgers"].values():

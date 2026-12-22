@@ -14,6 +14,7 @@ from terminator.render.table_rows import table_cell
 MAX_COMPOSE_ROWS = 200_000
 MAX_COMPOSE_SOURCES = 12
 MAX_COMPOSE_COLUMNS = 100
+COMPOSE_ROW_KEY = "__composed__"
 TRACE_HEADERS = ("来源工作表", "来源记录数")
 _BANNED = re.compile(r"[\x00-\x1f\\/?*:\[\]]|^'|'$")
 _RESERVED = re.compile(r"^目录\d*$| \(续\d+\)$")
@@ -99,7 +100,8 @@ def plan_composition(block: dict, available: dict, routed: set[str]) -> Composit
         if name.casefold() in routed:
             raise ValueError(f"来源工作表「{name}」有正文追加段，不能当作一个普通结果集")
         if (source.block is block or not source.metric or not source.block.get("rows")
-                or source.block.get("nested") or "compose" in source.block or "group_by" in source.block):
+                or source.block.get("nested") or "compose" in source.block or "group_by" in source.block
+                or str(source.block["rows"]).strip() == COMPOSE_ROW_KEY):
             raise ValueError(f"来源工作表「{name}」不是普通的独立工作表，不能合并")
         try:
             missing = selected.keys() - _columns(source.block).keys()
@@ -117,31 +119,73 @@ def plan_composition(block: dict, available: dict, routed: set[str]) -> Composit
                                                 if name == "suffix" and isinstance(column.get("number_display"), dict)
                                                 else column.get(name)), str) and value.strip()}
             if len(values) > 1:
-                raise ValueError(f"共同字段「{key}」在来源中声明了不同的单位或格式，请先核对口径")
+                locations = "、".join(f"「{source.name}」" for source in sources)
+                raise ValueError(f"共同字段「{key}」在来源 {locations} 中声明了不同的单位或格式，请先核对口径")
     return Composition(sources, list(selected), list(selected.values()), block["compose"]["duplicates"] == "exact")
 
 
-def validate_compositions(config: dict, routed: set[str]) -> None:
+def resolve_composition(block: dict, available: dict, routed: set[str]) -> Composition | None:
+    """Recognize the synthetic target only after resolving a real composition."""
+    if "compose" in block:
+        return plan_composition(block, available, routed)
+    if str(block.get("rows") or "").strip() == COMPOSE_ROW_KEY:
+        name = block.get("sheet_name") or block.get("title") or "未命名"
+        raise ValueError(f"工作表「{name}」的 {COMPOSE_ROW_KEY} 仅用于已配置来源的合并工作表")
+    return None
+
+
+def validate_composition_sources(plan: Composition, definitions: dict) -> None:
+    from terminator.analysis.metrics.result_contract import unavailable_duplicate_path
+
+    for source in plan.sources:
+        if source.metric not in definitions:
+            raise ValueError(f"来源工作表「{source.name}」的指标「{source.metric}」不存在")
+        block = source.block
+        rows = str(block["rows"]).strip()
+        values = block.get("value")
+        fields = [*values] if isinstance(values, list) else [values]
+        fields.extend(block.get(key) for key in ("label", "group", "row_key", "col_key"))
+        fields.extend(column["key"] for column in block["columns"])
+        fields.extend(rule.get("key") for key in ("row_filter", "table_order")
+                      if isinstance(rule := block.get(key), dict))
+        for path in (rows, *(f"{rows}.{key}" for key in fields if isinstance(key, str) and key)):
+            if hint := unavailable_duplicate_path(definitions[source.metric], path):
+                raise ValueError(f"来源工作表「{source.name}」的指标「{source.metric}」未计算「{path}」；{hint}")
+
+
+def validate_compositions(config: dict, routed: set[str], definitions: dict | None = None) -> None:
     available = workbook_sources(config)
     for choices in available.values():
         for source in choices:
-            if "compose" in source.block:
-                plan_composition(source.block, available, routed)
+            plan = resolve_composition(source.block, available, routed)
+            if plan is not None and definitions is not None:
+                validate_composition_sources(plan, definitions)
 
 
 def composed_rows(block: dict, plan: Composition,
                   get_result: Callable[[str], dict],
                   project: Callable[[dict, dict, SheetAudit], tuple[list[str], list[list[Any]]]],
                   audit: SheetAudit) -> tuple[list[str], list[list[Any]]]:
+    from terminator.analysis.metrics.result_contract import composition_coverage
+
     values: list[list[Any]] = []
     all_sources: list[tuple[list[str], int]] = []
     row_ids: dict[tuple, int] = {}
     count = 0
     for source in plan.sources:
         data = get_result(source.metric)
-        if not data or data.get("_error") or data.get("status") in ("failed", "error", "missing_source"):
-            raise ValueError(f"来源工作表「{source.name}」没有可用指标结果，未生成合并表")
-        if table_cell(data, str(source.block["rows"])) is None:
+        row_set = str(source.block["rows"]).strip()
+        coverage = composition_coverage(data, row_set)
+        if not data or coverage == "unavailable" or data.get("sample") or data.get("mock"):
+            raise ValueError(f"来源工作表「{source.name}」没有完整可用或已授权的指标结果，未生成合并表")
+        states = data.get("rowset_coverage") or {}
+        # The public legacy similarity summary predates per-rowset receipts:
+        # only its own status is relevant, not a sibling display/sampling cap.
+        similar = data.get("similar_review") if row_set.startswith("similar_") else None
+        if (coverage == "limited" or states.get(row_set) == "unknown" or data.get("status") == "unknown"
+                or isinstance(similar, dict) and similar.get("status") == "partial"):
+            raise ValueError(f"来源工作表「{source.name}」的「{row_set}」只返回部分／未知范围，未生成合并表")
+        if table_cell(data, row_set) is None:
             raise ValueError(f"来源工作表「{source.name}」找不到指定行集，不使用其他行集替代")
         scope = SheetAudit(source.name, source.metric)
         track_missing(data, scope)
