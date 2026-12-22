@@ -361,7 +361,10 @@ def describe(module, params=None, result=None):
                 fields.update(dict.fromkeys(SPILL_FIELDS, column("integer")))
                 fields["dimension_rows_total"] = column("integer", nullable=True)
             scalars.update({f"similar_review.{key}": value for key, value in fields.items()})
-            rowsets["similar_review_summary"] = {**fields, **dict.fromkeys(("status", "window", "note"), label)}
+            audit = {"distance_unit": label, "denominator_unit": label, "normalization": label,
+                     "casefold": column("boolean")}
+            scalars.update({f"similar_review.{key}": value for key, value in audit.items()})
+            rowsets["similar_review_summary"] = {**fields, **audit, **dict.fromkeys(("status", "window", "note"), label)}
             group = column("string", nullable=True, group=True)
             samples = {**dict.fromkeys(GROUP, group), "similarity": number}
             if params.get(BUDGETED):
@@ -382,6 +385,8 @@ def describe(module, params=None, result=None):
                     **dict.fromkeys(SUMMARY_COUNTS, count),
                     "max_similarity": column("number", nullable=True),
                 }
+                if params.get(BUDGETED):
+                    composable["similar_dimension_rows"] = [*SUMMARY_KEYS, "window", *SUMMARY_COUNTS, "max_similarity"]
         # Keep the type so a saved formula survives a mode switch. The formal
         # preflight checks availability separately, and previews return null.
         scalars.update(dict.fromkeys((

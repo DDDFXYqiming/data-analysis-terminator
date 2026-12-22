@@ -14,7 +14,8 @@ type SimilarReview = { source_version: number | null; status: "ok" | "empty" | "
   observed: number; compared: number; exact_copies: number; missing_key: number; short_content: number;
   long_content: number; comparison_omitted: number; candidate_groups: number; candidate_pairs: number; display_omitted: number; note: string; retained_text_bytes?: number;
   work_units?: number; work_limit?: number; limited_partitions?: number; unlocated_limit_rows?: number;
-  completed_texts?: number };
+  completed_texts?: number; uncomputed_texts?: number; scope_eligible?: number; scope_excluded?: number;
+  work_requested?: number; distance_unit?: string; denominator_unit?: string; normalization?: string; casefold?: boolean };
 type SimilarPair = {province: string; grid: string; theme: string; month?: string; anchor_row: number;
   candidate_row: number; similarity: number};
 
@@ -32,6 +33,11 @@ function SimilarReview({ totals, pairs, groups, partitions }: {
     <p>{totals.note}</p>
     <p>{totals.source_version === null ? "ES 当前取数窗口" : `主表 v${totals.source_version}`} ·
       相似阈值 {totals.threshold} · 授权范围内 {totals.observed} 行</p>
+    {totals.distance_unit && totals.distance_unit !== "representative" && <p>
+      {totals.distance_unit === "utf8_bytes" ? "UTF‑8 字节距离（历史兼容）" : "Unicode 码点距离"} /
+      较长文字码点数 · {totals.normalization === "nfc" ? "NFC 归一化" : "不归一化"} ·
+      {totals.casefold ? "忽略大小写" : "区分大小写"}</p>}
+    {totals.scope_eligible !== undefined && <p>候选范围 {totals.scope_eligible} 行 · 主题筛除 {totals.scope_excluded ?? 0} 行</p>}
     <p>{totals.status === "partial" ? "不完整 · " : ""}已观察 {totals.candidate_groups} 组、{totals.candidate_pairs} 对；
       {totals.completed_texts === undefined ? `参与比较 ${totals.compared} 个不同文本` :
         `进入比较集 ${totals.compared} 个不同文本，完整统计分区的文本 ${totals.completed_texts} 个`}，
@@ -41,7 +47,9 @@ function SimilarReview({ totals, pairs, groups, partitions }: {
       超比较上限 {totals.comparison_omitted} · 未显示证据 {totals.display_omitted}</p>
     {totals.work_units !== undefined && <p>比较工作 {totals.work_units} / {totals.work_limit} ·
       估算已保留文本及分组 {totals.retained_text_bytes} 字节 · 未完成分区 {totals.limited_partitions} ·
-      未能定位分区的受限记录 {totals.unlocated_limit_rows}</p>}
+      未能定位分区的受限记录 {totals.unlocated_limit_rows}
+      {totals.work_requested !== undefined && totals.work_requested !== totals.work_limit && ` · 请求额度 ${totals.work_requested}`}
+      {totals.uncomputed_texts !== undefined && ` · 未完成分区的不同文本 ${totals.uncomputed_texts}`}</p>}
     {partitions && <details>
       <summary>各地区、分区代号与主题的比较覆盖（{partitions.length} 个分区）</summary>
       <p>分区代号仅供本次核对，不能跨期关联。</p>
@@ -70,6 +78,13 @@ function SimilarReview({ totals, pairs, groups, partitions }: {
         相似度 {row.similarity.toFixed(3)}</li>)}
     </ul></details>}
   </section>;
+}
+
+export function SimilarityTrialResult({ data }: {data: Record<string, unknown>}) {
+  return <SimilarReview totals={data.similar_review as SimilarReview}
+    pairs={(data.similar_evidence_rows ?? []) as SimilarPair[]}
+    groups={data.similar_dimension_rows as SimilarDimension[] | undefined}
+    partitions={data.similar_partition_rows as SimilarPartition[] | undefined}/>;
 }
 
 export function DuplicateTrialResult({ data }: {data: Record<string, unknown>}) {
@@ -114,10 +129,7 @@ export function DuplicateTrialResult({ data }: {data: Record<string, unknown>}) 
       </li>)}
     </ul></details>}
     {data.similar_review ?
-      <SimilarReview totals={data.similar_review as SimilarReview}
-        pairs={(data.similar_evidence_rows ?? []) as SimilarPair[]}
-        groups={data.similar_dimension_rows as SimilarDimension[] | undefined}
-        partitions={data.similar_partition_rows as SimilarPartition[] | undefined}/> :
+      <SimilarityTrialResult data={data}/> :
       <p>相似候选 {Number(data.similar_group_count)} 组，仅供复核，不能和精确余量相加。</p>}
   </section>;
 }

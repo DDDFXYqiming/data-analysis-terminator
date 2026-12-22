@@ -8,6 +8,9 @@ from fractions import Fraction
 from itertools import pairwise
 from math import isfinite
 from sys import getsizeof
+from unicodedata import normalize
+
+from .similar_spool import DEFAULT_WORK, MAX_WORK, ROW_WINDOW
 
 from terminator.analysis.metrics.standalone.duplicate_exact import calendar_month
 from terminator.analysis.metrics.standalone.same_record_signals import display_labels
@@ -17,6 +20,15 @@ MODE = "duplicate_similar_evidence"
 SUMMARY = "duplicate_similar_summary"
 METHOD = "duplicate_similar_method"
 ADJACENT = "adjacent_edit_strict"
+DISTANCE = "duplicate_similar_distance"
+CHARACTERS = "unicode_codepoints"
+LEGACY_BYTES = "utf8_bytes_with_character_denominator"
+NORMALIZATION = "duplicate_similar_normalization"
+CASEFOLD = "duplicate_similar_casefold"
+INCLUDE = "duplicate_similar_include_labels"
+EXCLUDE = "duplicate_similar_exclude_labels"
+AUDIT_LABELS = ("distance_unit", "denominator_unit", "normalization", "casefold")
+SCOPE_COUNTS = ("scope_eligible", "scope_excluded")
 MIN_LENGTH = "duplicate_adjacent_min_chars"
 MAX_LENGTH = "duplicate_adjacent_max_chars"
 BUDGETED = "duplicate_similar_budgeted"
@@ -31,11 +43,18 @@ SPILL_FIELDS = ("spool_disk_bytes", "spool_cache_bytes", "uncomputed_texts", "sp
                 "partition_offset", "partition_returned", "partition_not_returned",
                 "dimension_rows_total", "dimension_rows_returned")
 BUDGET_FIELDS = ("retained_text_bytes", "work_units", "work_limit", "limited_partitions", "unlocated_limit_rows",
-                 "completed_texts")
+                 "completed_texts", "work_requested")
 PARAMS = {
     BUDGETED: {"type": "boolean", "desc": "使用文本内存及比较工作预算（不使用旧每组／总条数上限）"},
     MEMORY: {"type": "integer", "desc": "预算模式估算文本内存 KiB（64–32768，默认 8192）"},
-    WORK: {"type": "integer", "desc": "比较工作单位（默认 20000000；有界落盘允许至 1000000000）"},
+    WORK: {"type": "integer", "desc": "比较工作单位（默认 20000000；仅相似落盘可显式申请较高额度，受部署保护）"},
+    DISTANCE: {"type": "enum", "options": [CHARACTERS, LEGACY_BYTES],
+               "desc": "严格相邻：默认 Unicode 码点；历史兼容用 UTF-8 字节距离、仍除以较长文字的码点数"},
+    NORMALIZATION: {"type": "enum", "options": ["none", "nfc"],
+                    "desc": "仅相似候选使用的 Unicode 归一化；默认保留原文"},
+    CASEFOLD: {"type": "boolean", "desc": "仅相似候选忽略 Unicode 大小写（先折叠再按配置 NFC）"},
+    INCLUDE: {"type": "array", "itemType": "string", "desc": "仅比较这些已授权主题标签（空则不限制）"},
+    EXCLUDE: {"type": "array", "itemType": "string", "desc": "不在相似候选中比较这些主题标签；不改变其他统计"},
     SPILL: {"type": "boolean", "desc": "在预算模式用受限临时盘按分区完整排序去重；不提高内存缓存"},
     ONLY: {"type": "boolean", "desc": "仅计算相似候选（需落盘和地区主题汇总，不产生旧精确统计或语义结果）"},
     PARTITION_LIMIT: {"type": "integer", "desc": "落盘分区明细最多返回 0–50000 行，0 只保留汇总，不影响比较"},
@@ -49,7 +68,7 @@ MAX_TEXT = 512
 STRING_TYPES = TEXT | {"text"}
 BUCKET_LIMIT = 20_000
 COUNTS = ("observed", "compared", "exact_copies", "missing_key", "short_content",
-          "long_content", "comparison_omitted", "candidate_groups", "candidate_pairs", "display_omitted")
+          "long_content", "comparison_omitted", "candidate_groups", "candidate_pairs", "display_omitted", *SCOPE_COUNTS)
 GROUP = ("province", "grid", "theme", "month")
 SUMMARY_KEYS = ("province", "theme", "month")
 SUMMARY_COUNTS = ("group_count", "involved_count", "leave_one_excess", "candidate_pairs")
@@ -67,7 +86,17 @@ def deployment_limits(params):
     limits = Limits.deployment()
     # Raising the authorized scan ceiling must not implicitly expand the
     # independent legacy exact path, which keeps per-group business-ID sets.
-    return limits if params.get(ONLY) is True else replace(limits, scan_rows=min(limits.scan_rows, 1_000_000))
+    return limits if params.get(ONLY) is True else replace(limits, scan_rows=min(limits.scan_rows, 1_000_000),
+                                                          work_units=min(limits.work_units, DEFAULT_WORK))
+
+
+def _scope_labels(params, key):
+    values = params.get(key, [])
+    if (not isinstance(values, list) or len(values) > 100
+            or any(not isinstance(v, str) or _label(v) != v or v != v.strip() for v in values)
+            or len(set(values)) != len(values)):
+        raise ValueError("相似筛选请选择最多 100 个无重复的非空主题标签")
+    return frozenset(values)
 
 
 @dataclass(frozen=True)
@@ -91,6 +120,11 @@ class Rules:
     only: bool = False
     partition_limit: int = 50_000
     partition_offset: int = 0
+    distance: str = CHARACTERS
+    normalization: str = "none"
+    casefold: bool = False
+    include: frozenset[str] = frozenset()
+    exclude: frozenset[str] = frozenset()
 
     @classmethod
     def parse(cls, params, policy, data):
@@ -106,12 +140,11 @@ class Rules:
         if type(spill) is not bool or (spill and not budgeted):
             raise ValueError("有界落盘需开启相似比较预算模式")
         text_budget, work_budget = params.get(MEMORY, 8192), params.get(WORK, 20_000_000)
-        if (type(text_budget) is not int or not 64 <= text_budget <= 32768
-                or type(work_budget) is not int or not 1000 <= work_budget <= (1_000_000_000 if spill else 100_000_000)):
-            raise ValueError("相似比较的文本内存或比较工作预算超出可配置范围")
-        from .similar_spool import ROW_WINDOW
-
         only = params.get(ONLY, False)
+        work_ceiling = (MAX_WORK if only is True else DEFAULT_WORK) if spill else 100_000_000
+        if (type(text_budget) is not int or not 64 <= text_budget <= 32768
+                or type(work_budget) is not int or not 1000 <= work_budget <= work_ceiling):
+            raise ValueError("相似比较的文本内存或比较工作预算超出可配置范围")
         if type(only) is not bool or only and (not spill or not summarize or locations):
             raise ValueError("仅相似需启用有界落盘与地区主题汇总，不能同时显示来源定位")
         partition_limit, partition_offset = params.get(PARTITION_LIMIT, ROW_WINDOW), params.get(PARTITION_OFFSET, 0)
@@ -123,8 +156,17 @@ class Rules:
         adjacent = method == ADJACENT
         if method not in ("representative", ADJACENT) or (not adjacent and any(k in params for k in (MIN_LENGTH, MAX_LENGTH))):
             raise ValueError("请选择相邻编辑距离后再填写相邻法文字长度")
+        distance = params.get(DISTANCE, CHARACTERS)
+        normalization = params.get(NORMALIZATION, "none")
+        casefold = params.get(CASEFOLD, False)
+        include, exclude = _scope_labels(params, INCLUDE), _scope_labels(params, EXCLUDE)
+        if (distance not in (CHARACTERS, LEGACY_BYTES) or normalization not in ("none", "nfc")
+                or type(casefold) is not bool or include & exclude):
+            raise ValueError("请选择有效相似距离、归一化及不冲突的主题筛选")
+        if not adjacent and any(k in params for k in (DISTANCE, NORMALIZATION, CASEFOLD)):
+            raise ValueError("距离单位与文字转换只适用于严格相邻编辑距离")
         if not (locations or summarize):
-            if adjacent or budgeted:
+            if adjacent or budgeted or any(k in params for k in (INCLUDE, EXCLUDE)):
                 raise ValueError("相邻法或预算模式需开启地区主题汇总或脱敏候选核对")
             return None
         minimum, maximum = params.get(MIN_LENGTH, 12), params.get(MAX_LENGTH, 90)
@@ -160,7 +202,8 @@ class Rules:
             if type(cap) is not int or not low <= cap <= high:
                 raise ValueError(f"脱敏核对的每组／总比较量／展示上限须在 {low} 至 {high}（当前项）")
         return cls(partition, content, month, threshold, *caps, locations, summarize, adjacent, minimum, maximum,
-                   budgeted, text_budget * 1024, work_budget, spill, only, partition_limit, partition_offset)
+                   budgeted, text_budget * 1024, work_budget, spill, only, partition_limit, partition_offset,
+                   distance, normalization, casefold, include, exclude)
 
 
 def _label(value, *, numeric=False):
@@ -189,11 +232,14 @@ class Review:
         self.retained = self.work = self.unlocated = 0
         self.checkpoint = checkpoint
         self.spool = None
+        self.work_limit = rules.work_budget
         if rules.spill:
             from .similar_spool import SimilarSpool
 
+            deployment = limits or deployment_limits({ONLY: rules.only})
+            self.work_limit = min(self.work_limit, deployment.work_units)
             self.spool = SimilarSpool(profile, rules.text_budget, in_order=not (rules.summarize or rules.adjacent),
-                                      limits=limits or deployment_limits({ONLY: rules.only}))
+                                      limits=deployment)
 
     def close(self):
         if self.spool is not None:
@@ -231,7 +277,7 @@ class Review:
         self.counts["compared"] += 1
 
     def _charge(self, units):
-        if self.work + units > self.rules.work_budget:
+        if self.work + units > self.work_limit:
             raise _WorkLimit
         previous = self.work
         self.work += units
@@ -251,8 +297,16 @@ class Review:
         if not (province and grid and theme) or (rules.month and not month):
             self.counts["missing_key"] += 1
             return
+        if theme in rules.exclude or (rules.include and theme not in rules.include):
+            self.counts["scope_excluded"] += 1
+            return
+        self.counts["scope_eligible"] += 1
         raw = source.get(rules.content)
         text = (raw if rules.adjacent else "".join(raw.split())) if isinstance(raw, str) else ""
+        if rules.casefold:
+            text = text.casefold()
+        if rules.normalization == "nfc":
+            text = normalize("NFC", text)
         minimum, maximum = (rules.minimum, rules.maximum) if rules.adjacent else (self.min_chars, MAX_TEXT)
         if not text.strip().strip("*＊") or len(text) < minimum:
             self.counts["short_content"] += 1
@@ -280,6 +334,12 @@ class Review:
         bucket[text] = pos
         self.counts["compared"] += 1
 
+    def _adjacent_inputs(self, left: str, right: str):
+        denominator = max(len(left), len(right))
+        if self.rules.distance == LEGACY_BYTES:
+            return left.encode("utf-8"), right.encode("utf-8"), denominator
+        return left, right, denominator
+
     def _bounded_partition(self, bucket, cluster_candidates, sample_limit):
         scores, samples = {}, []
         result = {**dict.fromkeys(SUMMARY_COUNTS, 0), "max_similarity": None}
@@ -299,8 +359,9 @@ class Review:
             connected = False
             threshold = Fraction(str(self.rules.threshold))
             for (left, lp), (right, rp) in pairwise(items):
-                self._charge(1 + len(left) * len(right))
-                value = _adjacent_above_threshold(left, right, threshold)
+                a, b, denominator = self._adjacent_inputs(left, right)
+                self._charge(1 + len(a) * len(b))
+                value = _adjacent_above_threshold(a, b, threshold, denominator)
                 if value is not None:
                     accepted(lp, rp, value, not connected)
                     connected = True
@@ -339,8 +400,9 @@ class Review:
                     seen += 1
                     if previous is not None:
                         left, lp = previous
-                        self._charge(1 + len(left) * len(text))
-                        score = _adjacent_above_threshold(left, text, threshold)
+                        a, b, denominator = self._adjacent_inputs(left, text)
+                        self._charge(1 + len(a) * len(b))
+                        score = _adjacent_above_threshold(a, b, threshold, denominator)
                         if score is not None:
                             accept(lp, pos, score, not connected)
                             connected = True
@@ -485,12 +547,13 @@ class Review:
             if rules.adjacent:
                 connected = False
                 for (left, left_pos), (right, right_pos) in pairwise(sorted(bucket.items())):
-                    work += len(left) * len(right)
+                    a, b, denominator = self._adjacent_inputs(left, right)
+                    work += len(a) * len(b)
                     if work > _MAX_EDIT_WORK:
                         counts["comparison_omitted"] += 1
                         incomplete = True
                         continue
-                    score = _adjacent_above_threshold(left, right, threshold)
+                    score = _adjacent_above_threshold(a, b, threshold, denominator)
                     if score is None:
                         connected = False
                         continue
@@ -547,8 +610,9 @@ class Review:
         note = (f"同地区、网格、脱敏主题（{window}）；比较去空白的不同文本，各候选与组内代表比较。"
                 "只供人工复核，不等于同一事项或实际核减，也不与精确余量相加。")
         if rules.adjacent:
-            note = (f"同地区、网格、脱敏主题（{window}）；原文字数 {rules.minimum}–{rules.maximum} 含端点，"
-                    "去重后按文字稳定排序，只比较相邻；1－编辑距离／较长长度严格大于阈值，未先舍入。"
+            distance_label = "UTF-8 字节距离（历史兼容）" if rules.distance == LEGACY_BYTES else "Unicode 码点距离"
+            note = (f"同地区、网格、脱敏主题（{window}）；用于比较的文字码点数 {rules.minimum}–{rules.maximum} 含端点，"
+                    f"去重后按文字稳定排序，只比较相邻；1－{distance_label}／较长文字的码点数，严格大于阈值，未先舍入。"
                     "仅为候选，不等于实际核减，也不与精确余量相加。")
         if incomplete:
             note += " 有记录未参加比较；只报告已观察的候选，不能作为全量结论。"
@@ -562,13 +626,21 @@ class Review:
         if rules.budgeted:
             note += (" 只计已完成的分区；partial 分区的数值留空。样例预算不影响统计。"
                      " 分区汇总仅显示本次分区代号，不可用作跨期关联键。")
+        if rules.include or rules.exclude:
+            note += " 仅在候选比较前应用主题筛选；不改变源范围、其他指标或精确原文分组。"
+        if rules.budgeted and self.work_limit < rules.work_budget:
+            note += " 请求的比较额度超过部署预算，本次只使用生效额度。"
         if counts["display_omitted"]:
             note += " 证据显示已截断，不影响已观察的候选计数。"
         total = {**{key: counts[key] for key in COUNTS}, "source_version": self.version,
                  "threshold": rules.threshold, "status": "partial" if incomplete else
-                 "empty" if not counts["observed"] else "ok", "window": window, "note": note}
+                 "empty" if not counts["observed"] else "ok", "window": window, "note": note,
+                 "distance_unit": ("utf8_bytes" if rules.distance == LEGACY_BYTES else "unicode_codepoints")
+                                  if rules.adjacent else "representative",
+                 "denominator_unit": "unicode_codepoints" if rules.adjacent else "representative",
+                 "normalization": rules.normalization, "casefold": rules.casefold}
         if rules.budgeted:
-            total.update(retained_text_bytes=self.retained, work_units=self.work, work_limit=rules.work_budget,
+            total.update(retained_text_bytes=self.retained, work_units=self.work, work_limit=self.work_limit, work_requested=rules.work_budget,
                          limited_partitions=limited, unlocated_limit_rows=self.unlocated,
                          completed_texts=counts["completed_texts"])
         partition_gap = dimension_gap = 0
@@ -603,9 +675,10 @@ class Review:
         return out
 
 
-def _adjacent_above_threshold(left: str, right: str, threshold: Fraction) -> Fraction | None:
-    """Return the exact score when strictly above threshold; otherwise no score."""
-    length = max(len(left), len(right))
+def _adjacent_above_threshold(left: str | bytes, right: str | bytes, threshold: Fraction,
+                              denominator: int | None = None) -> Fraction | None:
+    """Exact strict score; byte compatibility keeps the caller's code-point denominator."""
+    length = max(len(left), len(right)) if denominator is None else denominator
     # score > threshold iff d * denominator < L * (denominator - numerator).
     budget = (length * (threshold.denominator - threshold.numerator) - 1) // threshold.denominator
     if abs(len(left) - len(right)) > budget:

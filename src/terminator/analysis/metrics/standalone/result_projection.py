@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
-from math import isfinite
+from math import fsum, isfinite
 
 from ..result_contract import composition_coverage, composition_fields, describe, names
+
+MAX_ROLLUP_ROWS = 200_000
 
 ROW_SETS = frozenset({"rows","items","buckets","points","detail_rows","summary_rows","series_rows","groupRows","branchRows","auditRows"})
 
@@ -17,6 +19,7 @@ class Module:
         "row_set":{"type":"string","required":True,"desc":"上游结果行集"},
         "projection_columns":{"type":"array","itemType":"object","desc":"按明确上游契约选择的列",
                               "formOmit":"由已声明多列投影面板选择"},
+        "projection_rollup":{"type":"string","desc":"可选：完整声明投影的父级汇总 JSON（group_by、measures；仅 sum/max）"},
         "key_column":{"type":"string","required":True,"desc":"标签列"},
         "value_column":{"type":"string","required":True,"desc":"数值列"},
     }
@@ -32,8 +35,14 @@ class Module:
         source=(context.get("metric_inputs") or {}).get("source") or {}
         if "projection_columns" in p:
             columns, source_columns = declared_projection(p)
-            return project_declared(source, p["row_set"], columns, definition.inputs["source"], context,
-                                    source_columns=source_columns)
+            projected = project_declared(source, p["row_set"], columns, definition.inputs["source"], context,
+                                          source_columns=source_columns)
+            if "projection_rollup" in p:
+                parent, measures = rollup_spec(p, columns)
+                return rollup(projected, columns, parent, measures)
+            return projected
+        if "projection_rollup" in p:
+            raise ValueError("父级汇总必须使用声明多列投影")
         return project(source,p.get("row_set"),p.get("key_column"),p.get("value_column"), *names(p))
 
 
@@ -94,6 +103,8 @@ def _check_source(definition, definitions):
         raise ValueError(f"上游指标「{sid}」不存在；如要删除，请先解除下游投影绑定")
     if "projection_columns" in definition:
         return _check_declared(definition, definitions[sid])
+    if "projection_rollup" in definition:
+        raise ValueError("父级汇总必须使用声明多列投影")
     row_set,k,v=(definition.get(n) for n in ("row_set","key_column","value_column"))
     if not isinstance(row_set,str) or row_set not in ROW_SETS or any(
         not isinstance(x,str) or not x.strip() or len(x)>160 for x in (k,v)
@@ -154,7 +165,80 @@ def parse_projection_submission(value):
 
 def declared_columns(params):
     """Return the stable output contract, not the source-side alias map."""
-    return declared_projection(params)[0]
+    cols = declared_projection(params)[0]
+    if "projection_rollup" in params:
+        group_by, measures = rollup_spec(params, cols)
+        return {key: cols[key] for key in (*group_by, *measures)}
+    return cols
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("配置不能包含重名属性")
+        result[key] = value
+    return result
+
+
+def rollup_spec(params, cols):
+    raw = params["projection_rollup"]
+    if isinstance(raw, str):
+        if len(raw) > 8192:
+            raise ValueError("父级汇总 JSON 过长")
+        try:
+            raw = json.loads(raw, object_pairs_hook=_unique_object)
+        except (json.JSONDecodeError, RecursionError) as exc:
+            raise ValueError("父级汇总配置必须是有效 JSON") from exc
+    if not isinstance(raw, dict) or raw.keys() != {"group_by", "measures"}:
+        raise ValueError("父级汇总请选择 group_by 和 measures")
+    parent, measures = raw["group_by"], raw["measures"]
+    grain = {key for key, spec in cols.items() if spec["group"]}
+    numeric = set(cols) - grain
+    if (not isinstance(parent, list) or not parent
+            or any(not isinstance(k, str) or k not in grain for k in parent) or len(set(parent)) != len(parent)):
+        raise ValueError("父级必须选择一组不重复的已声明粒度列")
+    if (not isinstance(measures, dict) or set(measures) != numeric
+            or any(op not in ("sum", "max") for op in measures.values())):
+        raise ValueError("每个已选数值独立配置 sum 或 max，不得跨列混合单位")
+    return tuple(parent), measures
+
+
+def rollup(projected, cols, parent, measures):
+    output = (*parent, *measures)
+    units = {key: cols[key]["unit"] for key in output if cols[key]["unit"]}
+    common = {**projected, "columns": list(output), "units": units}
+
+    def unavailable(reason):
+        return {**common, "rows": [], "complete": False, "status": "incompatible",
+                "rowset_coverage": {"rows": "unavailable"}, "reason": reason}
+
+    if projected.get("complete") is not True:
+        return unavailable(projected.get("reason") or "未证明上游完整，未进行父级汇总")
+    rows = projected["rows"]
+    if len(rows) > MAX_ROLLUP_ROWS:
+        return unavailable("父级汇总行数超过有界预算，未返回部分结果")
+    groups = {}
+    for row in rows:
+        identity = tuple((type(row[key]).__name__, row[key]) for key in parent)
+        groups.setdefault(identity, []).append(row)
+    out = []
+    try:
+        for ident, members in sorted(groups.items(), key=lambda item: tuple(
+                (kind, str(value)) for kind, value in item[0])):
+            row = {key: value for key, (_, value) in zip(parent, ident, strict=True)}
+            for key, op in measures.items():
+                known = [member[key] for member in members if member[key] is not None]
+                if not known or (op == "sum" and len(known) != len(members)):
+                    row[key] = None
+                elif op == "max":
+                    row[key] = max(known)
+                else:
+                    row[key] = sum(known) if all(type(v) is int for v in known) else fsum(known)
+            out.append(row)
+    except OverflowError:
+        return unavailable("父级数值超出可表示范围，未返回部分结果")
+    return {**common, "rows": out, "status": "ok" if out else "empty"}
 
 
 def declared_projection(params):
@@ -191,6 +275,8 @@ def _check_declared(definition, source):
     if not _stable_key(row_set):
         raise ValueError("请选择已声明的公开行集")
     cols, sources = declared_projection(definition)
+    if "projection_rollup" in definition:
+        rollup_spec(definition, cols)
     shape = describe(source.get("module"), source)
     public = composition_fields(shape, row_set) or {}
     declared = shape["rowSets"].get(row_set) or {}
