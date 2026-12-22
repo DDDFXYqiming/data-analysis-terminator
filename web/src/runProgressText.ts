@@ -12,6 +12,9 @@ export function runProgressText(job: ProgressJob, now: number) {
       : job.outputs.length ? "报告已生成" : "报告任务已结束";
     return { heading, info: "", hint: "" };
   }
+  if (job.status === "interrupted") {
+    return { heading: "上次生成已中断", info: "", hint: "" };
+  }
   if (job.status === "cancelling") {
     return { heading: "正在停止", info: job.stageLabel ? "等待当前步骤退出：" + (job.message || job.stageLabel) : "等待当前步骤退出",
       hint: "会在当前步骤可退出后清理，已有成品不变。" };

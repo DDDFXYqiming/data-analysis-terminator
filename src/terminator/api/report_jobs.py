@@ -29,7 +29,7 @@ def _principal(request):
     # readable, but never grant stop under an unverifiable authenticated user.
     if not isinstance(identity, (str, int)) or not str(identity):
         return False
-    return str(identity)
+    return _digest(str(identity))
 
 
 @dataclass(frozen=True)

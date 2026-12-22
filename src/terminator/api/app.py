@@ -34,7 +34,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 import yaml
 
-from terminator import __version__, chat_saved_layout
+from terminator import __version__, chat_saved_layout, report_resume
 from terminator.analysis.metrics._registry import UNIVERSAL_PARAMS, metric_module
 from terminator.api.editor_recovery import recovery_router
 from terminator.api.archive_selection import archive_selection_router
@@ -428,6 +428,10 @@ class ReportRunRequest(BaseModel):
     profile: str = "mock_library"
     startDate: str | None = None
     endDate: str | None = None
+
+
+class ReportResumeRequest(BaseModel):
+    mode: Literal["continue", "discard", "restart"]
 
 
 class PoolField(BaseModel):
@@ -3156,12 +3160,24 @@ def create_app() -> FastAPI:
         }
 
 
+    def resume_basis(target: Path):
+        implementation = report_resume.implementation()
+        if not implementation:
+            return None
+        source = read_profile(str(target))["data"]
+        if not local(source):
+            return None
+        version = dataset.current(target, source)
+        stamp = version.path.stat()
+        return operations.digest([_operation_version(target), implementation, stamp.st_size, stamp.st_mtime_ns])
+
     @app.post("/api/reports/run", response_model=ReportRunResponse)
     def run_report(req: ReportRunRequest, request: Request, response: Response) -> dict[str, Any]:
         return schedule_report(req, request, response)
 
     def schedule_report(req: ReportRunRequest, request: Request, response: Response,
-                        operation: str | None = None, expected_revision: str | None = None) -> dict[str, Any]:
+                        operation: str | None = None, expected_revision: str | None = None,
+                        *, force_recompute: bool = False) -> dict[str, Any]:
         target = operations.target_for(PROFILES_DIR, req.profile)
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {req.profile}")
@@ -3198,6 +3214,11 @@ def create_app() -> FastAPI:
         rule_scope=RuleExecutionScope(target,period_of(source,req.startDate,req.endDate),rules)
         owner, cookie = report_jobs.Owner.create(request)
         source_scope = report_jobs.source_scope(target, source)
+        try:
+            basis = (resume_basis(target) if report_resume.eligible(cfg, metric_requirements_from_profile(cfg), rules)
+                     else None)
+        except (OSError, ValueError, KeyError, TypeError):
+            basis = None
         with _jobs_lock:
             if job_id in _jobs or any(
                 j["profile"] == req.profile and j["status"] in report_jobs.ACTIVE
@@ -3219,10 +3240,33 @@ def create_app() -> FastAPI:
                 "_businessRuleScope": rule_scope,
                 "_reportOwner": owner,
                 "_reportSourceScope": source_scope,
+                "_forceRecompute": force_recompute,
             }
+            job = _jobs[job_id]
+            journal = None
+            try:
+                journal = report_resume.Journal(REPO_ROOT, job_id)
+                journal.create(job, req.startDate, req.endDate, basis)
+            except (OSError, ValueError, sqlite3.Error, report_resume.ReceiptError, report_resume.Busy):
+                if journal is not None:
+                    if journal.meta:
+                        try:
+                            journal.discard()
+                        except OSError:
+                            journal.close()
+                    else:
+                        journal.close()
+                logger.warning("report job=%s cannot store initial recovery receipt", job_id)
+            else:
+                job["_resume"] = journal
+        submit_report(job_id, target, req.startDate, req.endDate, operation)
+        owner.set_cookie(request, response, job_id, cookie)
+        return {"jobId": job_id}
+
+    def submit_report(job_id, target, start, end, operation):
         def run_once():
             try:
-                _run_report_job(job_id, str(target), req.startDate, req.endDate)
+                _run_report_job(job_id, str(target), start, end)
             finally:
                 if operation:
                     with _jobs_lock:
@@ -3237,10 +3281,10 @@ def create_app() -> FastAPI:
             _execd.submit(run_once)
         except Exception:
             with _jobs_lock:
-                _jobs.pop(job_id, None)
+                failed = _jobs.pop(job_id, {})
+            if failed.get("_resume"):
+                failed["_resume"].close()
             raise
-        owner.set_cookie(request, response, job_id, cookie)
-        return {"jobId": job_id}
 
     @app.get("/api/reports/latest", response_model=ReportLatestResponse)
     def get_latest_report(profile: str) -> dict[str, Any]:
@@ -3547,20 +3591,155 @@ def create_app() -> FastAPI:
         result = {key: value for key, value in job.items()
                   if not key.startswith("_") and key not in ("configStamp", "timing")}
         result["logs"] = list(job["logs"])
+        if (resume := job.get("_resume")) is not None and resume.meta:
+            result["completedStages"] = list(resume.meta["stages"])
         result["canCancel"] = bool(owner and job["status"] in ("queued", "running")
                                    and owner.matches(request, job["id"]))
         return result
+
+    def recovery(job_id: str, request: Request):
+        try:
+            journal = report_resume.Journal(REPO_ROOT, job_id)
+            meta = journal.peek()
+            if not meta:
+                raise report_resume.ReceiptError("不存在断点")
+            owner = report_jobs.Owner(meta["signature"], meta["principal"])
+            if not owner.matches(request, job_id):
+                raise report_resume.ReceiptError("不存在断点")
+            return journal, meta, owner
+        except (KeyError, TypeError, OSError, report_resume.ReceiptError):
+            raise HTTPException(404, "找不到可恢复的报告任务") from None
+
+    def resume_state(journal, meta, *, live=False, reason=None):
+        status = {"cancelled": "cancelled", "done": "done"}.get(meta["status"], "running" if live else "interrupted")
+        completed = list(meta["stages"]) if status == "interrupted" else []
+        stage = completed[-1] if completed else "profile"
+        from terminator.progress import percent_for, stage_label
+
+        return {"id": journal.id, "profile": meta["profile"], "status": status, "canCancel": False,
+                "completedStages": completed, "canResume": status == "interrupted" and bool(completed) and not reason,
+                **({"resumeReason": reason} if reason else {}), "stage": stage, "stageLabel": stage_label(stage),
+                "progress": percent_for(stage), "logs": [], "outputs": [], "error": None,
+                "createdAt": meta["createdAt"], "finishedAt": None, "stale": False, "staleReason": None}
+
+    def restart_guard(meta):
+        target = operations.target_for(PROFILES_DIR, meta["profile"])
+        cfg = read_profile(str(target))
+        from terminator.api.profile_sources import verify_saved_source
+
+        verify_saved_source(cfg["data"])
+        if report_jobs.source_scope(target, cfg["data"]) != meta["scope"] or resume_basis(target) != meta["basis"]:
+            raise HTTPException(409, "方案、数据版本或授权已变化，不能复用断点，请重新开始")
+        from terminator.business_rules import observed_rules
+
+        if not report_resume.eligible(cfg, metric_requirements_from_profile(cfg), tuple(observed_rules(target))):
+            raise HTTPException(409, "当前数据来源或统计范围不支持此断点，请重新开始")
+        return target, cfg
+
+    def committed_output(job_id):
+        from terminator.report_history import read_manifest
+
+        return any((read_manifest(path) or {}).get("job_id") == job_id for path in
+                   (REPO_ROOT / "outputs").glob(f"report_*-{job_id}") if path.is_dir() and not path.is_symlink())
 
     @app.get("/api/reports/jobs/{job_id}", response_model=responses.ReportJob)
     def get_job(job_id: str, request: Request) -> dict[str, Any]:
         with _jobs_lock:
             original = _jobs.get(job_id)
-            if not original:
-                raise HTTPException(404, "job 不存在")
-            job = dict(original)
-            result = report_job_snapshot(job, request)
+            if original:
+                job = dict(original)
+                result = report_job_snapshot(job, request)
+        if not original:
+            journal, meta, _ = recovery(job_id, request)
+            if committed_output(job_id):
+                return resume_state(journal, {**meta, "status": "done"},
+                                    reason="成品已经发布，可从历史报告下载")
+            try:
+                journal.try_lease()
+            except report_resume.Busy:
+                return resume_state(journal, meta, live=True)
+            except (OSError, sqlite3.Error, report_resume.ReceiptError):
+                raise HTTPException(404, "找不到可恢复的报告任务") from None
+            else:
+                journal.close()
+            reason = None
+            if meta["status"] == "working" and meta["basis"] is None:
+                reason = "当前来源不能核实可续用的统计；请重新开始"
+            elif meta["status"] == "working":
+                try:
+                    restart_guard(meta)
+                except (HTTPException, OSError, ValueError, ProfileError):
+                    reason = "原方案、数据版本或读取权限无法核实，只能重新开始"
+            return resume_state(journal, meta, reason=reason)
         stale, stale_reason = _job_staleness(job)
         return {**result, "stale": stale, "staleReason": stale_reason}
+
+    @app.post("/api/reports/jobs/{job_id}/resume", response_model=responses.ReportJob)
+    def resume_job(job_id: str, choice: ReportResumeRequest, request: Request, response: Response) -> dict[str, Any]:
+        journal, _, owner = recovery(job_id, request)
+        handoff = False
+        try:
+            journal.try_lease()
+            journal.meta = meta = journal.peek()
+            if meta is None or meta["status"] != "working" or committed_output(job_id):
+                raise HTTPException(409, "任务已结束，没有可续接的断点")
+            if choice.mode in ("discard", "restart"):
+                journal.set_status("cancelled")
+                if choice.mode == "restart":
+                    try:
+                        new_id = schedule_report(ReportRunRequest(profile=meta["profile"], startDate=meta["start"],
+                                                                 endDate=meta["end"]), request, response,
+                                                 force_recompute=True)["jobId"]
+                    except Exception:
+                        journal.set_status("working")
+                        raise
+                try:
+                    journal.clear_staging(REPO_ROOT)
+                    journal.discard()
+                except (OSError, report_resume.ReceiptError):
+                    logger.warning("report job=%s failed to clean an abandoned recovery directory", job_id)
+                if meta["operation"]:
+                    try:
+                        receipts.change(meta["operation"], "failed",
+                                        {"jobId": job_id, "outputs": 0, "reportStatus": "cancelled"}, "running")
+                    except (OSError, sqlite3.Error):
+                        logger.warning("report job=%s could not record an abandoned operation", job_id)
+                if choice.mode == "restart":
+                    with _jobs_lock:
+                        new = report_job_snapshot(_jobs[new_id], request)
+                    return {**new, "stale": False, "staleReason": None}
+                return resume_state(journal, meta)
+            if not meta["stages"]:
+                raise HTTPException(409, "上次没有完成可复用的阶段，请重新开始")
+            target, cfg = restart_guard(meta)
+            journal.verify()
+            journal.clear_staging(REPO_ROOT)
+            from terminator.business_rules import RuleExecutionScope, period_of
+
+            scope = RuleExecutionScope(target, period_of(cfg["data"], meta["start"], meta["end"]), ())
+            config_stamp = _profile_config_snapshot(str(target))
+            with _jobs_lock:
+                if job_id in _jobs or any(j.get("profile") == meta["profile"] and j["status"] in report_jobs.ACTIVE
+                                           for j in _jobs.values()):
+                    raise HTTPException(409, "这个方案已有任务，请先查看进度")
+                job = {"operationId": meta["operation"], "id": job_id, "profile": meta["profile"],
+                       "status": "queued", "progress": 0, "logs": ["从已校验的完整阶段继续生成"],
+                       "outputs": [], "error": None, "createdAt": meta["createdAt"], "finishedAt": None,
+                       "configStamp": config_stamp, "_businessRuleScope": scope, "_reportOwner": owner,
+                       "_reportSourceScope": meta["scope"], "_resume": journal,
+                       "completedStages": list(meta["stages"])}
+                _jobs[job_id] = job
+                result = report_job_snapshot(job, request)
+            submit_report(job_id, target, meta["start"], meta["end"], meta["operation"])
+            handoff = True
+            return {**result, "stale": False, "staleReason": None}
+        except report_resume.Busy:
+            raise HTTPException(409, "原任务仍在运行，不需要续接") from None
+        except (OSError, sqlite3.Error, ValueError, TypeError, report_resume.ReceiptError):
+            raise HTTPException(409, "断点无法核实，请重新开始；旧成品未修改") from None
+        finally:
+            if not handoff:
+                journal.close()
 
     @app.post("/api/reports/jobs/{job_id}/cancel", response_model=responses.ReportJob)
     def cancel_job(job_id: str, request: Request) -> dict[str, Any]:
@@ -3582,6 +3761,11 @@ def create_app() -> FastAPI:
         with _jobs_lock:
             if _jobs.get(job_id) is not job:
                 raise HTTPException(404, "找不到可控制的报告任务")
+            if job["status"] in ("queued", "running") and job.get("_resume"):
+                try:
+                    job["_resume"].set_status("cancelled")
+                except (OSError, report_resume.ReceiptError):
+                    raise HTTPException(503, "无法安全标记停止，请重试；原任务未停止") from None
             report_jobs.request_stop(job)
             result = report_job_snapshot(job, request)
             original = dict(job)
@@ -4052,6 +4236,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
 
     observer = cleanup_observer.set(record_cleanup)
     stop_probe = job_stop_checkpoint.set(check_stop)
+    resume = job.get("_resume")
     staging = None
     try:
         started = time.monotonic()
@@ -4126,6 +4311,15 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             raise ValueError("该任务的成品目录不可用，未覆盖原成品")
         staging = TemporaryDirectory(prefix="job-", dir=staging_root)
         out = Path(staging.name)
+        if resume:
+            resume.meta["staging"] = out.name
+            try:
+                resume.persist()
+            except (OSError, report_resume.ReceiptError):
+                if resume.meta["stages"]:
+                    raise
+                resume.open = False
+                logger.warning("report job=%s cannot retain recovery metadata; continuing without a checkpoint", job_id)
         business_rule_usage = []
         finding_review = None
         order_capture = None
@@ -4159,7 +4353,9 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 agent.archive_order_capture = order_capture
             log(f"分析指标 → 输出目录 {destination.name}")
             produced = agent.generate_report(out, start, end, profile_path, on_progress=progress,
-                                             checkpoint_for_render=True, defer_formal_checkpoint=True)
+                                             checkpoint_for_render=True, defer_formal_checkpoint=True,
+                                             **({"resume": resume} if resume and resume.open else {}),
+                                             **({"force_recompute": True} if job.get("_forceRecompute") else {}))
             business_rule_usage = agent.last_rule_usage
             finding_review = agent.last_finding_review
         progress("manifest")
@@ -4221,6 +4417,14 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             if confirmed_source and report_jobs.source_scope(Path(profile_path), current_source) != confirmed_source:
                 raise ValueError("生成期间任务来源或可见范围发生变化，未发布报告")
             verify_saved_source(current_source)
+            if resume and resume.meta["basis"] is not None:
+                target = Path(profile_path)
+                implementation = report_resume.implementation()
+                version = dataset.current(target, current_source).path.stat()
+                if not implementation or operations.digest(
+                    [_operation_version(target), implementation, version.st_size, version.st_mtime_ns]
+                ) != resume.meta["basis"]:
+                    raise ValueError("数据版本或方案在生成中发生变化，未发布报告")
             agent.check_mixed_publication()
         published = {key: destination / Path(path).relative_to(out) for key, path in (produced or {}).items()}
         for item in outputs:
@@ -4278,6 +4482,13 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         finally:
             job_stop_checkpoint.reset(stop_probe)
             cleanup_observer.reset(observer)
+            if resume:
+                try:
+                    resume.set_status("done" if job["status"] == "done" else "cancelled")
+                    resume.discard()
+                except (OSError, ValueError, report_resume.ReceiptError):
+                    resume.close()
+                    logger.warning("report job=%s could not clear private recovery receipt", job_id)
 
 
 app = create_app()

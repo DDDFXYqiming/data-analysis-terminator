@@ -220,7 +220,7 @@ class TerminatorAgent:
         checkpoint_for_render: bool = False,
         on_progress: ProgressCallback | None = None,
         workbook_detail: dict | None = None,
-        defer_formal_checkpoint: bool = False,
+        defer_formal_checkpoint: bool = False, force_recompute: bool = False,
     ) -> ReportData:
         emit(on_progress, "profile", 0, 0, "加载方案")
         # A verified run and its preflight must see the same parsed configuration,
@@ -239,7 +239,7 @@ class TerminatorAgent:
         self._mixed_receipt = None
         self._formal_checkpoint = None
         store = key = loaded = None
-        if not skip_llm and not start_date and not end_date:
+        if not force_recompute and not skip_llm and not start_date and not end_date:
             store, key, loaded = self._metric_reuse(profile, required, pins, checkpoint_for_render)
             self._require_native_archive(profile, context, metrics_config, loaded)
             if checkpoint_for_render:
@@ -306,7 +306,7 @@ class TerminatorAgent:
         end_date: str | None = None,
         profile_path: str | None = None,
         *, on_progress: ProgressCallback | None = None, checkpoint_for_render: bool = False,
-        defer_formal_checkpoint: bool = False,
+        defer_formal_checkpoint: bool = False, resume=None, force_recompute: bool = False,
     ) -> dict[str, Path]:
         from terminator.business_rule_audit import capture
         from terminator.report_findings import capture as capture_findings, summarize
@@ -328,9 +328,26 @@ class TerminatorAgent:
         engine = engine_of(profile["data"])
         log_section(logger, f"Step 1: 数据分析 ({engine} → ReportData)")
         workbook_detail = {}
-        report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress,
-                                   checkpoint_for_render=checkpoint_for_render, workbook_detail=workbook_detail,
-                                   defer_formal_checkpoint=defer_formal_checkpoint)
+        required = metric_requirements_from_profile(profile)
+        saved_metrics = resume.reader("metrics") if resume else None
+        if saved_metrics is not None:
+            values = saved_metrics["results"]
+            if set(values) != set(required.ids):
+                raise ValueError("断点缺少完整统计，未继续生成")
+            report_data = normalize_aggregations(values, required.by_chapter)
+            report_data.report_focus_month = saved_metrics["focus"]
+            self.last_rule_scope = self.confirmed_rule_scope
+            emit(on_progress, "metrics", len(values), len(values), "复用已落盘的完整统计，未重新取数")
+        else:
+            report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress,
+                                       checkpoint_for_render=checkpoint_for_render, workbook_detail=workbook_detail,
+                                       defer_formal_checkpoint=defer_formal_checkpoint, force_recompute=force_recompute)
+            if resume and not workbook_detail:
+                from terminator.analysis.metrics.execution import reusable_result
+
+                values = report_data.metric_results
+                if set(values) == set(required.ids) and all(reusable_result(v) for v in values.values()):
+                    resume.writer("metrics", {"results": values, "focus": report_data.report_focus_month})
 
         audit_unavailable = [{"sectionId": "", "sectionTitle": "", "table": "已配置正文表",
                               "sheet": "", "format": "binding", "file": "", "status": "manual",
@@ -346,10 +363,18 @@ class TerminatorAgent:
         logger.info("调用工具: terminator.narrative.builder + llm_client.chat")
         self.last_rule_usage = []
         started = monotonic()
-        narratives = generate_narratives(
-            report_data, profile_path, self.llm if engine != "duckdb" and self.llm.is_available else None,
-            on_progress=on_progress, business_scope=self.last_rule_scope, business_usage=self.last_rule_usage
-        )
+        saved_narrative = resume.reader("narrative") if resume else None
+        if saved_narrative is not None:
+            narratives = saved_narrative["values"]
+            self.last_rule_usage.extend(saved_narrative["usage"])
+            emit(on_progress, "narrative", message="复用已完成的叙事")
+        else:
+            narratives = generate_narratives(
+                report_data, profile_path, self.llm if engine != "duckdb" and self.llm.is_available else None,
+                on_progress=on_progress, business_scope=self.last_rule_scope, business_usage=self.last_rule_usage
+            )
+            if resume:
+                resume.writer("narrative", {"values": narratives, "usage": self.last_rule_usage})
 
         logger.info("Report phase narrative elapsed=%.3fs", monotonic() - started)
 
@@ -361,8 +386,33 @@ class TerminatorAgent:
         self.last_finding_review = None
         observed_findings: dict = {}
         finding_checks: dict = {}
-        with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "markdown"), publishing(audit_plan.prose if audit_plan else ()):
-            md_results = render_all_markdown(report_data, narratives, md_dir, profile_path)
+        ledger_scopes: list = []
+
+        def render_stage(stage, run):
+            saved = resume.reader(stage) if resume else None
+            if saved is not None:
+                result = resume.restore_files(stage, output_dir, saved)
+                view = saved["view"]
+                observed_findings.update((tuple(key), item) for key, item in view["findings"])
+                finding_checks.update((tuple(key), item) for key, item in view["checks"])
+                self.last_rule_usage[:] = view["usage"]
+                ledger_scopes[:] = view["scopes"]
+                emit(on_progress, stage, message="复用已完成且校验一致的文件")
+                return result
+            result = run()
+            if resume:
+                resume.seal_files(stage, result, output_dir, {
+                    "findings": [[list(key), value] for key, value in observed_findings.items()],
+                    "checks": [[list(key), value] for key, value in finding_checks.items()],
+                    "usage": self.last_rule_usage, "scopes": ledger_scopes,
+                })
+            return result
+
+        def render_body(renderer, path, format_):
+            with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, format_), publishing(audit_plan.prose if audit_plan else ()):
+                return renderer(report_data, narratives, path, profile_path)
+
+        md_results = render_stage("markdown", lambda: render_body(render_all_markdown, md_dir, "markdown"))
 
         logger.info("Report phase markdown elapsed=%.3fs", monotonic() - started)
 
@@ -371,8 +421,7 @@ class TerminatorAgent:
         logger.info("调用工具: terminator.render.html_report")
         started = monotonic()
         html_dir = output_dir / "html"
-        with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "html"), publishing(audit_plan.prose if audit_plan else ()):
-            html_results = render_all_html(report_data, narratives, html_dir, profile_path)
+        html_results = render_stage("html", lambda: render_body(render_all_html, html_dir, "html"))
 
         logger.info("Report phase html elapsed=%.3fs", monotonic() - started)
 
@@ -380,12 +429,14 @@ class TerminatorAgent:
         log_section(logger, "Step 5: 渲染 DOCX")
         logger.info("调用工具: terminator.render.docx_report")
         started = monotonic()
-        docx_results: dict[str, Path] = {}
-        if spec.docx_outputs:
+        def word():
+            if not spec.docx_outputs:
+                return {}
             from terminator.render.docx_report import render_all_docx
 
-            with capture_findings(observed_findings, finding_checks), capture(self.last_rule_usage, "docx"), publishing(audit_plan.prose if audit_plan else ()):
-                docx_results = render_all_docx(report_data, narratives, output_dir / "docx", profile_path)
+            return render_body(render_all_docx, output_dir / "docx", "docx")
+
+        docx_results = render_stage("docx", word)
 
         logger.info("Report phase docx elapsed=%.3fs", monotonic() - started)
 
@@ -395,7 +446,6 @@ class TerminatorAgent:
         from terminator.render.xlsx_ledger import render_all_ledger
 
         started = monotonic()
-        ledger_scopes = []
         ledger_data = report_data
         if workbook_detail:
             ledger_data = _report_data_to_dict(report_data)
@@ -410,8 +460,11 @@ class TerminatorAgent:
                                      "rowset_coverage": {source_detail.ROWS: "denied", source_detail.SCOPE: "complete"}}
             ledger_data["metric_results"] = {**report_data.metric_results, **approved}
             workbook_detail.clear()
-        with capture(self.last_rule_usage, "ledger"):
-            ledger_results = render_all_ledger(ledger_data, output_dir / "ledger", profile_path, receipt=ledger_scopes)
+        def spreadsheet():
+            with capture(self.last_rule_usage, "ledger"):
+                return render_all_ledger(ledger_data, output_dir / "ledger", profile_path, receipt=ledger_scopes)
+
+        ledger_results = render_stage("xlsx", spreadsheet)
 
         logger.info("Report phase xlsx elapsed=%.3fs", monotonic() - started)
         artifacts = {**md_results, **html_results, **docx_results, **ledger_results}

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { message } from "antd";
-import { fetchJob, fetchRecentJobs, readWhenBackendReady, stopReportJob, type JobSummary, type ReportJob } from "./api";
+import { fetchJob, fetchRecentJobs, readWhenBackendReady, resumeReportJob, stopReportJob, type JobSummary, type ReportJob } from "./api";
 import { classifyRunError } from "./runError";
 
 interface RunState {
@@ -21,18 +21,19 @@ const initial: RunState = {
 
 const SUBMIT_KEY = "dat.lastSubmittedJob";
 const terminal = (status: string) => ["done", "error", "cancelled"].includes(status);
+const paused = (status: string) => status === "interrupted";
 const active = (status: string) => ["queued", "running", "cancelling"].includes(status);
 
 function recordSubmitted(profile: string, jobId: string): void {
   try {
-    window.localStorage.setItem(SUBMIT_KEY, JSON.stringify({ profile, jobId, at: Date.now() }));
+    window.localStorage.setItem(SUBMIT_KEY + ":" + profile, JSON.stringify({ profile, jobId, at: Date.now() }));
   } catch {
   }
 }
 
 function readSubmitted(profile: string): string | null {
   try {
-    const raw = window.localStorage.getItem(SUBMIT_KEY);
+    const raw = window.localStorage.getItem(SUBMIT_KEY + ":" + profile) ?? window.localStorage.getItem(SUBMIT_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as { profile?: string; jobId?: string };
     return parsed.profile === profile && parsed.jobId ? parsed.jobId : null;
@@ -44,7 +45,11 @@ function readSubmitted(profile: string): string | null {
 function clearSubmitted(profile: string, jobId: string | null): void {
   if (!jobId || readSubmitted(profile) !== jobId) return;
   try {
-    window.localStorage.removeItem(SUBMIT_KEY);
+    window.localStorage.removeItem(SUBMIT_KEY + ":" + profile);
+    const legacy = window.localStorage.getItem(SUBMIT_KEY);
+    if (legacy && (JSON.parse(legacy) as {profile?: string}).profile === profile) {
+      window.localStorage.removeItem(SUBMIT_KEY);
+    }
   } catch {
   }
 }
@@ -77,8 +82,10 @@ function reduce(state: RunState, action: Action): RunState {
         if (terminal(state.job.status) && !terminal(action.job.status)) return state;
         if (state.job.status === "cancelling" && ["queued", "running"].includes(action.job.status)) return state;
       }
-      const finished = terminal(action.job.status);
-      return { ...state, job: action.job, phase: finished ? "finished" : "polling" };
+      const interrupted = paused(action.job.status);
+      const finished = terminal(action.job.status) || interrupted;
+      return { ...state, job: action.job, interrupt: null, phase: finished ? "finished" : "polling",
+        open: state.open || interrupted };
     }
   }
 }
@@ -110,33 +117,30 @@ export function useReportRun(profile: string) {
       .then(({ jobs }) => {
         if (!alive || epoch.current !== epochAtStart) return;
         if (phaseRef.current !== "idle") return;
-        const currentJob = jobs.find((job) => active(job.status) && job.id === readSubmitted(profile))
-          ?? jobs.find((job) => active(job.status));
-        if (!currentJob) {
+        const remembered = readSubmitted(profile);
+        const current = remembered || jobs.find((job) => active(job.status))?.id;
+        if (!current) {
           const finished = jobs.find((job) => terminal(job.status));
           if (finished) {
             clearSubmitted(profile, finished.id);
             dispatch({ type: "recovered", job: finished });
             return;
           }
-          const submitted = readSubmitted(profile);
-          if (submitted) {
-            dispatch({ type: "lost", jobId: submitted });
-          }
           return;
         }
         const tick = async () => {
           if (epoch.current !== epochAtStart) return;
           try {
-            const job = await readWhenBackendReady(() => fetchJob(currentJob.id), reads.current.signal);
+            const job = await readWhenBackendReady(() => fetchJob(current), reads.current.signal);
             if (epoch.current !== epochAtStart) return;
             if (terminal(job.status)) clearSubmitted(profile, job.id);
             dispatch({ type: "job", job });
-            if (!terminal(job.status)) {
-              timer.current = window.setTimeout(tick, 1200);
-            }
+            if (!terminal(job.status) && !paused(job.status)) timer.current = window.setTimeout(tick, 1200);
           } catch {
-            if (epoch.current === epochAtStart) dispatch({ type: "interrupt", error: "无法获取原任务进度，它可能已结束" });
+            if (epoch.current === epochAtStart) {
+              if (remembered) dispatch({type: "lost", jobId: remembered});
+              else dispatch({type: "interrupt", error: "无法获取原任务进度，它可能已结束"});
+            }
           }
         };
         void tick();
@@ -146,7 +150,7 @@ export function useReportRun(profile: string) {
   }, [profile]);
 
   const handleRun = () => {
-    if (state.phase === "submitting" || state.phase === "polling") {
+    if (state.phase === "submitting" || state.phase === "polling" || state.job?.status === "interrupted") {
       dispatch({ type: "reopen" });
       return;
     }
@@ -178,7 +182,7 @@ export function useReportRun(profile: string) {
           if (current !== epoch.current) return;
           if (terminal(job.status)) clearSubmitted(profile, job.id);
           dispatch({ type: "job", job });
-          if (job.status === "done" || job.status === "cancelled") {
+          if (job.status === "done" || job.status === "cancelled" || paused(job.status)) {
             submitLock.current = false;
           } else if (job.status === "error") {
             message.error(`生成失败（${classifyRunError(job.error ?? "").title}）`);
@@ -196,6 +200,25 @@ export function useReportRun(profile: string) {
     }
   };
 
+  const continueRun = async () => {
+    const job = state.job;
+    if (job?.status !== "interrupted" || !job.canResume) return;
+    try {
+      await resumeReportJob(job.id, "continue");
+    } catch (failure) {
+      message.error(failure instanceof Error ? failure.message : String(failure));
+      return;
+    }
+    await submitRun(async () => job.id);
+  };
+  const restartRun = async () => {
+    const job = state.job;
+    if (job?.status !== "interrupted") return;
+    await submitRun(async () => {
+      const newJob = await resumeReportJob(job.id, "restart");
+      return newJob.id;
+    });
+  };
   const stopRun = async (jobId: string) => {
     if (state.job?.id !== jobId) throw new Error("报告任务已切换，请重新确认");
     const current = epoch.current;
@@ -208,7 +231,7 @@ export function useReportRun(profile: string) {
     dispatch({ type: "job", job });
   };
   return {
-    running, handleRun, submitRun, stopRun,
+    running, handleRun, submitRun, stopRun, continueRun, restartRun,
     runJob: state.job, runOpen: state.open, runError: state.interrupt,
     confirmOpen: state.confirm,
     cancelConfirm: () => dispatch({ type: "unconfirm" }),

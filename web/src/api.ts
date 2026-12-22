@@ -674,6 +674,12 @@ export function stopReportJob(jobId: string): Promise<ReportJob> {
   return jsonFetch(`/api/reports/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
 }
 
+export function resumeReportJob(jobId: string, mode: "continue" | "discard" | "restart"): Promise<ReportJob> {
+  return jsonFetch(`/api/reports/jobs/${encodeURIComponent(jobId)}/resume`, {
+    method: "POST", body: JSON.stringify({mode}),
+  });
+}
+
 export type SourceCheck = Schemas["SourceCheck"];
 export function saveReportMonth(profile: string, month: string, expectedRevision: string):
   Promise<{ok: boolean; month: string; revision: string}> {
