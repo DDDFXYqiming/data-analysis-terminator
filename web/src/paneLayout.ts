@@ -25,8 +25,13 @@ export const ZOOM_MIN = 0.5;
 export const ZOOM_MAX = 2;
 const PAPER_WIDTH = 1180;
 
-// Keep the unscaled layout independent of the slider, including on wide screens.
+// A side-by-side pane leaves at least 598px before canvas padding. Reflow the
+// report at native type size there; preserve fixed paper for print view and manual zoom.
+export const FLOW_WIDTH = 520;
 export function canvasGeometry(contentWidth: number, zoom: number | "fit", immersive: boolean) {
+  if (zoom === "fit" && !immersive && contentWidth >= FLOW_WIDTH) {
+    return { paperWidth: contentWidth, effectiveZoom: 1, scrollX: false };
+  }
   const paperWidth = immersive ? PAPER_WIDTH : Math.max(PAPER_WIDTH, contentWidth);
   const fit = contentWidth > 0 ? Math.min(1, contentWidth / paperWidth) : 1;
   const effectiveZoom = zoom === "fit" ? Math.max(ZOOM_MIN, fit) : zoom;

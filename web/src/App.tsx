@@ -35,6 +35,7 @@ import { switchPane, switchTemplateMode, switchWorkspace } from "./switchTemplat
 import { reducedMotion, useWorkspaceMotion } from "./motion";
 import { usePaneWidth } from "./usePaneWidth";
 import type { RightPanelTab } from "./components/RightPanel";
+import PanelDock from "./components/PanelDock";
 import { useCanvas } from "./useCanvas";
 import CanvasZoom from "./components/CanvasZoom";
 import { useEditorStructure } from "./useEditorStructure";
@@ -2291,7 +2292,7 @@ function App() {
           ) : (
             <div
               className="canvas-zoom" data-section={activeSec.section.id}
-              style={{ "--canvas-zoom": effectiveZoom, zoom: effectiveZoom, width: paperWidth } as React.CSSProperties}
+              style={{ "--canvas-zoom": effectiveZoom, zoom: effectiveZoom, width: canvasZoom === "fit" && !focusMode && effectiveZoom === 1 ? "100%" : paperWidth } as React.CSSProperties}
             >
               {canvasChapter && <ChapterOverviewHeading chapter={canvasChapter} values={overviewValues} stale={previewStale}
                 onEdit={manual && !lockedDraft ? () => openChapterOverview(canvasChapter.id) : undefined}/>}
@@ -2358,6 +2359,11 @@ function App() {
         )}
 
         </div>
+        {manual && layout.right === "inspector-empty" && (
+          <RightPanelEmpty onClick={() => showPane("inspector")} />
+        )}
+        <PanelDock split={layout.expanded && !dockedChatOverlay && paneWidth.canSideBySide}
+          overlay={dockedChatOverlay || paneWidth.overlay || detachedChat}>
         {layout.expanded && !dockedChatOverlay && paneWidth.canSideBySide && (
           <PaneSplitter
             width={paneWidth.width}
@@ -2445,9 +2451,6 @@ function App() {
               onRightTabChange={showPane}
             />}
           </ErrorBoundary>
-        )}
-        {manual && layout.right === "inspector-empty" && (
-          <RightPanelEmpty onClick={() => showPane("inspector")} />
         )}
         {layout.chatOpen && (
           <ErrorBoundary level="block" label="对话面板">
@@ -2576,6 +2579,7 @@ function App() {
             />
           </ErrorBoundary>
         )}
+        </PanelDock>
       </div>
 
       </div>

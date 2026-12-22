@@ -91,3 +91,16 @@ test("浮动对话不占右栏，在编辑器可与属性共存，也可在模�
   check({ ...context, manual: false }, "inspector-empty", false);
   check({ ...context, manual: true, view: "catalog" }, "hidden", false);
 });
+
+test("停靠对话时适宽重排，桌面字号和缩放值不随面板收放改变", () => {
+  for (let screen = 1154; screen <= 2400; screen += 4) {
+    const dock = paneGeometry(screen, 800, true);
+    if (!dock.canSideBySide) continue;
+    const available = screen - dock.outlineWidth - 8 - dock.width - 64;
+    for (const width of [available, available + dock.width / 2, available + dock.width]) {
+      assert.deepEqual(canvasGeometry(width, "fit", false), {
+        paperWidth: width, effectiveZoom: 1, scrollX: false,
+      });
+    }
+  }
+});

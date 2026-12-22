@@ -16,7 +16,7 @@ import { matrixRows } from "../matrixRows";
 import { floatingTooltip } from "../floatingTooltip";
 import { aggregateCoverage } from "../aggregateCoverage";
 import { rowChildrenOf, rowRatios } from "../blockRows";
-import { packCanvasRow, readableCanvasWidth, resizeCanvasRow, ROW_GAP, rowContentWidth } from "../canvasRowLayout";
+import { minimumRowWidth, packCanvasRow, readableCanvasWidth, resizeCanvasRow, ROW_GAP, rowContentWidth } from "../canvasRowLayout";
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
@@ -45,6 +45,20 @@ import { sparkColumn, sparkEnds, sparkExtent, sparkPoints, sparkSegments, sparkV
 function DataChart({ option, block, onClick }: {
   option: Record<string, any>; block: Block; onClick?: (event: any) => void;
 }) {
+  // The wrapper's debounced size sensor otherwise redraws a second time after the dock stops.
+  const sensor = useRef<ResizeObserver | null>(null);
+  useLayoutEffect(() => () => sensor.current?.disconnect(), []);
+  const followFrame = (chart: echarts.ECharts) => {
+    sensor.current?.disconnect();
+    const element = chart.getDom();
+    sensor.current = new ResizeObserver(() => {
+      if (chart.isDisposed() || !element.clientWidth || !element.clientHeight) return;
+      if (element.clientWidth !== chart.getWidth() || element.clientHeight !== chart.getHeight()) {
+        chart.resize({ width: element.clientWidth, height: element.clientHeight, silent: true, animation: { duration: 0 } });
+      }
+    });
+    sensor.current.observe(element);
+  };
   const { title: _title, ...shape } = block.config;
   const series = option.series.map((s: { type: string; name?: string }) => [s.type, s.name]);
   const motion = {
@@ -55,7 +69,7 @@ function DataChart({ option, block, onClick }: {
     animationEasingUpdate: "cubicInOut",
   };
   return (
-    <ReactEChartsCore
+    <ReactEChartsCore autoResize={false} onChartReady={followFrame}
       key={JSON.stringify([block.metric, shape, series, option.yAxis?.length])}
       echarts={echarts} option={{ ...option, ...motion, tooltip: floatingTooltip(option.tooltip) }} onEvents={onClick ? { click: onClick } : undefined}
       style={{ height: "var(--plot-size, 100%)", width: "var(--plot-size, 100%)" }} opts={{ renderer: "svg" }}
@@ -211,18 +225,24 @@ function BlockRowLayout({
   const stopDrag = useRef<(() => void) | null>(null);
   const minima = useMemo(() => children.map(readableCanvasWidth), [children]);
   const layout = packCanvasRow(minima, ratios, width);
+  const totalWeight = ratios.reduce((sum, ratio) => sum + ratio, 0);
+  const fluidRow = !interactive && layout.lines === 1 && width >= minimumRowWidth(minima);
   const split = layout.lines === 1 && layout.spare > 1 && interactive && onRatiosChange;
   const previousLayout = useRef<{ lines: number; cells: Map<HTMLElement, [number, number]> }>(null);
   const movement = useRef<Animation[]>([]);
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
-    const read = () => setWidth(rowContentWidth(element));
+    const read = () => {
+      const available = rowContentWidth(element);
+      // In reading mode flexbox can divide a single line without a React render per pixel.
+      if (available > 0) setWidth(!interactive && available >= minimumRowWidth(minima) ? minimumRowWidth(minima) : available);
+    };
     read();
     const observer = new ResizeObserver(read);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [children.length > 0]);
+  }, [interactive, minima]);
   useLayoutEffect(() => {
     const cells = new Map(Array.from(root.current?.querySelectorAll<HTMLElement>(":scope > .block-row-cell") ?? [],
       el => [el, [el.offsetLeft, el.offsetTop] as [number, number]]));
@@ -298,7 +318,8 @@ function BlockRowLayout({
       className={"block-row-layout" + (interactive ? " interactive" : "")}>
       {children.map((child, index) => (
         <div className="block-row-cell" key={index} data-column={index} data-readable-width={minima[index]} data-sample-block={child.sample === true}
-          style={width ? { flexBasis: Math.floor(layout.widths[index] * 100) / 100 } : undefined}>
+          style={fluidRow ? { flex: `${100 * ratios[index] / totalWeight} 1 0px`, minWidth: minima[index] }
+            : width ? { flexBasis: Math.floor(layout.widths[index] * 100) / 100 } : undefined}>
           {childHandle?.(index, String(child.config.title || child.metric || child.type))}
           {interactive && onRemoveChild && children.length > 1 && (
             <button type="button" className="block-row-remove"

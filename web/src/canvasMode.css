@@ -1,5 +1,5 @@
-.app-body[data-read-edge] .pane-center {
-  padding-right: calc(var(--canvas-inset) + var(--right-pane-w, 44px));
+.app-shell[data-mode="edit"] .app-body[data-read-edge] .pane-center {
+  padding-right: calc(var(--canvas-inset) + 44px);
 }
 
 .app-body[data-read-edge] .zoom-dock {

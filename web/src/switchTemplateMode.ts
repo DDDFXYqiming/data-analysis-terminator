@@ -22,8 +22,8 @@ export function switchWorkspace(from: Workspace, to: Workspace, change: () => vo
 export function switchPane(sideBySide: boolean, change: () => void) {
   // An action such as quoting a module may open chat as part of navigation.
   const { workspaceTransition, motionLive } = document.documentElement.dataset;
-  if (workspaceTransition && motionLive === undefined) return change();
-  transition("paneTransition", sideBySide ? "split" : "overlay", change);
+  if (sideBySide || (workspaceTransition && motionLive === undefined)) return change();
+  transition("paneTransition", "overlay", change);
 }
 
 export function shareSurface(kind: "module", source: HTMLElement, change: () => void) {
@@ -42,16 +42,12 @@ function transition(
   const root = document.documentElement;
   const reversingSweep = (key === "templateTransition" || key === "workspaceTransition") &&
     root.dataset[key] && root.dataset[key] !== value;
-  const reversingPane = key === "paneTransition" && value === "split" && root.dataset[key] === value;
-  const previous = active && (reversingSweep || reversingPane) ? document.getAnimations().find(animation =>
-    animation instanceof CSSAnimation && (reversingPane
-      ? animation.animationName === "dat-drawer-in" || animation.animationName === "dat-drawer-out"
-      : animation.animationName === "template-sweep")) : undefined;
+  const previous = active && reversingSweep ? document.getAnimations().find(animation =>
+    animation instanceof CSSAnimation && animation.animationName === "template-sweep") : undefined;
   const offset = reverseOffset(previous?.effect?.getComputedTiming());
   active?.skipTransition();
   root.style.removeProperty("--sweep-offset");
-  root.style.removeProperty("--pane-offset");
-  if (offset) root.style.setProperty(reversingPane ? "--pane-offset" : "--sweep-offset", String(-offset));
+  if (offset) root.style.setProperty("--sweep-offset", String(-offset));
   delete root.dataset.motionLive;
   delete root.dataset.templateTransition;
   delete root.dataset.workspaceTransition;
@@ -70,7 +66,6 @@ function transition(
     if (active !== transition) return;
     if (source) delete source.dataset.motionOrigin;
     root.style.removeProperty("--sweep-offset");
-    root.style.removeProperty("--pane-offset");
     delete root.dataset.motionLive;
     delete root.dataset[key];
     active = undefined;
