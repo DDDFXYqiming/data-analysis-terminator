@@ -109,6 +109,7 @@
   padding: 11px 0 0;
 }
 .shelf-system .anticon { font-size: 11px; }
+.shelf-system + .shelf-system { margin-top: 0; border: 0; }
 .shelf-system:hover { color: var(--primary); }
 .report-library {
   display: grid;
@@ -472,7 +473,7 @@
 .first-report li button[aria-current="step"] > span { color: white; background: var(--primary); }
 .first-report li button[data-done="true"] > span { color: var(--teal); }
 
-.report-onboarding, .report-interruptions {
+.report-interruptions {
   flex: none;
   margin-bottom: 10px;
   padding: 8px 12px;
@@ -481,55 +482,14 @@
   background: var(--surface);
   font-size: 13px;
 }
-.report-onboarding-title, .report-interrupted, .report-interrupted > div {
+.report-interrupted, .report-interrupted > div {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 5px 12px;
 }
-.report-onboarding-title > span, #report-onboarding-steps p, .guide-state, .report-interrupted span {
-  color: var(--ink-secondary);
-}
-.report-onboarding button {
-  padding: 2px 4px;
-  font: inherit;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: transparent;
-  color: var(--primary);
-  text-align: left;
-  cursor: pointer;
-}
-.report-onboarding button:is(:hover,:focus-visible) { background: var(--primary-soft); text-decoration: underline; }
-.report-onboarding-title > button { margin-inline-start: auto; }
-#report-onboarding-steps p { margin: 5px 0; }
-#report-onboarding-steps ol {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0,1fr));
-  gap: 5px 12px;
-  list-style: none;
-  padding: 0;
-  margin: 0;
-}
-#report-onboarding-steps li { display: flex; align-items: flex-start; gap: 5px; }
-#report-onboarding-steps li[aria-current=step] { color: var(--primary-deep); }
-#report-onboarding-steps button { display: block; }
-.guide-number {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 20px;
-  flex: none;
-  border-radius: 50%;
-  color: var(--primary-deep);
-  background: var(--primary-soft);
-}
-.guide-state { margin-inline-start: 6px; font-size: 11px; }
+.report-interrupted span { color: var(--ink-secondary); }
 .report-interrupted { justify-content: space-between; }
 .report-interrupted + .report-interrupted { border-top: 1px solid var(--rule); padding-top: 5px; margin-top: 5px; }
 .report-id .report-unpublished { color: var(--ink-secondary); }
 .report-continue { color: var(--primary); }
-
-@media (max-width: 640px) {
-  #report-onboarding-steps ol { grid-template-columns: repeat(2, minmax(0,1fr)); }
-}

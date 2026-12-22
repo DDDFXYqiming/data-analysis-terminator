@@ -1,0 +1,112 @@
+.story-modal .ant-modal-container { padding: 26px; }
+.story-modal .report-panorama { height: 85px; margin: 0 0 14px; }
+.story-modal h2 { color: var(--ink-deep); font: 500 21px/1.45 var(--font-display); margin: 0 0 10px; }
+.story-modal p, .story-copy p { font-size: 14px; line-height: 1.75; color: var(--ink-secondary); margin: 0; }
+.story-modal small, .story-workspace small { font-size: 12px; color: var(--ink-muted); }
+.story-modal small { display: block; margin-top: 12px; }
+.story-actions { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-top: 23px; }
+.story-workspace {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: var(--canvas);
+  display: flex;
+  flex-direction: column;
+  --outline-width: clamp(248px, 20vw, 268px);
+  --right-pane-w: min(360px, 93vw);
+  --chat-overlay-w: var(--right-pane-w);
+}
+.story-workspace .header-document small { flex: none; background: var(--selection); padding: 3px 8px; border-radius: var(--radius-sm); }
+.story-workspace .pane-outline { padding: 6px 12px; gap: 10px; overflow: auto; }
+.story-workspace .story-chapter { color: var(--ink); font-size: 13px; }
+.story-chapter > * { display: block; padding: 8px 11px; }
+.story-chapter > div { padding-left: 19px; }
+.story-chapter > [aria-current=true] { color: var(--primary-deep); background: var(--selection); border-radius: var(--radius-sm); }
+.story-workspace .report-sheet { margin-top: 14px; }
+.story-figures { display: grid; grid-template-columns: minmax(0,3fr) minmax(0,2fr); gap: 16px; }
+.story-figures .block-card { min-width: 0; }
+.story-figures .chart-frame { height: clamp(150px, 32dvh, 330px); }
+.story-workspace[data-mode=edit] [data-tour=sales] { cursor: pointer; }
+.story-shapes { display: flex; gap: 8px; }
+.story-shapes [aria-pressed=true] { background: var(--primary-soft); color: var(--primary-deep); }
+.story-workspace .chat-input-wrap { margin: 12px; }
+.story-workspace .chat-input-wrap p { color: var(--ink); font: 14px/1.6 var(--font-ui); }
+.story-workspace .chat-bubble { font-size: 14px; }
+.story-workspace .chat-bubble p { margin: 6px 0 0; }
+.story-workspace .panel-dock { --right-pane-w: min(360px, 93vw); }
+.story-workspace .panel-dock[data-split] { width: var(--right-pane-w); }
+.story-layer { position: fixed; inset: 0; z-index: 1400; pointer-events: none; overflow: clip; }
+.story-light {
+  position: absolute;
+  border-radius: 11px;
+  box-shadow: 0 0 0 2px var(--sky-line), 0 0 0 100vmax rgb(14 40 62 / 34%);
+}
+.story-bubble {
+  width: min(310px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+  padding: 16px 18px;
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 14px;
+  background: var(--canvas);
+  border: 1px solid var(--panel-edge);
+  box-shadow: 0 10px 32px rgb(21 56 81 / 14%), 0 2px 5px rgb(21 56 81 / 6%);
+  color: var(--ink);
+  outline: none;
+}
+.story-bubble::after {
+  position: absolute;
+  content: "";
+  width: 13px;
+  height: 13px;
+  background: var(--canvas);
+  transform: translate(-50%, -50%) rotate(45deg);
+}
+.story-bubble[data-side=left]::after { left: 100%; top: var(--arrow-y); }
+.story-bubble[data-side=right]::after { left: 0; top: var(--arrow-y); }
+.story-bubble[data-side=top]::after { top: 100%; left: var(--arrow-x); }
+.story-bubble[data-side=bottom]::after { top: 0; left: var(--arrow-x); }
+.story-layer[data-missing] { background: rgb(14 40 62 / 34%); }
+.story-layer[data-missing] .story-light, .story-layer[data-missing] .story-bubble::after { display: none; }
+.story-layer[data-missing] .story-bubble, .story-bubble:not([data-side]) { inset: 0 !important; margin: auto; height: fit-content; }
+.story-bubble > header, .story-bubble > footer { display: flex; align-items: center; justify-content: space-between; }
+.story-bubble > header { color: var(--primary-deep); font-size: 12px; font-variant-numeric: tabular-nums; }
+.story-bubble > header button { font: inherit; color: var(--ink-tertiary); background: none; border: none; padding: 3px 0 3px 8px; cursor: pointer; }
+.story-bubble > header button:hover { color: var(--primary); }
+.story-copy h2 { font: 500 17px/1.45 var(--font-display); color: var(--ink-deep); margin: 8px 0 6px; }
+.story-bubble > footer:not(:empty) { margin-top: 12px; }
+.story-bubble > footer .ant-btn { font-size: 13px; height: 28px; }
+.story-bubble > footer .ant-btn-text { color: var(--ink-secondary); margin-left: -7px; }
+.story-bubble > footer .anticon { font-size: 10px; }
+.story-layer button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+@media (prefers-reduced-motion:no-preference) {
+  .story-light { transition: top .29s var(--ease), left .29s var(--ease), width .29s var(--ease), height .29s var(--ease); }
+  .story-layer { animation: story-in .23s ease-out; }
+  .story-copy { animation: story-in .22s ease-out; }
+  .story-modal .report-sail { animation: enter-stage 1.3s var(--ease) both; }
+  .story-workspace .chat-bubble { animation: story-in .26s ease-out; }
+  @keyframes story-in { from { opacity: 0; } }
+  @keyframes enter-stage { from { transform: translateX(-54px); opacity: 0; } }
+}
+@media (max-width: 1000px) {
+  .story-workspace .pane-outline, .story-workspace .nav-divider { display: none; }
+  .story-workspace .app-header { flex-wrap: wrap; }
+}
+@media (max-width: 720px) {
+  .story-workspace .header-document { display: none; }
+  .story-workspace .toolbar-actions { width: 100%; justify-content: flex-end; }
+  .story-figures { grid-template-columns: minmax(0,1fr); gap: 4px; }
+  .story-figures .chart-frame { height: min(19dvh,160px); }
+  .story-workspace .canvas-title { font-size: 17px; }
+  .story-workspace .pane-center { padding: 8px 12px 32px; }
+  .story-bubble { padding: 12px 15px; }
+  .story-bubble p { font-size: 13px; }
+}
+@media (max-height: 500px) {
+  .story-bubble { padding: 10px 14px; overflow-y: auto; }
+  .story-bubble::after { display: none; }
+  .story-bubble p { font-size: 12px; }
+  .story-copy h2 { font-size: 15px; margin: 3px 0; }
+}
+@media (forced-colors: active) { .story-light { border: 2px solid Highlight; } }
+.story-layer[data-waiting] { visibility: hidden; }

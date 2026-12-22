@@ -7,7 +7,8 @@ import ReportReviewDialog from "./ReportReviewDialog";
 import { memo, useEffect, useMemo, useState } from "react";
 import { fetchReportHistory, readWhenBackendReady, type ReportJob } from "../api";
 import { interruptionText } from "../runProgressText";
-import { ReportOnboarding, type OnboardingAction } from "./ReportOnboarding";
+import { StoryTour, useStoryTour } from "./StoryTour";
+import { stageProfile } from "../stageTour";
 import { useHomeInterruptions } from "../useReportRun";
 import { Button, Dropdown, Empty, Input, message, Popover, Radio, Segmented, Spin } from "antd";
 import {
@@ -29,7 +30,6 @@ type Props = {
   currentJob: ReportJob | null;
   resumeBusy: boolean;
   onRecover: (job: ReportJob, action: "continue" | "restart") => void;
-  onGuide: (action: OnboardingAction, profile?: string, configured?: boolean) => void;
   onOpen: (name: string, draft?: boolean) => void;
   onNew: () => void;
   onImport: () => void;
@@ -56,9 +56,10 @@ const ReportMenu = memo(function ReportMenu({ name, title }: { name: string; tit
   ] }}>{button}</Dropdown>;
 });
 
-function ShelfSettings({ value, change, onSettings }: {
+function ShelfSettings({ value, change, onSettings, onTour }: {
   value: ShelfPreferences;
   change: (prefs: ShelfPreferences) => void;
+  onTour: () => void;
   onSettings: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -79,6 +80,9 @@ function ShelfSettings({ value, change, onSettings }: {
       <div className="shelf-label">排列密度</div>
       <Segmented block aria-label="排列密度" options={["舒展", "紧凑"]} value={value.compact ? "紧凑" : "舒展"}
         onChange={next => change({ ...value, compact: next === "紧凑" })} />
+      <button className="shelf-system" type="button" onClick={() => { setOpen(false); onTour(); }}>
+        新手引导 <RightOutlined />
+      </button>
       <button className="shelf-system" type="button" onClick={() => { setOpen(false); onSettings(); }}>
         系统配置 <RightOutlined />
       </button>
@@ -89,7 +93,7 @@ function ShelfSettings({ value, change, onSettings }: {
 
 export default function ReportsHome({
   profiles, memory, status, current, currentDraft, visible, unsaved, currentJob, resumeBusy,
-  onRecover, onGuide, onRetry, onOpen, onNew, onImport, onDesign, onSettings,
+  onRecover, onRetry, onOpen, onNew, onImport, onDesign, onSettings,
 }: Props) {
   const [search, setSearch] = useState(memory.current.search);
   const [review, setReview] = useState(false);
@@ -97,7 +101,10 @@ export default function ReportsHome({
   const [showExamples, setShowExamples] = useState(false);
   const [generated, setGenerated] = useState<Set<string> | null>(null);
   const interruptions = useHomeInterruptions(profiles, visible, currentJob);
-  const guideTarget = useMemo(() => shelfRows(profiles, false, current)[0], [profiles, current]);
+  const stageAvailable = profiles.some(p => p.name === stageProfile);
+  const tour = useStoryTour(visible && status === "ready" && stageAvailable && !current && !unsaved &&
+    !interruptions.length && generated?.size === 0);
+  const term = tour.guiding ? "" : search;
   const finishedId = currentJob?.status === "done" ? currentJob.id : "";
   useEffect(() => {
     if (!visible || status !== "ready") return;
@@ -115,9 +122,9 @@ export default function ReportsHome({
   };
   // Refresh browser-local visits and drafts on return, not on every editor update.
   const [reports, examples] = useMemo(() => [false, true].map(samples =>
-    shelfRows(profiles, samples, current, search, prefs.order,
+    shelfRows(profiles, samples, current, term, prefs.order,
       name => (name === current && currentDraft) || hasRecovery(name))
-  ), [profiles, current, currentDraft, search, visible, prefs.order]);
+  ), [profiles, current, currentDraft, term, visible, prefs.order]);
   const both = reports.length > 0 && examples.length > 0;
   const create = <Dropdown trigger={["click"]} placement="bottomRight" menu={{items:[
     {key:"new",icon:<FileTextOutlined/>,label:"从表格、空白或副本创建",onClick:onNew},
@@ -138,8 +145,8 @@ export default function ReportsHome({
       names.add(name);
     }
     return (
-      <ReportShelf samples={samples} compact={prefs.compact} count={rows.length} search={search.trim()}
-        order={samples ? "opened" : prefs.order} selected={!both || samples === showExamples}>
+      <ReportShelf samples={samples} compact={prefs.compact} count={rows.length} search={term.trim()}
+        order={samples ? "opened" : prefs.order} selected={!both || samples === (tour.guiding || showExamples)}>
         {rows.map(p => {
           const active = current === p.name;
           const title = p.description || p.name;
@@ -154,9 +161,9 @@ export default function ReportsHome({
           const action = p.hasDraft || notGenerated ? "继续编辑" : active ? "继续" : "打开";
           return (
             <div className="report-entry" key={p.name} data-current={active || undefined}>
-              <button type="button" className="report-card" aria-current={active || undefined}
+              <button type="button" className="report-card" data-tour={p.name === stageProfile ? "stage" : undefined} aria-current={active || undefined}
                 aria-description={[draft, notGenerated ? "未生成" : "", cover?.headline].filter(Boolean).join(" · ") || undefined}
-                onClick={() => onOpen(p.name, p.hasDraft || notGenerated)} aria-label={`${action}${title}（${p.name}）`}>
+                onClick={() => tour.guiding ? tour.choose() : onOpen(p.name, p.hasDraft || notGenerated)} aria-label={`${action}${title}（${p.name}）`}>
                 {cover ? <StoryPrint name={p.name} ink={cover.color} /> : <BookCover name={p.name} />}
                 <span className="report-caption" data-headline={!!cover && !duplicate || undefined}>
                   <strong title={title}>{edition ? edition[1] : display}</strong>
@@ -189,14 +196,13 @@ export default function ReportsHome({
           <h1><span className="sr-only">DAT 报告工作台</span><Wordmark /></h1>
           <Panorama />
           <Input className="report-search" prefix={<SearchOutlined />} allowClear
-            placeholder="搜索报告" aria-label="搜索报告" value={search}
+            placeholder="搜索报告" aria-label="搜索报告" value={term}
             onChange={event => updateSearch(event.target.value)} />
           <div className="report-start">{create}</div>
           <div className="library-tools">
-            <ShelfSettings value={prefs} change={next => { setPrefs(next); saveShelfPreferences(next); }} onSettings={onSettings} />
+            <ShelfSettings value={prefs} onTour={tour.invite} change={next => { setPrefs(next); saveShelfPreferences(next); }} onSettings={onSettings} />
           </div>
         </header>
-        {status === "ready" && <ReportOnboarding target={guideTarget} visible={visible} generated={generated} onAction={onGuide} />}
         {interruptions.length > 0 && <section className="report-interruptions" aria-label="可处理的中断报告">
           {interruptions.map(job => <div className="report-interrupted" key={job.id}>
             <div>
@@ -232,6 +238,7 @@ export default function ReportsHome({
           </div>
         </>}
       </main>
+      {visible && tour.step && <StoryTour tour={tour} available={stageAvailable} onNew={onNew} />}
     </div>
   );
 }
