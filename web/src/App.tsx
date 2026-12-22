@@ -11,8 +11,8 @@ import { useChat } from "./chat/useChat";
 import type { ChatImageTurn } from "./chat/chatImages";
 import type { DesignAnswer } from "./chat/designCards";
 import { usePlanReview } from "./usePlanReview";
-import { aliasOf, sourceRestriction, usableModule } from "./catalogInfo";
-import { blockNames, descriptions } from "./components/blockChoices";
+import { aliasOf, inferForms, sourceRestriction, usableModule } from "./catalogInfo";
+import { blockNames, descriptions, initialConfig } from "./components/blockChoices";
 import { storeDesign } from "./planDraft";
 import ReportSheet from "./components/ReportSheet";
 import RunProgress from "./components/RunProgress";
@@ -172,7 +172,7 @@ function App() {
   const [importVersion, setImportVersion] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [modelSettings,setModelSettings] = useState(false);
-  const [catalogTarget,setCatalogTarget] = useState("");
+  const [catalogTarget,setCatalogTarget] = useState({ name: "", request: 0 });
   const [historyOpen, setHistoryOpen] = useState(false);
   const [archiveDraft, setArchiveDraft] = useState<Parameters<typeof ReportReviewDialog>[0]["initialDraft"]>();
   /** #42：运行确认窗的「去配置输出格式」→ 切到正文页并打开正文输出设置（信号 +1） */
@@ -336,6 +336,9 @@ function App() {
   const unsaved = { body: dirty, ledgers: ledgerDraft.dirty, fields: fieldDraft.dirty };
   const { planReview, setPlanReview, unavailable } = usePlanReview(profile);
   const [metricModule, setMetricModule] = useState<string | null>(null);
+  const [catalogAdd, setCatalogAdd] = useState<{ profile: string; module: string; section: string; existing: string }>();
+  const [catalogBinding, setCatalogBinding] = useState<{ module: string; section: string }>();
+  const [lastCatalogAdd, setLastCatalogAdd] = useState<{ profile: string; section: string; block: string }>();
   const [batchProfile,setBatchProfile]=useState("");
   const [editingMetric, setEditingMetric] = useState<string | null>(null);
   const { modules, status: moduleStatus, retry: retryModules, preload: preloadModules } = useModuleCatalog(
@@ -791,6 +794,9 @@ function App() {
     setPlanReview(null);
     setReference("auto");
     setCatalogReference("auto");
+    setCatalogAdd(undefined);
+    setCatalogBinding(undefined);
+    setLastCatalogAdd(undefined);
     previousReference.current = "auto";
     designFromHome.current = false;
     if (name === profile) {
@@ -883,7 +889,8 @@ function App() {
     dispatch({ type: "chat", placement: floatingChatOpen ? "docked" : "floating" });
   });
 
-  const openCreator = (name = "") => {setEditingMetric(null);setMetricModule(name)};
+  const openCreator = (name = "") => {setCatalogBinding(undefined);setEditingMetric(null);setMetricModule(name)};
+  const closeMetricCreator = () => {setCatalogBinding(undefined);setMetricModule(null);setEditingMetric(null)};
   const canEditMetric = (id: string) => typeof metricDefs[id]?.module === "string" &&
     !editingBusy && !running && !refreshing && !trialBusy && !lockedDraft && !chatBusy;
   const openMetricEditor = (id: string) => {
@@ -902,6 +909,12 @@ function App() {
       applyProfileMetrics(full);
       if (!recovery.advanceMetricRevision(revision, full.revision)) {
         message.warning("指标已保存，未覆盖当前草稿。请先核对版本差异。");
+      } else if (catalogBinding) {
+        const configured = full.parts.metrics?.metrics;
+        const definition = Array.isArray(configured) ? configured.find(metric => metric?.id === _id) : undefined;
+        if (!definition || !bindCatalogMetric(catalogBinding.module, catalogBinding.section, _id, definition)) {
+          message.warning("指标已保存，但未加到正文；可在模块库重新选用该配置。");
+        }
       } else if (editingMetric && metricModule !== "source_cleaning") {
         const real = previewMode === "real";
         invalidateRealPreview();
@@ -913,22 +926,64 @@ function App() {
         message.warning("指标已保存，但未能核对正式版本，请保留并核对草稿。");
       }
     } finally {
-      if (source.currentProfile.current === profile) {
-        setMetricModule(null);
-        setEditingMetric(null);
-      }
+      if (source.currentProfile.current === profile) closeMetricCreator();
     }
   };
   const catalogSections = useMemo(() => flatSections.map(({ section }) => ({
     ...section, blocks: blocksOf(section),
   })), [flatSections, blocksOf]);
 
-  const locateMetricUse = (section: Section, index: number) => switchWorkspace(workspace, "editor", () => {
+  const catalogTargets = chapters.flatMap(chapter => chapter.sections
+    .filter(section => section.renderer === "table_section")
+    .map(section => ({ value: section.id, label: `${chapter.title} / ${section.title}` })));
+  const catalogSavedBlocks = useMemo(() => preview?.profile === profile
+    ? preview.chapters.flatMap(chapter => chapter.sections.flatMap(section => section.blocks)) : [], [preview, profile]);
+  const catalogAddDisabled = !profile ? "请先打开一份报告" : candidateIssue?.label || saveBlocked ||
+    (lockedDraft ? "请先继续或核对当前草稿" : running || trialBusy ? "当前任务结束后可添加"
+      : !catalogTargets.length ? "请先在编辑器新建一个正文小节" : "");
+  const catalogInstances = (name: string) =>
+    Object.entries(metricDefs).filter(([, definition]) => definition.module === name)
+      .map(([id, def]) => ({ value: id, label: String(def.title || id) }));
+  const catalogCanCreate = (name: string) => {
+    const schema = modules.find(m => m.name === name);
+    return !!schema && usableModule(schema) && !sourceRestriction(schema, !!source.dataset);
+  };
+  const openCatalogAdd = (name: string) => {
+    if (catalogAddDisabled) { message.info(catalogAddDisabled); return; }
+    const choices = catalogInstances(name);
+    setCatalogAdd({ profile, module: name, section: catalogTargets.length === 1 ? catalogTargets[0].value : "",
+      existing: choices.length === 1 ? choices[0].value : "" });
+  };
+  const bindCatalogMetric = (name: string, sectionId: string, id: string, def = metricDefs[id]) => {
+    const schema = modules.find(m => m.name === name);
+    const target = catalogSections.find(sec => sec.id === sectionId && sec.renderer === "table_section");
+    if (!target || !schema || !def || def.module !== name || source.currentProfile.current !== profile
+      || catalogAddDisabled || sourceRestriction(schema, !!source.dataset)) return false;
+    const forms = inferForms(schema);
+    const type = name === "count_total" ? "fields" : !forms.includes("table") && schema.output_fields.includes("text") ? "summary" : "table";
+    const config = initialConfig(type, null, def);
+    if (name === "count_total") config.items = [{ key: "total", label: "总数", format: "int" }];
+    const block = { type, metric: id, config: { ...config, title: config.title || aliasOf(name) || id }, data: null };
+    addBlock(sectionId, block);
+    setLastCatalogAdd({ profile, section: sectionId, block: blockId(block) });
+    return true;
+  };
+  const catalogAddedSection = lastCatalogAdd?.profile === profile
+    ? catalogSections.find(sec => sec.id === lastCatalogAdd.section) : undefined;
+  const catalogAddedIndex = catalogAddedSection && lastCatalogAdd
+    ? catalogAddedSection.blocks.findIndex(b => blockId(b) === lastCatalogAdd.block) : -1;
+
+  const locateMetricUse = (section: Section, index: number, edit = false) => switchWorkspace(workspace, "editor", () => {
     setView("editor");
     setEditorTab("body");
     setOverviewSelection(undefined);
     if (index < 0) dispatch({type:"section", id:section.id});
     else selectBlock(section.id, index);
+    if (edit) {
+      setReference("auto");
+      setManual(true);
+      onRightTabChange("inspector");
+    }
     requestAnimationFrame(() => {
       if (index < 0) scrollRef.current?.scrollTo({top:0});
       else if (section.blocks[index]) scrollRef.current?.querySelector<HTMLElement>(`[data-sort-id="${blockId(section.blocks[index])}"]`)
@@ -1486,10 +1541,11 @@ function App() {
     }).then(source.retryList);
   };
   const goCatalog = (target = "") => {
+    if (workspace === "catalog" && !target) return;
     setAwaitingExample(false);
     preloadModules();
     switchWorkspace(workspace, "catalog", () => {
-      setCatalogTarget(target);
+      setCatalogTarget(current => ({ name: target, request: current.request + 1 }));
       setView("catalog");
       setHome(false);
       route(profile);
@@ -1927,10 +1983,15 @@ function App() {
             showPane("chat");
           }} />}
         {view === "catalog" && (
-          <Catalog initialModule={catalogTarget} local={!!source.dataset} onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
+          <Catalog initialModule={catalogTarget.name} selectionRequest={catalogTarget.request} local={!!source.dataset} onQuote={quoteCatalog} modules={modules} profile={profile} definitions={metricDefs}
             status={moduleStatus} onRetry={retryModules} fields={fields}
-            title={profileTitle} sections={catalogSections} onCreate={openCreator}
-            onEditMetric={openMetricEditor} onLocate={locateMetricUse} />
+            title={profileTitle} sections={catalogSections} savedBlocks={catalogSavedBlocks}
+            onAdd={openCatalogAdd} addDisabled={catalogAddDisabled}
+            onEditMetric={openMetricEditor} onLocate={locateMetricUse}>
+            {catalogAddedSection && catalogAddedIndex >= 0 && <Alert type="success" showIcon
+              message={`已添加到「${catalogAddedSection.title}」${dirty ? "的草稿，保存后生效" : ""}`}
+              action={<Button size="small" onClick={() => locateMetricUse(catalogAddedSection, catalogAddedIndex, true)}>前往编辑</Button>} />}
+          </Catalog>
         )}
         <div style={{ display: view === "editor" ? "contents" : "none" }}>
         <Outline key={profile} manual={manual} ledgerPending={!!ledgerProposal}
@@ -2336,7 +2397,7 @@ function App() {
                   return schema && usableModule(schema) && !sourceRestriction(schema, !!source.dataset) &&
                     <div className="operation-proposal">
                       <span>由你确认参数后再加入当前方案</span>
-                      <Button size="small" disabled={chatBusy || editingBusy || running} onClick={() => openCreator(name)}>用该模块建指标</Button>
+                      <Button size="small" disabled={!!catalogAddDisabled} onClick={() => openCatalogAdd(name)}>添加到报告</Button>
                     </div>;
                 })()}
                 {!catalogChat && formalReview?.profile === profile && formalReview.conversation === chat.conversation && (
@@ -2448,8 +2509,40 @@ function App() {
       </div>
 
       </div>
+      {catalogAdd?.profile === profile && <Modal open title={`添加到报告 · ${aliasOf(catalogAdd.module) || catalogAdd.module}`}
+        okText={catalogAdd.existing ? "添加到小节" : "继续配置指标"} cancelText="取消"
+        okButtonProps={{ disabled: !!catalogAddDisabled || !catalogAdd.section ||
+          (!catalogAdd.existing && !catalogCanCreate(catalogAdd.module)) }}
+        onCancel={() => setCatalogAdd(undefined)}
+        onOk={() => {
+          if (catalogAddDisabled) return;
+          if (catalogAdd.existing) {
+            if (!bindCatalogMetric(catalogAdd.module, catalogAdd.section, catalogAdd.existing)) {
+              message.info("小节或指标已变化，请重新选择。");
+              return;
+            }
+          } else {
+            if (!catalogCanCreate(catalogAdd.module)) return;
+            setCatalogBinding({ module: catalogAdd.module, section: catalogAdd.section });
+            setEditingMetric(null);
+            setMetricModule(catalogAdd.module);
+          }
+          setCatalogAdd(undefined);
+        }}>
+        <p>将模块的结果作为内容块加到所选小节，正文在编辑器保存后生效。</p>
+        <label htmlFor="catalog-add-section">目标小节</label>
+        <Select virtual={false} id="catalog-add-section" value={catalogAdd.section || undefined} placeholder="选择要加入的小节"
+          style={{width:"100%", margin:"6px 0 12px"}} options={catalogTargets}
+          onChange={section => setCatalogAdd({ ...catalogAdd, section })} />
+        <label htmlFor="catalog-add-config">指标配置</label>
+        <Select virtual={false} id="catalog-add-config" value={catalogAdd.existing || (catalogCanCreate(catalogAdd.module) ? "" : undefined)} placeholder="选择已有配置或新建"
+          allowClear={catalogCanCreate(catalogAdd.module)} style={{width:"100%", marginTop:6}}
+          options={[...(catalogCanCreate(catalogAdd.module) ? [{ value: "", label: "新建指标配置" }] : []),
+            ...catalogInstances(catalogAdd.module)]}
+          onChange={existing => setCatalogAdd({ ...catalogAdd, existing:existing || "" })} />
+      </Modal>}
       {metricModule !== null && (candidateIssue ? (
-        <Modal title={editingMetric ? "编辑已有指标" : "新建指标"} open footer={null} onCancel={() => setMetricModule(null)}>
+        <Modal title={editingMetric ? "编辑已有指标" : "新建指标"} open footer={null} onCancel={closeMetricCreator}>
           <p role="status">{candidateIssue.label}</p>
           {candidateIssue.retry && <Button onClick={candidateIssue.retry}>重试</Button>}
         </Modal>
@@ -2464,7 +2557,8 @@ function App() {
             setMetricModule(null);setEditingMetric(null);
             locateMetricUse(section,use.index);
           }}
-          onClose={() => {setMetricModule(null);setEditingMetric(null)}} onCreated={refreshCreatedMetric} />
+          addTarget={catalogBinding ? catalogTargets.find(s => s.value === catalogBinding.section)?.label : undefined}
+          onClose={closeMetricCreator} onCreated={refreshCreatedMetric} />
       ))}
       {metricScopeProfile === profile && !!profile && <MetricScopeMigration profile={profile}
         blocked={ledgerMoveBlocked} close={() => openMetricScopes("")} onSaved={async target => {

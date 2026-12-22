@@ -4,8 +4,6 @@ import { MiniExample, ModuleExample } from "./ModuleExample";
 import "./ModuleExample.css";
 import "./Catalog.css";
 import { requiredMetrics } from "../findings";
-import { animate, reducedMotion } from "../motion";
-import { shareSurface } from "../switchTemplateMode";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Empty, Input, Radio, Spin, Tooltip, message } from "antd";
 import { NumberOutlined, AimOutlined, BarChartOutlined, CalendarOutlined, AppstoreOutlined, TableOutlined, CopyOutlined, CloseCircleOutlined, SearchOutlined } from "@ant-design/icons";
@@ -33,7 +31,7 @@ import {
 } from "../catalogInfo";
 import { HintIcon } from "./HintIcon";
 import { descriptions } from "./blockChoices";
-import { depsMeta, expansionScroll, outputSummary, restoreScroll } from "../catalogDetail";
+import { depsMeta, outputSummary } from "../catalogDetail";
 import { outputSample } from "../catalogSample";
 import type { FieldDef } from "./FieldsTab";
 import { DownOutlined, AreaChartOutlined, PieChartOutlined, AlertOutlined, EditOutlined, FilterOutlined } from "@ant-design/icons";
@@ -181,10 +179,14 @@ function MultiToggle<T extends string>({
 
 type CatalogProps = {
   initialModule?: string;
+  selectionRequest?: number;
   modules: ModuleSchema[];
   status: "ready" | "error" | "loading";
   onRetry: () => void;
-  onCreate: (name: string) => void;
+  onAdd: (name: string) => void;
+  savedBlocks: Section["blocks"];
+  addDisabled: string;
+  children?: React.ReactNode;
   onEditMetric?: (id: string) => void;
   onLocate: (section: Section, index: number) => void;
   title: string;
@@ -200,6 +202,7 @@ const noDefinitions: NonNullable<CatalogProps["definitions"]> = {};
 
 export default function Catalog({
   initialModule = "",
+  selectionRequest,
   modules,
   profile,
   definitions = noDefinitions,
@@ -209,12 +212,15 @@ export default function Catalog({
   fields,
   status,
   onRetry,
-  onCreate,
+  onAdd,
+  savedBlocks,
+  addDisabled,
+  children,
   onEditMetric,
   onLocate,
   onQuote,
 }: CatalogProps) {
-  const [q, setQ] = useState(initialModule);
+  const [q, setQ] = useState("");
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [browseAll, setBrowseAll] = useState(false);
   const terms = useMemo(() => profileTerms(fields, sections, definitions), [fields, sections, definitions]);
@@ -225,59 +231,18 @@ export default function Catalog({
   const [forms, setForms] = useState<DisplayForm[]>([]);
   const [expanded, setExpanded] = useState<string | null>(null);
   const pageRef = useRef<HTMLDivElement | null>(null);
-  const pendingReveal = useRef<{ name: string; saved: number; box: DOMRect } | null>(null);
-  const pendingRestore = useRef<{ name: string; saved: number } | null>(null);
-
   useEffect(() => {
     setExpanded(initialModule || null);
-  }, [profile, initialModule]);
+    if (initialModule && !starters.has(initialModule)) setBrowseAll(true);
+  }, [profile, initialModule, selectionRequest]);
 
-  useLayoutEffect(() => {
+  const select = useCallback((name: string) => {
+    setExpanded(current => current === name ? null : name);
     const root = pageRef.current;
-    if (!root) return;
-    if (expanded === null) {
-      const restore = pendingRestore.current;
-      pendingRestore.current = null;
-      if (!restore) return;
-      root.querySelector<HTMLButtonElement>(`.catalog-card[data-module="${restore.name}"] .catalog-card-head`)?.focus({preventScroll:true});
-      root.scrollTop = restoreScroll(restore.saved, root.scrollHeight - root.clientHeight);
-      return;
+    if (root && name && root.clientWidth < 920) {
+      const top = root.querySelector(".catalog-browser")?.getBoundingClientRect().top ?? 0;
+      root.scrollTop += top - root.getBoundingClientRect().top;
     }
-    const card = root.querySelector<HTMLElement>(".catalog-card.open");
-    if (!card) return;
-    const pending = pendingReveal.current;
-    const viewport = root.getBoundingClientRect();
-    const box = card.getBoundingClientRect();
-    const origin = pending?.name === expanded ? pending.box : box;
-    const { start, target, extra } = expansionScroll(
-      root.scrollTop + box.top - viewport.top, origin.top - viewport.top, root.scrollHeight - root.clientHeight,
-    );
-    if (extra) root.style.setProperty("--catalog-extra", `${extra}px`);
-    if (!reducedMotion()) {
-      root.scrollTop = start;
-      const left = Math.max(0, origin.left - box.left);
-      const right = Math.max(0, box.right - origin.right);
-      animate(card, [
-        { clipPath: `inset(0 ${right}px 0 ${left}px round var(--card-radius))` },
-        { clipPath: "inset(0 0 0 0 round var(--card-radius))" },
-      ]);
-      root.scrollTo({ top: target, behavior: "smooth" });
-    } else {
-      root.scrollTop = target;
-    }
-    return () => { root.style.removeProperty("--catalog-extra"); };
-  }, [expanded, status]);
-
-  const toggle = useCallback((name: string, card?: HTMLElement) => {
-    if (!card) {
-      pendingRestore.current = pendingReveal.current;
-      pendingReveal.current = null;
-      setExpanded(null);
-      return;
-    }
-    const saved = pendingReveal.current?.saved ?? pageRef.current?.scrollTop ?? 0;
-    pendingReveal.current = { name, saved, box: card.getBoundingClientRect() };
-    setExpanded(name);
   }, []);
 
   const infos = useMemo<ModuleInfo[]>(() => modules.map(buildInfo), [modules]);
@@ -354,12 +319,18 @@ export default function Catalog({
     ? [{ purpose: null, items: list.filter(info => starters.has(info.schema.name)) }]
     : PURPOSE_ORDER.map(purpose => ({ purpose, items: list.filter(info => info.purpose === purpose) }))
         .filter(g => g.items.length);
-  useLayoutEffect(() => {
-    if (status === "ready" && expanded && !groups.some(group => group.items.some(info => info.schema.name === expanded))) {
-      pendingReveal.current = null;
-      setExpanded(null);
+  const selected = infos.find(info => info.schema.name === expanded);
+  const savedModules = useMemo(() => {
+    const result = new Set<string>();
+    for (const block of savedBlocks) {
+      if (block.sample) continue;
+      for (const id of requiredMetrics(block)) {
+        const name = definitions[id]?.module;
+        if (typeof name === "string") result.add(name);
+      }
     }
-  }, [expanded, list, recommended, status]);
+    return result;
+  }, [definitions, savedBlocks]);
 
   const positions = useRef(new Map<string, DOMRect>());
   useLayoutEffect(() => {
@@ -373,7 +344,7 @@ export default function Catalog({
       const box = card.getBoundingClientRect();
       if (box.top < bounds.bottom && box.bottom > bounds.top) next.set(card.dataset.module!, box);
     }
-    if (before.size && !expanded && !pendingReveal.current) {
+    if (before.size && !expanded) {
       for (const card of cards) {
         const id = card.dataset.module!;
         const here = next.get(id);
@@ -391,7 +362,6 @@ export default function Catalog({
   }, [list, recommended, filtersOpen]);
 
   const reset = useCallback(() => {
-    pendingReveal.current = null;
     setExpanded(null);
     setBrowseAll(false);
     setQ("");
@@ -588,13 +558,26 @@ export default function Catalog({
       if (event.key !== "Escape" || event.defaultPrevented || event.nativeEvent.isComposing) return;
       if (expanded) {
         pageRef.current?.querySelector<HTMLButtonElement>(".catalog-card.open .catalog-card-head")?.focus({ preventScroll: true });
-        toggle(expanded);
+        select(expanded);
       } else if (filtersOpen) {
         setFiltersOpen(false);
         pageRef.current?.querySelector<HTMLButtonElement>(".catalog-toolbar [aria-expanded]")?.focus();
       }
     }}>
       {toolbar}
+      {children}
+      <div className="catalog-browser" data-selected={selected ? "" : undefined}>
+      {selected && <aside className="catalog-selection" id="catalog-selection" aria-label="所选模块详情">
+        <CatalogDetail key={selected.schema.name} info={selected} local={local} profile={profile}
+          sections={sections} definitions={definitions} refs={refs} usages={usages}
+          actions={{ onAdd, onEditMetric, onQuote, onLocate }} addDisabled={addDisabled}
+          close={() => {
+            const card = pageRef.current?.querySelector<HTMLButtonElement>(".catalog-card.open .catalog-card-head");
+            setExpanded(null);
+            card?.focus();
+          }} />
+      </aside>}
+      <div className="catalog-results">
       {list.length === 0 ? (
         <Empty
           style={{ marginTop: 72 }}
@@ -621,74 +604,80 @@ export default function Catalog({
             <div className="catalog-grid">
               {items.map(info => (
                 <CatalogCard key={info.schema.name} info={info}
-                  toggle={toggle} refs={refs} usages={usages} local={local} profile={profile}
-                  sections={sections} definitions={definitions}
-                  actions={expanded === info.schema.name ? { onCreate, onEditMetric, onQuote, onLocate } : null} />
+                  select={select} selected={expanded === info.schema.name}
+                  saved={savedModules.has(info.schema.name)} />
               ))}
             </div>
           </section>
         ))
       )}
+      </div>
+      </div>
     </div>
     <ScrollCue target={pageRef} thumb={false} />
   </>;
 }
 
-// Stable inputs let opening one card skip the other examples and their icons.
-type CatalogCardProps = Pick<CatalogProps, "profile" | "sections"> & {
+// Selection is independent of search and the gallery stays in place.
+const CatalogCard = memo(function CatalogCard({ info, select, selected, saved }: {
+  info: ModuleInfo; select: (name: string) => void; selected: boolean; saved: boolean;
+}) {
+  const m = info.schema;
+  const demo = exampleFor(m.name);
+  const [tone, Icon] = galleryStyle(demo?.[0] ?? "", info.purpose);
+  const label = aliasOf(m.name) || PURPOSE_LABELS[info.purpose];
+  const sentence = descriptions[m.name] || PURPOSE_HINTS[info.purpose];
+  return <div className={"catalog-card" + (selected ? " open" : "")} data-module={m.name} data-tone={tone}>
+    <button type="button" aria-expanded={selected} aria-controls={selected ? "catalog-selection" : undefined}
+      className="catalog-card-head" aria-label={label} aria-description={[demo?.[1] || sentence, saved ? "已添加到正式正文" : ""].filter(Boolean).join("。")}
+      onClick={() => select(m.name)}>
+      <span className="gallery-title"><Icon className="catalog-symbol" />
+        <span className="catalog-title"><span className="catalog-alias">{label}</span></span>
+        {saved && <small className="catalog-added" title="正式正文已有绑定">已添加</small>}
+        <span className="gallery-arrow" aria-hidden="true"><DownOutlined /></span>
+      </span>
+      {demo ? <MiniExample kind={demo[0]} /> : <span className="catalog-purpose">{sentence}</span>}
+    </button>
+  </div>;
+});
+
+type CatalogDetailProps = Pick<CatalogProps, "profile" | "sections" | "addDisabled"> & {
   info: ModuleInfo;
-  actions: Pick<CatalogProps, "onCreate" | "onEditMetric" | "onQuote" | "onLocate"> | null;
-  toggle: (name: string, card?: HTMLElement) => void;
+  actions: Pick<CatalogProps, "onAdd" | "onEditMetric" | "onQuote" | "onLocate">;
   refs: ReturnType<typeof actualInputs>;
   usages: Map<string, { section: Section; index: number }[]>;
   local: boolean;
   definitions: NonNullable<CatalogProps["definitions"]>;
+  close: () => void;
 };
 
-const CatalogCard = memo(function CatalogCard({
-  info, actions, toggle, refs, usages, local, profile, sections, definitions,
-}: CatalogCardProps) {
-  const open = actions !== null;
+function CatalogDetail({ info, actions, refs, usages, local, profile, sections, definitions, addDisabled, close }: CatalogDetailProps) {
   const m = info.schema;
   const demo = exampleFor(m.name);
-  const kind = demo?.[0] ?? "";
-  const [tone,Icon] = galleryStyle(kind,info.purpose);
   const instances = refs.get(m.name) ?? [];
-  const documented = open ? m.params.filter(p => p.desc?.trim()) : [];
+  const documented = m.params.filter(p => p.desc?.trim());
   const blocked = sourceRestriction(m, local);
   const usable = !blocked && usableModule(m);
   const label = aliasOf(m.name) || PURPOSE_LABELS[info.purpose];
-  const entryNotes = !open ? [] : blocked ? [blocked] : moduleEntryNotes(m);
+  const entryNotes = blocked ? [blocked] : moduleEntryNotes(m);
   const starter = moduleStarter(label);
   const sentence = descriptions[m.name] && descriptions[m.name] !== label
-    ? descriptions[m.name]
-    : PURPOSE_HINTS[info.purpose];
-  const sample = open ? outputSample(m.name, sections, definitions) : null;
-  return (
-    <div className={"catalog-card" + (open ? " open" : "")} data-module={m.name} data-tone={tone}>
-      <button type="button" aria-expanded={open}
-        className="catalog-card-head" aria-label={label} aria-description={demo?.[1] || sentence}
-        onClick={event => {
-          const card = event.currentTarget.parentElement!;
-          // A view-transition snapshot would freeze the native scroll during expansion.
-          if (open) shareSurface("module", card, () => toggle(m.name));
-          else toggle(m.name, card);
-        }}
-      >
-        <span className="gallery-title"><Icon className="catalog-symbol" />
-        <span className="catalog-title">
-          <span className="catalog-alias">{label}</span>
-
-        </span>
-        {!!instances.length && <small title="本方案的指标数">{instances.length} 项</small>}
-        <span className="gallery-arrow" aria-hidden="true"><DownOutlined /></span></span>
-        {(open || !demo) && <span className="catalog-purpose">{demo?.[1] || sentence}</span>}
-        {!open && demo && <MiniExample kind={demo[0]} />}
-      </button>
-      {open && <>
-        {demo && <ModuleExample kind={demo[0]} chat={!usable || !profile}
-          onUse={() => usable && profile ? actions.onCreate(m.name) : actions.onQuote("module:" + m.name, starter)}/>}
-        <div className="gallery-meta">
+    ? descriptions[m.name] : demo?.[1] || PURPOSE_HINTS[info.purpose];
+  const sample = outputSample(m.name, sections, definitions);
+  const unavailable = addDisabled || blocked || (!usable && !instances.length ? "该模块目前不能直接配置，请先查看依赖或问问 AI" : "");
+  return <>
+    <div className="catalog-selection-heading">
+      <h3>{label}</h3>
+      <Button size="small" type="text" onClick={close} aria-label="关闭模块详情">关闭</Button>
+    </div>
+    <p className="gallery-description">{sentence}</p>
+    <div className="catalog-actions">
+      <Button size="small" type="primary" disabled={!!unavailable} aria-describedby={unavailable ? "catalog-add-hint" : undefined}
+        onClick={() => actions.onAdd(m.name)}>添加到报告</Button>
+      <Button size="small" onClick={() => actions.onQuote("module:" + m.name, starter)}>问问 AI</Button>
+    </div>
+    {unavailable && <p className="catalog-add-hint" id="catalog-add-hint">{unavailable}</p>}
+      <div className="gallery-meta">
         <span className="catalog-badges">
           {m.execution === "portable" && <span className="pill">本地文件 / ES</span>}
           {m.requires_llm && <span className="pill pill-llm">需要 AI 模型</span>}
@@ -698,7 +687,6 @@ const CatalogCard = memo(function CatalogCard({
             </Tooltip>
           )}
         </span>
-      <span className="gallery-description">{sentence}</span>
       <div className="catalog-card-brief">
         {info.forms.length > 0 ? (
           info.forms.map((f) => (
@@ -719,26 +707,7 @@ const CatalogCard = memo(function CatalogCard({
       )}
 
       </div>
-      {!!instances.length && <Button size="small" type="link" aria-label={`查看 ${m.name} 的方案引用`}
-        onClick={event => {
-          const target=event.currentTarget.closest(".catalog-card")?.querySelector<HTMLDetailsElement>(".catalog-refs");
-          if (!target) return;
-          target.open = true;
-          target.querySelector("summary")?.focus({preventScroll:true});
-          target.scrollIntoView({block:"nearest",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
-        }}>本方案使用 · {instances.length} 个指标</Button>}
-      <div className="catalog-actions">
-        {usable ? (
-          <>
-            <Button className="catalog-quote-button" size="small" onClick={() => actions.onQuote("module:" + m.name, starter)}>引用到对话</Button>
-            <Button size="small" type="primary" disabled={!profile} aria-label={`用它建指标 · ${label}`} onClick={() => actions.onCreate(m.name)}>用它建指标</Button>
-          </>
-        ) : (
-          <Button className="catalog-quote-button" size="small" onClick={() => actions.onQuote("module:" + m.name, starter)}>引用到对话</Button>
-        )}
-      </div>
-      </>}
-      {open && (
+      {demo && <ModuleExample kind={demo[0]} />}
         <div className="catalog-detail">
           <div className="module-identifier">
             <code className="catalog-name">{m.name}</code>
@@ -859,7 +828,5 @@ const CatalogCard = memo(function CatalogCard({
             </details>
           ) : <span className="muted">本方案引用 · 0 个指标</span>)}
         </div>
-      )}
-    </div>
-  );
-});
+  </>;
+}

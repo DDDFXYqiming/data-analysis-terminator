@@ -1,6 +1,6 @@
 import { memo, useState } from "react";
 import { Button } from "antd";
-import { ReloadOutlined, ArrowRightOutlined } from "@ant-design/icons";
+import { ArrowRightOutlined, ReloadOutlined } from "@ant-design/icons";
 import { calculate, exampleInput, genres, libraries, periods, totalOf, wordInput, type ExampleKind, type Example } from "../catalogExamples";
 
 function MiniPlot({ kind, input }: {kind: ExampleKind; input: number[]}) {
@@ -96,7 +96,7 @@ const switches: Partial<Record<ExampleKind,string[]>> = {
   sample:["取前 2 条","取前 3 条"], project:["取前 2 条","取前 3 条"],
 };
 
-export function ModuleExample({kind,onUse,chat}:{kind:ExampleKind;onUse:()=>void;chat:boolean}) {
+export function ModuleExample({kind}:{kind:ExampleKind}) {
   const [values,setValues]=useState(()=>exampleInput(kind));
   const [words,setWords]=useState(()=>wordInput(kind));
   const [option,setOption]=useState(0);
@@ -145,7 +145,6 @@ export function ModuleExample({kind,onUse,chat}:{kind:ExampleKind;onUse:()=>void
     <div aria-live="polite"><header><strong>输出示例</strong><span>随输入更新</span></header>
       <div className="lab-output"><Plot demo={demo}/><b key={demo.result}>{demo.result}</b></div>
       <p>{demo.explanation}</p>
-      <Button type="primary" size="small" onClick={onUse}>用我的数据试试{chat?" · 对话配置":""}<ArrowRightOutlined/></Button>
     </div>
   </section>;
 }
