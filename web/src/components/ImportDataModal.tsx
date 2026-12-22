@@ -12,7 +12,7 @@ import { splitMappingRows } from "../importMapping";
 import { ArchiveDetails } from "./ArchiveDetails";
 import { getESMonthSource, type ESMonthSource } from "../api";
 import ESMonthAppend from "./ESMonthAppend";
-import { clearImportUpload, stagedImportHeaders, uploadImportHeaders, type UploadPreview, type UploadProgress } from "../resumableImport";
+import { clearImportUpload, stagedImportHeaders, supportsResumableImport, uploadImportHeaders, type UploadPreview, type UploadProgress } from "../resumableImport";
 import ImportDataSetup, { type ImportSetupChange, type ImportSetupPane } from "./ImportDataSetup";
 
 const emptyTarget = { title: "", index: "", keys: [] as string[], revision: "", local: false,
@@ -233,7 +233,9 @@ export default function ImportDataModal({
     } catch (err) {
       if (headerRequest.current !== request) return;
       const reason = err instanceof TypeError
-        ? "连接中断，已收到的分片会保留。联网后请重新选择同一文件。"
+        ? supportsResumableImport(picked)
+          ? "连接中断，已收到的分片会保留。联网后请重新选择同一文件。"
+          : "连接中断，联网后请重新选择文件上传。"
         : err instanceof Error ? err.message : String(err);
       setError(`未完成上传或预检。${reason}`);
     } finally {

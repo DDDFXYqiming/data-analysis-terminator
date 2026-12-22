@@ -61,10 +61,14 @@ export async function stagedImportHeaders(profile: string, token: string, signal
   return { ...head, uploadToken: token };
 }
 
+export function supportsResumableImport(file: File): boolean {
+  return file.size > CHUNK && Boolean(globalThis.crypto?.subtle);
+}
+
 export async function uploadImportHeaders(
   profile: string, file: File, signal: AbortSignal, progress: (state: UploadProgress) => void,
 ): Promise<UploadPreview> {
-  if (file.size <= CHUNK || !globalThis.crypto?.subtle) {
+  if (!supportsResumableImport(file)) {
     if (file.size > CHUNK) progress({ phase: "legacy" });
     return readImportHeaders(profile, file, signal);
   }
