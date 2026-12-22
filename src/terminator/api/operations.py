@@ -8,9 +8,9 @@ import re
 import secrets
 import sqlite3
 import time
-from contextlib import closing
+from contextlib import ExitStack, closing
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 
 from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
@@ -24,6 +24,9 @@ from terminator.data import dataset
 from terminator.data.es_import_merge import declared_fields
 from terminator.data.source import local
 from terminator.config.settings import get_settings
+
+if TYPE_CHECKING:
+    from terminator.api.resumable_import import ImportUploads
 
 log = logging.getLogger("terminator.api")
 TTL = 300
@@ -51,6 +54,7 @@ class ImportRows(RequestBase):
     appendByContent: bool = False
     mergeFields: list[str] | None = None
     archiveToken: str | None = Field(default=None, pattern=r"^[a-f0-9]{48}$")
+    uploadToken: str | None = Field(default=None, pattern=r"^[a-f0-9]{48}$")
 
     @property
     def archive_binding(self) -> tuple[str, ...]:
@@ -126,6 +130,8 @@ def _spec_digest(spec: Spec) -> str:
         body.pop("appendByContent")
     if isinstance(spec, ImportRows) and spec.mergeFields is None:
         body.pop("mergeFields")
+    if isinstance(spec, ImportRows) and spec.uploadToken is None:
+        body.pop("uploadToken")
     return digest(body)
 
 
@@ -277,7 +283,8 @@ def impact_of(spec: Spec, target: Path, *, private: dict | None = None) -> list[
     return lines
 
 class Operations:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, *, uploads: ImportUploads | None = None):
+        self.uploads = uploads
         self.path = path
         self.archives = ArchiveStore()
 
@@ -383,11 +390,15 @@ class Operations:
 
     def confirm(self, op: str, proof: str, request: str, file: UploadFile | None,
                 prepare, execute) -> dict:
+        with ExitStack() as staging:
+            return self._confirm(op, proof, request, file, prepare, execute, staging)
+
+    def _confirm(self, op, proof, request, file, prepare, execute, staging):
         row = self.checked(op, proof)
         try:
             spec = adapter.validate_json(request)
             same = hmac.compare_digest(row["params"], _spec_digest(spec))
-            staged = isinstance(spec, ImportRows) and spec.archiveToken is not None
+            staged = isinstance(spec, ImportRows) and (spec.archiveToken or spec.uploadToken)
             if not same or (isinstance(spec, ImportRows) and not staged) != (file is not None):
                 raise HTTPException(409, "操作参数已变化，原确认失效，请重新审阅")
             if row["status"] != "review":
@@ -397,6 +408,11 @@ class Operations:
             if isinstance(spec, ImportRows) and file is not None:
                 if file.filename != spec.filename or file_digest(file) != spec.sha256:
                     raise HTTPException(409, "文件与预检时不一致，请重新选择")
+            if isinstance(spec, ImportRows) and spec.uploadToken and not spec.archiveToken:
+                if not self.uploads:
+                    raise HTTPException(409, "此服务无法读取暂存文件，请重新选择")
+                file, _ = staging.enter_context(self.uploads.open(spec.profile, spec.uploadToken,
+                                                                 filename=spec.filename, digest=spec.sha256))
             prepare(spec, file)
         except (ValidationError, HTTPException) as exc:
             self.change(op, "changed")

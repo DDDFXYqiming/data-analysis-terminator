@@ -84,9 +84,9 @@ export async function prepare(spec: Input<Spec>, file?: File): Promise<Approval>
   const merge = spec.kind === "import" && spec.mergeFields;
   const form = new FormData();
   if (merge) {
-    if (!file) throw new Error("请重新选择文件核对合并变化");
+    if (!file && !spec.uploadToken) throw new Error("请重新选择文件核对合并变化");
     form.append("request", raw);
-    form.append("file", file);
+    if (file) form.append("file", file);
   }
   const ticket = await request<Schema["Review"]>(merge ? "/review-merge" : "/review", merge ? form : raw);
   if (ticket.profile !== spec.profile || ticket.kind !== spec.kind || ticket.requestId !== requestId ||

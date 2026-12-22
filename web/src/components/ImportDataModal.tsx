@@ -6,12 +6,13 @@ import type { UploadFile } from "antd";
 import { confirmAction, ImportWriteUncertain } from "../operations";
 import { discardArchive, fetchProfile, readImportHeaders, saveFieldAliases, saveProfile, testConnection } from "../api";
 import type { ConnectionTestResult } from "../api";
-import type { DataImported, DatasetState, HeaderMatchRow, HeaderPreview } from "../api";
+import type { DataImported, DatasetState, HeaderMatchRow } from "../api";
 import { readBackup } from "../backup";
 import { splitMappingRows } from "../importMapping";
 import { ArchiveDetails } from "./ArchiveDetails";
 import { getESMonthSource, type ESMonthSource } from "../api";
 import ESMonthAppend from "./ESMonthAppend";
+import { clearImportUpload, stagedImportHeaders, supportsResumableImport, uploadImportHeaders, type UploadPreview, type UploadProgress } from "../resumableImport";
 import ImportDataSetup, { type ImportSetupChange, type ImportSetupPane } from "./ImportDataSetup";
 
 const emptyTarget = { title: "", index: "", keys: [] as string[], revision: "", local: false,
@@ -82,9 +83,11 @@ export default function ImportDataModal({
     if (error) errorRef.current?.scrollIntoView({ block: "nearest" });
   }, [error]);
   const [result, setResult] = useState<DataImported | null>(null);
-  const [preview, setPreview] = useState<HeaderPreview | null>(null);
+  const [preview, setPreview] = useState<UploadPreview | null>(null);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [reading, setReading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const uploadRequest = useRef<AbortController | null>(null);
   const [saving, setSaving] = useState(false);
   const [esCheck, setEsCheck] = useState<ConnectionTestResult | null>(null);
   const [dataset, setDataset] = useState<DatasetState>();
@@ -127,7 +130,7 @@ export default function ImportDataModal({
     try {
       const out = await saveFieldAliases(profile, Object.fromEntries(changed));
       if (file && request === headerRequest.current) {
-        const head = await readImportHeaders(profile, file);
+        const head = await (preview.uploadToken ? stagedImportHeaders(profile, preview.uploadToken) : readImportHeaders(profile, file));
         if (request !== headerRequest.current) {
           discardArchive(head.archiveToken);
           return;
@@ -147,6 +150,7 @@ export default function ImportDataModal({
   const submitting = useRef(false);
   const headerRequest = useRef(0);
   const archiveToken = preview?.archiveToken;
+  const uploadToken = preview?.uploadToken;
   useEffect(() => () => discardArchive(archiveToken), [archiveToken]);
 
   useEffect(() => {
@@ -162,6 +166,8 @@ export default function ImportDataModal({
     setBackingUp(false);
     return () => {
       headerRequest.current++;
+      uploadRequest.current?.abort();
+      uploadRequest.current = null;
       backupRequest.current?.abort();
       backupRequest.current = null;
     };
@@ -198,6 +204,9 @@ export default function ImportDataModal({
 
   const readHeaders = async (picked: File) => {
     const request = ++headerRequest.current;
+    uploadRequest.current?.abort();
+    uploadRequest.current = null;
+    setUploadProgress(null);
     setPreview(null);
     setOverrides({});
     const limit = /\.zip$/i.test(picked.name) ? archiveLimitMB : importLimitMB;
@@ -207,8 +216,12 @@ export default function ImportDataModal({
       return;
     }
     setReading(true);
+    const controller = new AbortController();
+    uploadRequest.current = controller;
     try {
-      const head = await readImportHeaders(profile, picked);
+      const head = await uploadImportHeaders(profile, picked, controller.signal, (next) => {
+        if (headerRequest.current === request) setUploadProgress(next);
+      });
       if (headerRequest.current !== request) {
         discardArchive(head.archiveToken);
         return;
@@ -219,9 +232,17 @@ export default function ImportDataModal({
       ])));
     } catch (err) {
       if (headerRequest.current !== request) return;
-      setError(`无法读取表头，请检查文件后重新选择。${err instanceof Error ? err.message : String(err)}`);
+      const reason = err instanceof TypeError
+        ? supportsResumableImport(picked)
+          ? "连接中断，已收到的分片会保留。联网后请重新选择同一文件。"
+          : "连接中断，联网后请重新选择文件上传。"
+        : err instanceof Error ? err.message : String(err);
+      setError(`未完成上传或预检。${reason}`);
     } finally {
-      if (headerRequest.current === request) setReading(false);
+      if (headerRequest.current === request) {
+        uploadRequest.current = null;
+        setReading(false);
+      }
     }
   };
 
@@ -303,10 +324,11 @@ export default function ImportDataModal({
       const version = headerRequest.current;
       const done = await confirmAction({
         kind: "import", profile, revision: preview.revision, filename: preview.filename,
-        sha256: preview.sha256, recreate, mapping: overrides, archiveToken, mergeFields,
+        sha256: preview.sha256, recreate, mapping: overrides, archiveToken, uploadToken, mergeFields,
         ...(appendByContent && !recreate && !local ? { appendByContent: true } : {}),
-      }, () => version === headerRequest.current, archiveToken && !updating ? undefined : file);
+      }, () => version === headerRequest.current, uploadToken || (archiveToken && !updating) ? undefined : file);
       if (!done) return;
+      clearImportUpload(profile, uploadToken);
       const stats = { ...done, ok: true, filename: preview.filename } as DataImported;
       setResult(stats);
       setBackupHint("");
@@ -455,6 +477,9 @@ export default function ImportDataModal({
         }}
         onRemove={() => {
           headerRequest.current++;
+          uploadRequest.current?.abort();
+          uploadRequest.current = null;
+          setUploadProgress(null);
           setReading(false);
           setColumns(null); setRecreate(false);
           setError("");
@@ -491,7 +516,13 @@ export default function ImportDataModal({
           这不是有效写入数，也不表示有多少条会新增或更新；请以执行回执为准。
         </p>
       )}
-      {reading && <p className="import-note" role="status">
+      {reading && uploadProgress && <p className="import-note" role="status">
+        {uploadProgress.phase === "fingerprint" ? "正在识别文件内容，核对是否有可续传分片…"
+          : uploadProgress.phase === "verify" ? "分片已上传，正在核对完整性和表头…"
+          : uploadProgress.phase === "legacy" ? "当前浏览器地址不支持断线续传，正在使用普通上传…"
+          : `已确认 ${uploadProgress.received}/${uploadProgress.total} 个分片${uploadProgress.resumed ? `（接续已有 ${uploadProgress.resumed} 个）` : ""}`}
+      </p>}
+      {reading && !uploadProgress && <p className="import-note" role="status">
         {file && /\.zip$/i.test(file.name) ? "正在核对压缩包内每张表的列名和行数…" : "正在读表头…"}
       </p>}
       {!!reused && <p className="import-note">

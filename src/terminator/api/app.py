@@ -21,7 +21,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 from itertools import islice
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -59,6 +59,7 @@ from terminator.api.file_check import SUPPORTED_FORMATS
 from terminator.api.fields_io import FieldsConflict, write_fields
 from terminator.api.group_field import GroupConflict, change_group_field, group_fields, query_fields, semantic_fields
 from terminator.api.import_archive import UPLOAD_MIB, Archive, read_archive
+from terminator.api.resumable_import import TABLE_MIB, ImportUploads, upload_router
 from terminator.analysis.result_store import ResultKey, ResultStore
 from terminator.data.import_history import ImportHistory
 from terminator.report_findings import FindingReview, recorded_review
@@ -87,9 +88,6 @@ PROFILES_DIR = REPO_ROOT / "profiles"
 LOG_DIR = REPO_ROOT / "logs"
 
 
-IMPORT_LIMIT_MIB = 100
-
-
 def _check_import_file(file: UploadFile) -> tuple[str, str]:
     shown = (file.filename or "").strip()
     lowered = shown.lower()
@@ -99,7 +97,7 @@ def _check_import_file(file: UploadFile) -> tuple[str, str]:
     file.file.seek(0)
     if not size:
         raise HTTPException(400, "文件是空的")
-    limit = UPLOAD_MIB if lowered.endswith(".zip") else IMPORT_LIMIT_MIB
+    limit = UPLOAD_MIB if lowered.endswith(".zip") else TABLE_MIB
     if size > limit * 1024 * 1024:
         raise HTTPException(400, f"文件超过 {limit} MiB，请先在本地拆分")
     return shown, lowered
@@ -1339,7 +1337,8 @@ def create_app() -> FastAPI:
         expose_headers=["X-Request-ID", "X-DAT-Turn-ID", "X-DAT-Revision-Before", "X-DAT-Revision-After"],
     )
 
-    receipts = operations.Operations(REPO_ROOT / "data" / "operation-receipts.sqlite3")
+    uploads = ImportUploads(REPO_ROOT / "data" / "import-uploads")
+    receipts = operations.Operations(REPO_ROOT / "data" / "operation-receipts.sqlite3", uploads=uploads)
     from terminator.api.ledger_header_review import HeaderReviews
 
     header_reviews = HeaderReviews()
@@ -1689,6 +1688,9 @@ def create_app() -> FastAPI:
     @app.post("/api/profiles/{name}/import/headers")
     def read_import_headers(name: str, file: UploadFile = File(...)) -> dict[str, Any]:
         """预检 Excel / CSV（100 MiB）或按列名合并的 ZIP（512 MiB），返回映射、缺列及跳过清单。"""
+        return inspect_import_headers(name, file)
+
+    def inspect_import_headers(name: str, file: UploadFile, *, digest: str | None = None) -> dict[str, Any]:
         target = PROFILES_DIR / name
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {name}")
@@ -1713,7 +1715,7 @@ def create_app() -> FastAPI:
                 headers, sample_rows, sheet_names, active_sheet = archive.headers, archive.samples, [], None
             else:
                 headers, sample_rows, sheet_names, active_sheet = _read_header_and_rows(file.file, lowered)
-            digest = operations.file_digest(file)
+            digest = digest if digest is not None else operations.file_digest(file)
             local_info = {}
             if local(data):
                 from terminator.data.excel_loader import _engine, read_sheet
@@ -1759,6 +1761,17 @@ def create_app() -> FastAPI:
         finally:
             if archive:
                 archive.close()
+
+    def authorize_upload(name: str) -> None:
+        target = operations.target_for(PROFILES_DIR, name)
+        try:
+            data = read_profile(str(target)).get("data") or {}
+        except ProfileError as exc:
+            raise HTTPException(400, str(exc)) from exc
+        if data.get("connected_read_only") is True:
+            raise HTTPException(403, "此方案连接既有索引，仅供读取，不可导入或替换。")
+
+    app.include_router(upload_router(uploads, authorize_upload, inspect_import_headers))
 
     @app.post("/api/profiles/{name}/field-aliases")
     async def save_field_aliases(name: str, body: dict[str, Any]) -> dict[str, Any]:
@@ -3992,6 +4005,8 @@ def create_app() -> FastAPI:
             try:
                 data = read_profile(str(target)).get("data") or {}
                 headers = list(spec.mapping)
+                if spec.uploadToken and file is None:
+                    uploads.verify(spec.profile, spec.uploadToken, spec.filename, spec.sha256)
                 if spec.filename.lower().endswith(".zip") != bool(spec.archiveToken):
                     raise ValueError("ZIP 需要有效的压缩包预检，请重新选择文件")
                 if spec.archiveToken:
@@ -4022,17 +4037,23 @@ def create_app() -> FastAPI:
         return target
 
     @app.post("/api/operations/review-merge", response_model=operations.Review)
-    def review_merge(request: str = Form(...), file: UploadFile = File(...)):
+    def review_merge(request: str = Form(...), file: UploadFile | None = File(None)):
         try:
             spec = operations.ImportRows.model_validate_json(request)
         except ValueError as exc:
             raise HTTPException(400, "合并更新参数无效") from exc
-        _check_import_file(file)
-        if spec.mergeFields is None or file.filename != spec.filename or operations.file_digest(file) != spec.sha256:
+        if spec.mergeFields is None or bool(spec.uploadToken) == (file is not None):
             raise HTTPException(400, "请核对文件和更新列")
         target = prepare_action(spec, None)
-        stats = import_upload(spec.profile, file, False, json.dumps(spec.mapping), spec.revision,
-                              merge_fields=spec.mergeFields, preview=True)
+        source = uploads.open(spec.profile, spec.uploadToken, filename=spec.filename, digest=spec.sha256) \
+            if spec.uploadToken else nullcontext((file, None))
+        with source as (file, checked_digest):
+            assert file is not None
+            _check_import_file(file)
+            if file.filename != spec.filename or (not checked_digest and operations.file_digest(file) != spec.sha256):
+                raise HTTPException(400, "请核对文件和更新列")
+            stats = import_upload(spec.profile, file, False, json.dumps(spec.mapping), spec.revision,
+                                  merge_fields=spec.mergeFields, preview=True)
         impact = operations.impact_of(spec, target)
         current = stats["currentRows"]
         if _operation_version(target) != spec.revision:
