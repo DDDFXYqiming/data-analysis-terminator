@@ -55,14 +55,13 @@
   flex: none;
 }
 .header-document { gap: 2px; }
-.header-document :is(.context-name, .context-source) {
+.header-document .context-name {
+  font-weight: 550;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   padding-inline: var(--header-pad);
 }
-.header-document .context-name { font-weight: 550; }
-.header-document .context-source { color: var(--ink-muted); }
 .app-header .profile-switch { min-width: 110px; max-width: min(28vw, 440px); flex: 0 1 auto; }
 .app-header :is(.nav-link, .toolbar-btn.ant-btn, .save-state, .profile-switch.ant-select) {
   font: inherit;

@@ -200,7 +200,7 @@ function App() {
   const dataButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const chatButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
   const closeChat = () => {
-    switchPane(!floatingChatOpen && paneWidth.canSideBySide, () => dispatch({ type: "chat", placement: "closed" }));
+    switchPane(!floatingChatOpen && !focusMode && paneWidth.canSideBySide, () => dispatch({ type: "chat", placement: "closed" }));
     chatButton.current?.focus({ preventScroll: true });
   };
   const run = useReportRun(profile);
@@ -845,7 +845,7 @@ function App() {
   const showPane = (name: string) => {
     if (name === "chat") {
       if (!layout.chatOpen) {
-        switchPane(paneWidth.canSideBySide && !preferFloatingChat, () =>
+        switchPane(paneWidth.canSideBySide && !focusMode && !preferFloatingChat, () =>
           dispatch({ type: "chat", placement: preferFloatingChat ? "floating" : "docked" }));
       } else if (detachedChat) {
         document.querySelector<HTMLTextAreaElement>("[data-chat-overlay] .chat-input")?.focus({ preventScroll: true });
@@ -1714,10 +1714,7 @@ function App() {
                 <span aria-live="polite"><span key={dataLabel}>{dataLabel}</span></span> <DownOutlined />
               </Button>
             </Dropdown>
-            </>) : <>
-              <span className="context-name" title={profileTitle}>{profileTitle}</span>
-              <span className="context-source" title={dataTitle}>数据来源 · {dataLabel}</span>
-            </>}
+            </>) : <span className="context-name" title={profileTitle}>{profileTitle}</span>}
             {profile && saveState}
             {view === "editor" && (
           <Dropdown trigger={["click"]} open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}
@@ -2230,7 +2227,7 @@ function App() {
             onPreview={paneWidth.preview}
             onCancel={paneWidth.endPreview}
             onCommit={paneWidth.commit}
-            onCollapse={closePanel}
+            onCollapse={hidePane}
           />
         )}
         {layout.right === "picker" && activeSec && (

@@ -98,7 +98,7 @@
 .reply-details[open] span { display: block; }
 .app-shell .catalog-page {
   background: radial-gradient(ellipse 600px 280px at 92% 0%, var(--mist), transparent), var(--surface);
-  scrollbar-gutter: stable;
+  scrollbar-width: none;
 }
 .app-shell .catalog-card { background-color: var(--canvas); border-color: var(--hairline-soft); }
 .app-shell .catalog-page .catalog-grid { gap: 14px; }

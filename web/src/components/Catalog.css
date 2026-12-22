@@ -1,7 +1,7 @@
 .catalog-page {
   flex: 1;
   min-width: 0;
-  overflow: auto scroll;
+  overflow: auto;
   padding: 28px 40px 96px;
   background: var(--canvas);
 }

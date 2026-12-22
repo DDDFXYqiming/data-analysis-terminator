@@ -108,16 +108,27 @@
   }
 
   :root[data-pane-transition] {
+    /* Symmetric timing lets the drawer and its boundary reverse at the same point. */
+    --pane-duration: 250ms;
+    --pane-delay: calc(var(--pane-duration) * var(--pane-offset, 0));
     view-transition-name: none;
   }
 
-  :root[data-pane-transition="split"]:not([data-motion-live]) .app-body .pane-center {
+  /* Capture both widths. The browser interpolates the boundary while layout changes only once. */
+  :root[data-pane-transition="split"] .app-body :is(.pane-center, .catalog-page) {
     view-transition-name: dat-paper;
   }
 
-  :root[data-pane-transition]:not([data-motion-live]) .app-body .pane-inspector {
+  :root[data-pane-transition] .app-body .pane-inspector {
     view-transition-name: dat-side;
   }
+
+  /* A detached chat can coexist with a docked inspector. */
+  :root[data-pane-transition] .app-body:has([data-chat-overlay]) .pane-inspector:not([data-chat-overlay]) {
+    view-transition-name: none;
+  }
+
+  :root[data-pane-transition] .pane-splitter::before { opacity: 0; }
 
   :root[data-pane-transition] .zoom-dock {
     view-transition-name: dat-zoom;
@@ -136,35 +147,51 @@
   }
 
   :root[data-pane-transition]::view-transition-group(*) {
-    animation-duration: 250ms;
-    animation-timing-function: var(--ease);
+    animation-duration: var(--pane-duration);
+    animation-delay: var(--pane-delay);
+    animation-timing-function: ease-in-out;
   }
 
-  :root[data-pane-transition]::view-transition-group(dat-paper) {
-    overflow: clip;
+  :root[data-pane-transition]::view-transition-group(dat-paper) { overflow: clip; }
+  :root[data-pane-transition]::view-transition-group(dat-zoom) { z-index: 1; }
+  :root[data-pane-transition]::view-transition-group(dat-side) { z-index: 2; }
+
+  /* Clip the layouts at their natural scale. Keep the wider layer opaque underneath. */
+  :root[data-pane-transition]::view-transition-old(dat-paper),
+  :root[data-pane-transition]::view-transition-new(dat-paper) {
+    height: 100%;
+    object-fit: none;
+    object-position: left top;
+    mix-blend-mode: normal;
+    animation: none;
+  }
+  :root[data-pane-transition]:has(.app-body .pane-splitter)::view-transition-new(dat-paper) {
+    animation: dat-fade-in var(--pane-duration) ease-in-out var(--pane-delay) both;
+  }
+  :root[data-pane-transition]:not(:has(.app-body .pane-splitter))::view-transition-old(dat-paper) {
+    z-index: 1;
+    animation: dat-fade-out var(--pane-duration) ease-in-out var(--pane-delay) both;
   }
 
-  :root[data-pane-transition]::view-transition-old(dat-paper) {
-    animation: dat-fade-out 250ms var(--ease) both;
+  /* An entering panel needs its own snapshot even when there is no canvas or zoom dock. */
+  :root[data-pane-transition]::view-transition-new(dat-side):only-child {
+    animation: dat-drawer-in var(--pane-duration) ease-in-out var(--pane-delay) both;
   }
-
-  :root[data-pane-transition][data-motion-live] .app-body .pane-inspector {
+  :root[data-pane-transition]::view-transition-old(dat-side):only-child {
+    animation: dat-drawer-out var(--pane-duration) ease-in-out var(--pane-delay) both;
+  }
+  :root[data-pane-transition="overlay"]::view-transition-new(dat-side):only-child {
     animation: dat-drawer 250ms var(--ease) both;
   }
-
-  :root[data-pane-transition]::view-transition-old(dat-side):only-child {
+  :root[data-pane-transition="overlay"]::view-transition-old(dat-side):only-child {
     animation: dat-drawer 250ms var(--ease) reverse both;
   }
-
-  :root[data-pane-transition]::view-transition-group(dat-side) {
-    z-index: 2;
-  }
 }
 
-@keyframes dat-fade-out {
-  to { opacity: 0; }
-}
-
+@keyframes dat-fade-in { from { opacity: 0; } }
+@keyframes dat-fade-out { to { opacity: 0; } }
+@keyframes dat-drawer-in { from { transform: translateX(calc(100% + 8px)); } }
+@keyframes dat-drawer-out { to { transform: translateX(calc(100% + 8px)); } }
 @keyframes dat-drawer {
   from { opacity: 0; transform: translateX(16px); }
   to { opacity: 1; transform: translateX(0); }
