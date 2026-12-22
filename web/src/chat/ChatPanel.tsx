@@ -44,6 +44,7 @@ interface Props {
   draftSeed?: { text: string; nonce: number };
   onSend: (text: string, target?: string, resuming?: boolean, trialId?: string, attachment?: ChatImageTurn, designAnswer?: DesignAnswer) => boolean;
   cardScope: string;
+  catalog?: boolean;
   onCardModule?: (name: string) => boolean;
   onRetryTrial?: (message: ChatMessage) => void;
   trial: { id: string; metric: string } | null;
@@ -88,6 +89,12 @@ const HINTS = [
   "报告里有哪些章节？",
 ];
 
+const CATALOG_HINTS = [
+  "这个模块有什么用？",
+  "我的数据适合哪个模块？",
+  "怎么把这个模块加进当前方案？",
+];
+
 function trialReceiptText(receipt: NonNullable<ChatMessage["trialReceipt"]>) {
   if (receipt.status === "pending") return "试跑摘要待服务端核验";
   if (receipt.status === "attached") return "已附试跑摘要 · 服务端已核验";
@@ -127,7 +134,7 @@ function ReplyMeta({ message }: { message: ChatMessage }) {
 export function ChatPanel({
   messages,
   savedDraft, draftSeed, operation, formalReview, onOperation, queue, delivered, settled, notices = [], enqueue,
-  onSend, cardScope, onCardModule, reference, options, onReference, invalidReference, onReturn, hasProfile,
+  onSend, cardScope, catalog = false, onCardModule, reference, options, onReference, invalidReference, onReturn, hasProfile,
   onRetryTrial,
   onReset,
   onStop, onCompact, compacting, compactFeedback,
@@ -566,7 +573,7 @@ export function ChatPanel({
           className="chat-input"
           value={draft}
           aria-label="对话输入"
-          placeholder={busy ? "补充条件或排队追问" : designing ? "描述报告需求或要补充的内容" : "询问报告或描述想做的修改"}
+          placeholder={busy ? "补充条件或排队追问" : designing ? "描述报告需求或要补充的内容" : catalog ? "询问模块用途、字段或如何添加" : "询问报告或描述想做的修改"}
           onChange={(e) => onDraftChange(e.target.value)}
           onKeyDown={handleKeyDown}
           onPaste={e => {
@@ -648,13 +655,13 @@ export function ChatPanel({
               <p>说说数据来自哪里、希望回答什么问题。先审阅草稿，确认后再创建方案。</p>
             </div> : <div className="chat-welcome">
               <MessageOutlined />
-              <strong>想怎样调整报告？</strong>
+              <strong>{catalog ? "想了解哪个模块？" : "想怎样调整报告？"}</strong>
             </div>}
             <div className="chat-hints">
               {(reference === "plan" ? [
                 "设计一份图书馆月报，按借阅记录数统计各分馆的借阅量",
                 "请先列出还需要我确认的统计口径",
-              ] : HINTS).map((h) => (
+              ] : catalog ? CATALOG_HINTS : HINTS).map((h) => (
                 <button
                   key={h}
                   type="button"
@@ -664,7 +671,7 @@ export function ChatPanel({
                     taRef.current?.focus();
                   }}
                 >
-                  {h}<ArrowRightOutlined />
+                  {h}<ArrowRightOutlined aria-hidden="true" />
                 </button>
               ))}
             </div>

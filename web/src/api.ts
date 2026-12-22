@@ -666,8 +666,8 @@ export type LatestReport = components["schemas"]["ReportLatestResponse"];
 
 export type ReportJob = Schemas["ReportJob"];
 
-export function fetchJob(jobId: string): Promise<ReportJob> {
-  return jsonFetch(`/api/reports/jobs/${encodeURIComponent(jobId)}`);
+export function fetchJob(jobId: string, signal?: AbortSignal): Promise<ReportJob> {
+  return jsonFetch(`/api/reports/jobs/${encodeURIComponent(jobId)}`, { cache: "no-store", signal });
 }
 
 export function stopReportJob(jobId: string): Promise<ReportJob> {
@@ -690,8 +690,8 @@ export function saveReportMonth(profile: string, month: string, expectedRevision
 }
 
 
-export function checkProfileSource(profile: string): Promise<SourceCheck> {
-  return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/source-check?includeStats=true`);
+export function checkProfileSource(profile: string, { includeStats = true, signal }: { includeStats?: boolean; signal?: AbortSignal } = {}): Promise<SourceCheck> {
+  return jsonFetch(`/api/profiles/${encodeURIComponent(profile)}/source-check?includeStats=${includeStats}`, { signal });
 }
 
 export interface MetricFinding {
@@ -784,9 +784,9 @@ export function fetchHistoryImportCandidates(): Promise<HistoryImportCandidates>
   return jsonFetch(`/api/reports/history/import-candidates`);
 }
 
-export function fetchReportHistory(profile?: string): Promise<ReportHistory> {
+export function fetchReportHistory(profile?: string, signal?: AbortSignal): Promise<ReportHistory> {
   const q = profile ? `?profile=${encodeURIComponent(profile)}` : "";
-  return jsonFetch(`/api/reports/history${q}`);
+  return jsonFetch(`/api/reports/history${q}`, { cache: "no-store", signal });
 }
 
 export function fetchHistoryFiles(name: string): Promise<HistoryFiles> {

@@ -4,7 +4,11 @@ import ReportShelf from "./ReportShelf";
 import { covers } from "../storyCatalog";
 import { hasRecovery } from "../editorRecovery";
 import ReportReviewDialog from "./ReportReviewDialog";
-import { memo, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
+import { fetchReportHistory, readWhenBackendReady, type ReportJob } from "../api";
+import { interruptionText } from "../runProgressText";
+import { ReportOnboarding, type OnboardingAction } from "./ReportOnboarding";
+import { useHomeInterruptions } from "../useReportRun";
 import { Button, Dropdown, Empty, Input, message, Popover, Radio, Segmented, Spin } from "antd";
 import {
   RightOutlined, FileTextOutlined, FileAddOutlined, PlusOutlined,
@@ -22,7 +26,11 @@ type Props = {
   visible: boolean;
   unsaved: boolean;
   onRetry: () => void;
-  onOpen: (name: string) => void;
+  currentJob: ReportJob | null;
+  resumeBusy: boolean;
+  onRecover: (job: ReportJob, action: "continue" | "restart") => void;
+  onGuide: (action: OnboardingAction, profile?: string, configured?: boolean) => void;
+  onOpen: (name: string, draft?: boolean) => void;
   onNew: () => void;
   onImport: () => void;
   onDesign: () => void;
@@ -80,12 +88,27 @@ function ShelfSettings({ value, change, onSettings }: {
 }
 
 export default function ReportsHome({
-  profiles, memory, status, current, currentDraft, visible, unsaved, onRetry, onOpen, onNew, onImport, onDesign, onSettings,
+  profiles, memory, status, current, currentDraft, visible, unsaved, currentJob, resumeBusy,
+  onRecover, onGuide, onRetry, onOpen, onNew, onImport, onDesign, onSettings,
 }: Props) {
   const [search, setSearch] = useState(memory.current.search);
   const [review, setReview] = useState(false);
   const [prefs, setPrefs] = useState(readShelfPreferences);
   const [showExamples, setShowExamples] = useState(false);
+  const [generated, setGenerated] = useState<Set<string> | null>(null);
+  const interruptions = useHomeInterruptions(profiles, visible, currentJob);
+  const guideTarget = useMemo(() => shelfRows(profiles, false, current)[0], [profiles, current]);
+  const finishedId = currentJob?.status === "done" ? currentJob.id : "";
+  useEffect(() => {
+    if (!visible || status !== "ready") return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    void readWhenBackendReady(() => fetchReportHistory(undefined, signal), signal).then(history => {
+      if (signal.aborted) return;
+      setGenerated(new Set(history.entries.flatMap(entry => entry.profile && entry.formats.length ? [entry.profile] : [])));
+    }).catch(() => { if (!signal.aborted) setGenerated(null); });
+    return () => controller.abort();
+  }, [visible, status, finishedId]);
   const updateSearch = (query: string) => {
     memory.current.search = query;
     setSearch(query);
@@ -127,18 +150,22 @@ export default function ReportsHome({
           const stamp = !samples && prefs.order === "saved" ? touched : Math.max(touched, p.opened);
           const edition = !samples && !duplicate && display.match(/^(.+)（([^（）]{1,16})）$/);
           const draft = p.hasDraft ? "有草稿" : active && unsaved ? "待处理" : "";
+          const notGenerated = !samples && generated?.has(p.name) === false;
+          const action = p.hasDraft || notGenerated ? "继续编辑" : active ? "继续" : "打开";
           return (
             <div className="report-entry" key={p.name} data-current={active || undefined}>
               <button type="button" className="report-card" aria-current={active || undefined}
-                aria-description={[draft, cover?.headline].filter(Boolean).join(" · ") || undefined}
-                onClick={() => onOpen(p.name)} aria-label={`${active ? "继续" : "打开"}${title}（${p.name}）`}>
+                aria-description={[draft, notGenerated ? "未生成" : "", cover?.headline].filter(Boolean).join(" · ") || undefined}
+                onClick={() => onOpen(p.name, p.hasDraft || notGenerated)} aria-label={`${action}${title}（${p.name}）`}>
                 {cover ? <StoryPrint name={p.name} ink={cover.color} /> : <BookCover name={p.name} />}
                 <span className="report-caption" data-headline={!!cover && !duplicate || undefined}>
                   <strong title={title}>{edition ? edition[1] : display}</strong>
                   <span className="report-id">
                     {draft && <em>{draft}</em>}
-                    {duplicate ? p.name : edition ? edition[2] : cover?.headline}
-                    {!!stamp && !duplicate && !cover && !draft && <time dateTime={new Date(stamp).toISOString()}
+                    {notGenerated && <em className="report-unpublished">未生成</em>}
+                    {p.hasDraft || notGenerated ? <span className="report-continue">继续编辑</span>
+                      : duplicate ? p.name : edition ? edition[2] : cover?.headline}
+                    {!!stamp && !duplicate && !cover && !draft && !notGenerated && <time dateTime={new Date(stamp).toISOString()}
                       title={stamp === touched ? "本机保存" : "最近打开"}>
                       {new Date(stamp).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                     </time>}
@@ -169,6 +196,19 @@ export default function ReportsHome({
             <ShelfSettings value={prefs} change={next => { setPrefs(next); saveShelfPreferences(next); }} onSettings={onSettings} />
           </div>
         </header>
+        {status === "ready" && <ReportOnboarding target={guideTarget} visible={visible} generated={generated} onAction={onGuide} />}
+        {interruptions.length > 0 && <section className="report-interruptions" aria-label="可处理的中断报告">
+          {interruptions.map(job => <div className="report-interrupted" key={job.id}>
+            <div>
+              <strong>{profiles.find(item => item.name === job.profile)?.description || job.profile}</strong>
+              <span>{interruptionText(job)}{!job.canResume && "，无法从断点继续"}</span>
+            </div>
+            <div className="report-interruption-actions">
+              {job.canResume && <Button type="link" size="small" disabled={resumeBusy} onClick={() => onRecover(job, "continue")}>继续生成</Button>}
+              <Button size="small" disabled={resumeBusy} onClick={() => onRecover(job, "restart")}>重新开始</Button>
+            </div>
+          </div>)}
+        </section>}
         {current && unsaved && (
           <button type="button" className="report-resume" onClick={() => onOpen(current)}>
             返回「{profiles.find(p => p.name === current)?.description || current}」继续处理草稿或提案

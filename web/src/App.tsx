@@ -94,6 +94,7 @@ import {
   checkProfileMetrics,
   type ProfileDetail,
   type SourceCheck,
+  type ReportJob,
   type MetricCheck,
   type MetricRevisionReceipt,
   artifactKind,
@@ -104,6 +105,10 @@ import {
 import FirstReport from "./components/FirstReport";
 import { Wordmark } from "./components/ReportArt";
 import ReportsHome from "./components/ReportsHome";
+import type { OnboardingAction } from "./components/ReportOnboarding";
+import { checkpointName, interruptionText } from "./runProgressText";
+
+type HomeAction = OnboardingAction | "draft" | { job: string; mode: "continue" | "restart" };
 import { firstExample, recordVisit } from "./reportShelf";
 import RenameProfileModal from "./components/RenameProfileModal";
 import NewProfileModal from "./components/NewProfileModal";
@@ -168,6 +173,7 @@ function App() {
   }, [preferFloatingChat]);
   const designFromHome = useRef(false);
   const [home, setHome] = useState(!profile);
+  const [homeAction, setHomeAction] = useState<{ profile: string; action: HomeAction }>();
   const [guide, setGuide] = useState("");
   const [importVersion, setImportVersion] = useState(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -805,6 +811,7 @@ function App() {
     }
     switchProfile(name);
     route(name);
+    return true;
   };
   const [linkedSourcesOpen,setLinkedSourcesOpen]=useState(false);
   const [materialOpen,setMaterialOpen]=useState(false);
@@ -1533,6 +1540,7 @@ function App() {
   };
   const goHome = () => {
     if (home) return;
+    setHomeAction(undefined);
     setAwaitingExample(false);
     setHeaderMenuOpen(false);
     void switchWorkspace(workspace, "home", () => {
@@ -1610,13 +1618,20 @@ function App() {
     </button>
   </Popover>;
 
-  const changeProfile = (next: string) => {
-    if (editingBusy || refreshing || regrouping || trialBusy) return;
+  const changeProfile = (next: string, action?: HomeAction) => {
+    if (editingBusy || refreshing || regrouping || trialBusy) {
+      if (action) message.info("请等当前操作结束后再试");
+      return;
+    }
+    const follow = () => setHomeAction(action ? { profile: next, action } : undefined);
     if (next === profile) {
+      follow();
       goEditor();
       return;
     }
-    const switchToProfile = () => switchWorkspace(workspace, "editor", () => openProfile(next));
+    const switchToProfile = () => switchWorkspace(workspace, "editor", () => {
+      if (openProfile(next)) follow();
+    });
     if (!reviewing && (!changedTabs.length || recovery.safe) && !ledgerProposal && !pendingChanges.length && !chatBusy) {
       switchToProfile();
       return;
@@ -1652,6 +1667,57 @@ function App() {
       message.warning("报告列表读取失败，正在重新读取。");
     } else message.info("暂无示例报告，请先选择一份报告。");
   };
+  const guideAction = (action: OnboardingAction, name?: string, configured?: boolean) => {
+    if (!name) {
+      if (action === "catalog") goCatalog();
+      else openNewProfile();
+      return;
+    }
+    if (action === "source" && configured === false) { setSettingsOpen(true); return; }
+    changeProfile(name, action);
+  };
+  const confirmRestart = (onOk: () => void | Promise<void>) => Modal.confirm({
+    title: "重新开始生成？",
+    content: "将放弃本次断点并重新取数，已有成品不变。",
+    okText: "重新开始", cancelText: "保留断点", onOk,
+  });
+  const recoverFromHome = (job: ReportJob, mode: "continue" | "restart") => {
+    const open = () => changeProfile(job.profile, { job: job.id, mode });
+    if (mode === "restart") confirmRestart(open);
+    else open();
+  };
+  useEffect(() => {
+    if (!homeAction || workspace !== "editor" || homeAction.profile !== profile || loading) return;
+    const { action } = homeAction;
+    if (typeof action !== "string") {
+      if (!runJob && !lostJobId && !runError) return;
+      setHomeAction(undefined);
+      if (runJob?.profile !== profile || runJob.id !== action.job || runJob.status !== "interrupted") {
+        message.info("任务状态已变化，请核对当前进度");
+      } else if (action.mode === "restart") {
+        void chooseResume(restartRun);
+      } else if (runJob.canResume) {
+        void chooseResume(continueRun);
+      } else {
+        reopenRun();
+      }
+      return;
+    }
+    if ((action === "draft" && recovery.state === "loading") || (action === "import" && source.fieldsStatus === "loading")) return;
+    setHomeAction(undefined);
+    if (action === "draft") {
+      if (parked) resume();
+      else if (!manual && !lockedDraft && recovery.state !== "failed") applyTemplateMode(true);
+    } else if (action === "source") setSourceInfoProfile(profile);
+    else if (action === "import") {
+      if (source.fieldsStatus === "error") message.warning("无法核对此方案的导入配置，请重新打开报告");
+      else if (source.sourceReadOnly) setSourceInfoProfile(profile);
+      else if (fieldDraft.dirty) message.info("请先保存字段再导入");
+      else setImportOpen(true);
+    } else if (action === "catalog") goCatalog();
+    else handleRun();
+  }, [homeAction, workspace, profile, loading, runJob, lostJobId, runError, recovery.state, source.fieldsStatus]);
+
   useEffect(() => {
     if (!awaitingExample || source.listStatus === "loading") return;
     setAwaitingExample(false);
@@ -1711,7 +1777,7 @@ function App() {
             }))}
             labelRender={() => profileTitle}
             disabled={editingBusy || refreshing || regrouping || trialBusy}
-            onChange={changeProfile}
+            onChange={name => changeProfile(name)}
           />
             <Dropdown
               trigger={["click"]}
@@ -1862,7 +1928,7 @@ function App() {
             </Button>
         </div>}
       </header>
-      {(running || runError || recovered || lostJobId || ["cancelled", "interrupted"].includes(runJob?.status ?? "")) && (
+      {(running || runError || recovered || lostJobId || runJob?.status === "cancelled" || !home && runJob?.status === "interrupted") && (
         <div className="report-status" role="status">
           {running ? <>
             {runJob ? <RunProgress key={runJob.id} job={runJob} history={historyTiming} compact /> : <span>正在提交报告</span>}
@@ -1873,8 +1939,11 @@ function App() {
             <Button size="small" type="link" onClick={reopenRun}>查看原因</Button>
             <Button size="small" onClick={resetRunState}>知道了</Button>
           </> : runJob?.status === "interrupted" ? <>
-            <span>上次生成已中断{runJob.canResume ? "，可从断点继续" : ""}</span>
-            <Button size="small" type="link" onClick={reopenRun}>查看断点</Button>
+            <span>{interruptionText(runJob)}{!runJob.canResume && "，无法从断点继续"}</span>
+            {runJob.canResume && <Button size="small" type="link" disabled={resumeBusy}
+              onClick={() => void chooseResume(continueRun)}>继续生成</Button>}
+            <Button size="small" disabled={resumeBusy} onClick={() => confirmRestart(() => chooseResume(restartRun))}>重新开始</Button>
+            <Button size="small" type="text" onClick={reopenRun}>查看断点</Button>
           </> : runJob?.status === "cancelled" ? <>
             <span>本次生成已停止，未发布新成品</span>
             <Button size="small" type="link" onClick={reopenRun}>查看记录</Button>
@@ -1897,7 +1966,8 @@ function App() {
         <ReportsHome visible={home} memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
           currentDraft={hasDraft}
           unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
-          onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
+          currentJob={runJob} resumeBusy={resumeBusy} onRecover={recoverFromHome} onGuide={guideAction}
+          onOpen={(name, draft) => changeProfile(name, draft ? "draft" : undefined)} onNew={openNewProfile} onRetry={source.retryList}
           onImport={() => setProfileImportOpen(true)}
           onSettings={() => setSettingsOpen(true)}
           onDesign={() => {
@@ -2383,7 +2453,7 @@ function App() {
           <ErrorBoundary level="block" label="对话面板">
             <ChatPanel
               queue={chat.queue} delivered={chat.delivered} settled={chat.settled} notices={chat.notices} enqueue={chat.enqueue}
-              cardScope={cardScope} onCardModule={name => {
+              cardScope={cardScope} catalog={catalogChat} onCardModule={name => {
                 if (!resolveReference("module:" + name)) { message.info("该模块已不在当前目录，请重选。"); return false; }
                 if (!designing) changeReference("module:" + name);
                 return true;
@@ -2712,7 +2782,7 @@ function App() {
                 : runJob?.status === "cancelling" ? "正在停止报告生成"
                   : runJob?.status === "interrupted" ? "上次报告生成已中断" : "报告生成中"
         }
-        open={runOpen}
+        open={runOpen && !(home && runJob?.status === "interrupted")}
         onCancel={closeRun}
         footer={
           runError || runJob?.status === "error" ? (
@@ -2752,8 +2822,7 @@ function App() {
             <RunProgress key={runJob.id} job={runJob} history={historyTiming} />
             {runJob.status === "interrupted" && <Alert type="info" showIcon title="中断未发布半份报告"
               description={runJob.resumeReason || (runJob.canResume
-                ? "已完成阶段可以继续沿用：" + (runJob.completedStages ?? []).map(stage =>
-                    ({metrics: "数据分析", narrative: "叙事", markdown: "Markdown", html: "HTML", docx: "Word/图表", xlsx: "Excel"}[stage] ?? stage)).join("、")
+                ? "已完成阶段可以继续沿用：" + (runJob.completedStages ?? []).map(checkpointName).join("、")
                 : "上次未完成可复用的阶段，请重新开始。")} />}
             {runJob.status === "interrupted" && <p>重新开始会放弃本次断点并重新取数，已有成品不变。</p>}
             {runJob.status === "done" && <ReportFindingsNotice review={runJob.findingReview}
