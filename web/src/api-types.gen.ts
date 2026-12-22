@@ -2657,6 +2657,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profiles/{profile}/report-terminology": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Checks */
+        get: operations["list_checks_api_profiles__profile__report_terminology_get"];
+        put?: never;
+        /** Recheck */
+        post: operations["recheck_api_profiles__profile__report_terminology_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7279,6 +7297,54 @@ export interface components {
             source: string;
             /** Target */
             target: string;
+        };
+        /** ChapterTerminology */
+        ChapterTerminology: {
+            /** Metric */
+            metric: string;
+            /** Chapter */
+            chapter: string;
+            audit: components["schemas"]["TerminologyAudit"];
+            /** Canrecheck */
+            canRecheck: boolean;
+        };
+        /** TerminologyAudit */
+        TerminologyAudit: {
+            /** Candidate Total */
+            candidate_total: number;
+            /** Truncated Terms */
+            truncated_terms: number;
+            /** Tag Checked */
+            tag_checked: number;
+            /** Raw Checked */
+            raw_checked: number;
+            /** Skipped Terms */
+            skipped_terms: number;
+            /** Query Errors */
+            query_errors: number;
+            /** No Match Terms */
+            no_match_terms: number;
+            /** Checked Terms */
+            checked_terms: number;
+            /** Manual Review */
+            manual_review: boolean;
+            /** Available */
+            available: boolean;
+        };
+        /** TerminologyRequest */
+        TerminologyRequest: {
+            /** Metric */
+            metric: string;
+            /**
+             * Max Terms
+             * @default 20
+             */
+            max_terms: number;
+            /**
+             * Max Raw
+             * @default 20
+             */
+            max_raw: number;
         };
     };
     responses: never;
@@ -12843,6 +12909,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ESMonthReceipt"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_checks_api_profiles__profile__report_terminology_get: {
+        parameters: {
+            query: {
+                archive: string;
+                kind: "markdown" | "html" | "docx";
+                filename: string;
+                version: string;
+            };
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterTerminology"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    recheck_api_profiles__profile__report_terminology_post: {
+        parameters: {
+            query: {
+                archive: string;
+                kind: "markdown" | "html" | "docx";
+                filename: string;
+                version: string;
+            };
+            header?: never;
+            path: {
+                profile: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TerminologyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterTerminology"];
                 };
             };
             /** @description Validation Error */

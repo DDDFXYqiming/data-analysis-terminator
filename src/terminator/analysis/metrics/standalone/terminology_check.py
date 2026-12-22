@@ -17,6 +17,28 @@ DEFAULT_TAG_FIELDS = ("topic", "object", "category", "subcategory")
 _MIN_KEEP = 20
 _MAX_TERMS = 8
 _MAX_RAW = 2
+_LIMIT = 20
+TERMINAL = frozenset({"tag_hit", "raw_hit", "no_match"})
+_PENDING = frozenset({"truncated", "budget", "error"})
+
+
+def policy(params, data):
+    """Resolve a saved named policy or explicit per-chapter limits; never exceed the same hard cap."""
+    name = params.get("terminology_policy")
+    if name is not None:
+        policies = data.get("terminology_policies")
+        if not isinstance(name, str) or not isinstance(policies, dict) or not isinstance(raw := policies.get(name), dict):
+            raise ValueError("找不到本方案已保存的术语策略")
+        if raw.keys() - {"max_terms", "max_raw"}:
+            raise ValueError("术语策略只允许设置候选上限和原文查询次数")
+    else:
+        raw = {}
+    terms = params.get("terminology_max_terms", raw.get("max_terms", _MAX_TERMS))
+    queries = params.get("terminology_max_raw", raw.get("max_raw", _MAX_RAW))
+    if (type(terms) is not int or not 1 <= terms <= _LIMIT
+            or type(queries) is not int or not 0 <= queries <= _LIMIT):
+        raise ValueError("术语策略候选数须为 1–20，原文查询次数须为 0–20")
+    return terms, queries
 
 
 def _accept(term: str, blocked: set[str]) -> bool:
@@ -105,6 +127,48 @@ def _raw_hit(es: Any, index: str, field: str, term: str) -> bool:
     return _count(es, index, {"wildcard": {field: {"value": "*%s*" % term}}})
 
 
+def audit_candidates(terms, es, index, *, field="content", tag_fields=DEFAULT_TAG_FIELDS,
+                     max_terms=_MAX_TERMS, max_raw=_MAX_RAW, previous=None):
+    """One disposition per term. Completed dispositions can be read only from a verified receipt."""
+    states = {}
+    capped = max(1, min(int(max_terms or _MAX_TERMS), _LIMIT))
+    raw_budget = max(0, min(int(max_raw or 0), _LIMIT))
+    for pos, term in enumerate(terms):
+        former = (previous or {}).get(term)
+        if former in TERMINAL:
+            states[term] = former
+        elif pos >= capped:
+            states[term] = "truncated"
+        elif es is None:
+            states[term] = "error"
+        else:
+            tagged = _tag_hit(es, index, term, tag_fields)
+            if tagged:
+                states[term] = "tag_hit"
+            elif raw_budget <= 0:
+                states[term] = "error" if tagged is None else "budget"
+            else:
+                raw_budget -= 1
+                try:
+                    found = _raw_hit(es, index, field, term)
+                except Exception:
+                    states[term] = "error"
+                    continue
+                states[term] = "raw_hit" if found else "error" if tagged is None else "no_match"
+    return states
+
+
+def counts(states):
+    totals = {k: sum(v == k for v in states.values()) for k in TERMINAL | _PENDING}
+    return {
+        "candidate_total": len(states), "truncated_terms": totals["truncated"],
+        "tag_checked": totals["tag_hit"], "raw_checked": totals["raw_hit"] + totals["no_match"],
+        "no_match_terms": totals["no_match"], "query_errors": totals["error"],
+        "skipped_terms": totals["budget"], "checked_terms": sum(totals[k] for k in TERMINAL),
+        "manual_review": bool(totals["truncated"] or totals["budget"] or totals["error"] or totals["no_match"]),
+    }
+
+
 def check_terminology(
     text: str,
     es: Any,
@@ -115,38 +179,16 @@ def check_terminology(
     max_raw: int = _MAX_RAW,
     min_keep: float = 0.5,
     tag_fields: tuple[str, ...] | list[str] = DEFAULT_TAG_FIELDS,
+    *,
+    retain_states: bool = False,
 ) -> dict[str, Any]:
     original = str(text or "")
-    result: dict[str, Any] = {
-        "text": original, "dropped_terms": [], "checked_terms": 0, "text_kept": False,
-        "query_errors": 0, "skipped_terms": 0,
-    }
-    terms = extract_candidates(original, known)[: max(1, min(int(max_terms or _MAX_TERMS), 20))]
-    if es is None:
-        result["query_errors"] = len(terms)
-        return result
-    missing: list[str] = []
-    raw_budget = max(0, int(max_raw or 0))
-    for term in terms:
-        tagged = _tag_hit(es, index, term, tag_fields)
-        if tagged:
-            result["checked_terms"] += 1
-            continue
-        if raw_budget <= 0:
-            result["query_errors" if tagged is None else "skipped_terms"] += 1
-            continue
-        raw_budget -= 1
-        try:
-            found = _raw_hit(es, index, field, term)
-        except Exception:
-            result["query_errors"] += 1
-            continue
-        if not found and tagged is None:
-            result["query_errors"] += 1
-            continue
-        result["checked_terms"] += 1
-        if not found:
-            missing.append(term)
+    states = audit_candidates(extract_candidates(original, known), es, index, field=field, tag_fields=tag_fields,
+                              max_terms=max_terms, max_raw=max_raw)
+    result: dict[str, Any] = {"text": original, "dropped_terms": [], "text_kept": False, **counts(states)}
+    if retain_states:
+        result["_term_states"] = states
+    missing = [term for term, state in states.items() if state == "no_match"]
     if not missing:
         return result
     parts = _clauses(original)

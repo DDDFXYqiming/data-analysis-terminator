@@ -1313,6 +1313,9 @@ def create_app() -> FastAPI:
 
     app.include_router(auxiliary_evidence_router(PROFILES_DIR, preview_cache.clear))
     app.include_router(archive_selection_router(PROFILES_DIR, REPO_ROOT / "outputs"))
+    from terminator.api.report_terminology_routes import router as report_terminology_router
+
+    app.include_router(report_terminology_router(PROFILES_DIR, REPO_ROOT / "outputs"))
     app.include_router(es_evidence_routes(PROFILES_DIR, REPO_ROOT / "outputs", REPO_ROOT / "data"))
     app.include_router(recovery_router(PROFILES_DIR, REPO_ROOT / "data" / "editor-recovery.sqlite3", _operation_version))
     from terminator.api.batch_delivery import batch_router
@@ -4450,6 +4453,12 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 agent.publish_mixed_receipt()
             except Exception:
                 logger.warning("report job=%s published but optional statistics receipt could not be retained", job_id)
+            try:
+                from terminator.report_terminology import save as save_terminology
+
+                save_terminology(Path(profile_path), job_id, destination, agent.last_terminology_review, published)
+            except Exception:
+                logger.warning("report job=%s published but optional term receipt could not be retained", job_id)
         if order_capture:
             try:
                 order_capture.save(job_id, destination, published, produced_at)

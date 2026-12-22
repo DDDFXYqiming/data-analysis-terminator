@@ -97,6 +97,39 @@ def test_same_count_updates_refresh_restarts_and_scope_have_no_false_hit():
     assert observable_revision(es, "synthetic") is None
 
 
+def test_index_local_paragraph_proof_ignores_only_unrelated_cluster_state():
+    es = Authorized()
+    defaults = es.cluster.state
+    mutable = {"state_uuid": "before", "primary_term": 2}
+
+    def state(**kwargs):
+        facts = defaults(**kwargs)
+        facts["state_uuid"] = mutable["state_uuid"]
+        facts["metadata"]["indices"]["synthetic"]["primary_terms"]["0"] = mutable["primary_term"]
+        return facts
+
+    es.cluster.state = state
+    strict = observable_revision(es, "synthetic")
+    scoped = observable_revision(es, "synthetic", index_local=True)
+    assert strict and scoped and strict != scoped
+    mutable["state_uuid"] = "after-another-index-changed"
+    assert observable_revision(es, "synthetic") != strict
+    assert observable_revision(es, "synthetic", index_local=True) == scoped
+    for setting in ("seq", "refresh", "mapping_version"):
+        before = getattr(es, setting)
+        setattr(es, setting, before + 1)
+        assert observable_revision(es, "synthetic", index_local=True) != scoped
+        setattr(es, setting, before)
+    mutable["primary_term"] += 1
+    assert observable_revision(es, "synthetic", index_local=True) != scoped
+    mutable["primary_term"] -= 1
+    es.grant["field_security"] = {"grant": ["some_field"]}
+    assert observable_revision(es, "synthetic", index_local=True) is None
+    del es.grant["field_security"]
+    es.actual_search_grant = False
+    assert observable_revision(es, "synthetic", index_local=True) is None
+
+
 def test_complete_sealed_group_or_no_reuse_and_preflight_quotes_rows(tmp_path, monkeypatch):
     es = Authorized()
     source = lambda: observable_revision(es, "synthetic")

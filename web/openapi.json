@@ -8478,6 +8478,180 @@
           }
         }
       }
+    },
+    "/api/profiles/{profile}/report-terminology": {
+      "get": {
+        "summary": "List Checks",
+        "operationId": "list_checks_api_profiles__profile__report_terminology_get",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Archive"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "markdown",
+                "html",
+                "docx"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Version"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChapterTerminology"
+                  },
+                  "title": "Response List Checks Api Profiles  Profile  Report Terminology Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Recheck",
+        "operationId": "recheck_api_profiles__profile__report_terminology_post",
+        "parameters": [
+          {
+            "name": "profile",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Profile"
+            }
+          },
+          {
+            "name": "archive",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Archive"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "enum": [
+                "markdown",
+                "html",
+                "docx"
+              ],
+              "type": "string",
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "filename",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Version"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TerminologyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChapterTerminology"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -21090,6 +21264,121 @@
           "file"
         ],
         "title": "Body_preview_history_list_api_history_list_preview_post"
+      },
+      "ChapterTerminology": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "chapter": {
+            "type": "string",
+            "title": "Chapter"
+          },
+          "audit": {
+            "$ref": "#/components/schemas/TerminologyAudit"
+          },
+          "canRecheck": {
+            "type": "boolean",
+            "title": "Canrecheck"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric",
+          "chapter",
+          "audit",
+          "canRecheck"
+        ],
+        "title": "ChapterTerminology"
+      },
+      "TerminologyAudit": {
+        "properties": {
+          "candidate_total": {
+            "type": "integer",
+            "title": "Candidate Total"
+          },
+          "truncated_terms": {
+            "type": "integer",
+            "title": "Truncated Terms"
+          },
+          "tag_checked": {
+            "type": "integer",
+            "title": "Tag Checked"
+          },
+          "raw_checked": {
+            "type": "integer",
+            "title": "Raw Checked"
+          },
+          "skipped_terms": {
+            "type": "integer",
+            "title": "Skipped Terms"
+          },
+          "query_errors": {
+            "type": "integer",
+            "title": "Query Errors"
+          },
+          "no_match_terms": {
+            "type": "integer",
+            "title": "No Match Terms"
+          },
+          "checked_terms": {
+            "type": "integer",
+            "title": "Checked Terms"
+          },
+          "manual_review": {
+            "type": "boolean",
+            "title": "Manual Review"
+          },
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidate_total",
+          "truncated_terms",
+          "tag_checked",
+          "raw_checked",
+          "skipped_terms",
+          "query_errors",
+          "no_match_terms",
+          "checked_terms",
+          "manual_review",
+          "available"
+        ],
+        "title": "TerminologyAudit"
+      },
+      "TerminologyRequest": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "maxLength": 140,
+            "minLength": 1,
+            "title": "Metric"
+          },
+          "max_terms": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 1.0,
+            "title": "Max Terms",
+            "default": 20
+          },
+          "max_raw": {
+            "type": "integer",
+            "maximum": 20.0,
+            "minimum": 0.0,
+            "title": "Max Raw",
+            "default": 20
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metric"
+        ],
+        "title": "TerminologyRequest"
       }
     }
   }
