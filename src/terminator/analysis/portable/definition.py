@@ -14,6 +14,7 @@ Value = StrictStr | StrictFloat | StrictInt | StrictBool
 NUMERIC = {"number", "float", "integer"}
 DATES = {"date", "datetime"}
 TEXT = {"string", "keyword"}
+LITERAL_WHERE = frozenset({"contains", "not_contains"})
 
 
 class StrictModel(BaseModel):
@@ -35,7 +36,7 @@ def condition_value(op: str) -> str:
 
 class Condition(StrictModel):
     field: Name
-    op: Literal["eq", "ne", "in", "gt", "gte", "lt", "lte", "is_null", "not_null"]
+    op: Literal["eq", "ne", "in", "gt", "gte", "lt", "lte", "is_null", "not_null", "contains", "not_contains"]
     value: Value | list[Value] | None = None
 
     @model_validator(mode="after")
@@ -47,6 +48,10 @@ class Condition(StrictModel):
         elif form == "forbidden":
             if self.value is not None:
                 raise ValueError("空值判断不接受额外参数")
+        elif self.op in LITERAL_WHERE:
+            if (not isinstance(self.value, str) or not self.value.strip()
+                    or len(self.value) > 120 or not self.value.isprintable()):
+                raise ValueError("字面匹配需要 1–120 个普通文本字符")
         elif self.value is None or isinstance(self.value, list):
             raise ValueError(f"{self.op} 需要单个非空值")
         return self
@@ -150,6 +155,7 @@ class AnalysisSpec(StrictModel):
 
     @model_validator(mode="after")
     def validate_keys(self) -> AnalysisSpec:
+        self.check_filter_scope()
         keys = [x.key for x in [*self.dimensions, *self.measures]]
         order = [x.key for x in self.sort]
         if len(set(keys)) != len(keys):
@@ -169,7 +175,13 @@ class AnalysisSpec(StrictModel):
             names.add(self.period.field)
         return names
 
+    def check_filter_scope(self) -> None:
+        if any(condition.op in LITERAL_WHERE for condition in self.filters):
+            raise ValueError("字面包含只用于度量条件，不能作为取数范围或授权筛选")
+
     def check_fields(self, types: dict[str, str]) -> None:
+        # bind() also checks row authorization using a copied spec.
+        self.check_filter_scope()
         for name in sorted(self.fields()):
             kind = types.get(name)
             if not kind:
@@ -190,6 +202,8 @@ class AnalysisSpec(StrictModel):
         if self.period and types[self.period.field] not in DATES:
             raise ValueError("统计区间需要日期字段")
         for f in [*self.filters, *(c for m in self.measures for c in m.where or [])]:
+            if f.op in LITERAL_WHERE and types[f.field] not in TEXT:
+                raise ValueError("字面匹配需要已声明的单值精确文本字段")
             if f.op in {"gt", "gte", "lt", "lte"} and types[f.field] not in NUMERIC | DATES:
                 raise ValueError("范围比较只支持数值和日期")
             if f.value is not None:

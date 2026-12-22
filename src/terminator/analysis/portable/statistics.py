@@ -7,7 +7,7 @@ from itertools import accumulate
 from operator import eq, ge, gt, le, lt, ne
 
 from . import exact_keys
-from .definition import BASE_OPS, KEY_OPS, NUMERIC, PRESENCE_OPS, WEIGHT_OPS, decimal_value, literal
+from .definition import BASE_OPS, KEY_OPS, LITERAL_WHERE, NUMERIC, PRESENCE_OPS, WEIGHT_OPS, decimal_value, literal
 from .query import MAX_COMPOSITE_KEYS, MAX_GROUPS, Query, finish
 
 _EXACT_OPS = KEY_OPS | {"distinct", "count", "present", "missing", "valid_pct"}
@@ -58,6 +58,8 @@ def _matcher(query, conditions):
                 ok = False
             elif op == "in":
                 ok = value in values
+            elif op in LITERAL_WHERE:
+                ok = (values[0] in value) == (op == "contains")
             else:
                 ok = {"eq": eq, "ne": ne, "lt": lt, "gt": gt, "lte": le, "gte": ge}[op](value, values[0])
             if not ok:
