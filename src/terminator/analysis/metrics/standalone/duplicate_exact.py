@@ -311,3 +311,87 @@ def diagnostic_collector(definition, fields):
         }
 
     return RecordCollector(consume, finish, exact.close)
+
+
+class ExactMemberRange:
+    """Private grouped row multiplicities for consumers inside one authorized scan."""
+
+    def __init__(self, profile=None):
+        from pathlib import Path
+        from shutil import disk_usage
+        from tempfile import TemporaryDirectory
+
+        self.scratch = self.db = None
+        try:
+            root = None
+            if profile is not None:
+                from terminator.data.revisions import storage
+
+                root = (storage(Path(profile)) / "member-scratch").absolute()
+                if root.resolve() != root:
+                    raise ValueError("精确成员临时目录不能重定向")
+                root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            self.scratch = TemporaryDirectory(prefix="terminator-members-", dir=root)
+            folder = Path(self.scratch.name)
+            usable = min(128 * 1024**2, disk_usage(folder).free - 64 * 1024**2)
+            self.db = sqlite3.connect(folder / "members.sqlite")
+            page = self.db.execute("PRAGMA page_size").fetchone()[0]
+            if usable < 10 * page:
+                raise ValueError("精确成员临时盘不足，未生成部分汇总")
+            self.db.execute(f"PRAGMA max_page_count={usable // page}")
+            self.db.executescript("""
+                PRAGMA cache_size=-4096;
+                PRAGMA journal_mode=OFF;
+                PRAGMA synchronous=OFF;
+                PRAGMA temp_store=FILE;
+                CREATE TABLE matched_key (
+                    id INTEGER PRIMARY KEY, site TEXT, period TEXT, device TEXT, body TEXT, amount INTEGER NOT NULL,
+                    UNIQUE (site, period, device, body)
+                );
+                CREATE TABLE member (
+                    group_id INTEGER, bucket TEXT, amount INTEGER NOT NULL,
+                    PRIMARY KEY (group_id, bucket)
+                ) WITHOUT ROWID;
+            """)
+        except (OSError, sqlite3.Error) as exc:
+            self.close()
+            raise ValueError("精确成员临时存储不可用，未生成部分汇总") from exc
+        except BaseException:
+            self.close()
+            raise
+
+    def add(self, key, bucket):
+        try:
+            self.db.execute("""
+                INSERT INTO matched_key (site,period,device,body,amount) VALUES (?,?,?,?,1)
+                ON CONFLICT (site,period,device,body) DO UPDATE SET amount=amount+1
+            """, key)
+            group = self.db.execute("""
+                SELECT id FROM matched_key WHERE site=? AND period=? AND device=? AND body=?
+            """, key).fetchone()[0]
+            self.db.execute("""
+                INSERT INTO member VALUES (?,?,1)
+                ON CONFLICT (group_id,bucket) DO UPDATE SET amount=amount+1
+            """, (group, bucket))
+        except sqlite3.Error as exc:
+            raise ValueError("精确成员临时盘预算不足或存储不可用，未生成部分汇总") from exc
+
+    def members(self, minimum):
+        """Yield only qualifying bucket multiplicities; never emit a source record ID."""
+        try:
+            yield from self.db.execute("""
+                SELECT k.body,m.bucket,m.amount FROM member m
+                JOIN matched_key k ON m.group_id=k.id WHERE k.amount>=?
+            """, (minimum,))
+        except sqlite3.Error as exc:
+            raise ValueError("精确成员组无法完整归并，未生成部分汇总") from exc
+
+    def close(self):
+        try:
+            if self.db is not None:
+                self.db.close()
+                self.db = None
+        finally:
+            if self.scratch is not None:
+                self.scratch.cleanup()
+                self.scratch = None

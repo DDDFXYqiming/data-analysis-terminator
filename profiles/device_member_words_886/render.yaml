@@ -1,0 +1,70 @@
+content_templates:
+  sections:
+    checks:
+      blocks:
+      - type: table
+        title: 同一词位分范围核对
+        metric: member_words
+        rows: text_member_word_rows
+        strict_row_source: true
+        columns:
+        - {key: record_scope, label: 范围}
+        - {key: region, label: 站点}
+        - {key: theme, label: 标签}
+        - {key: word_slot, label: 词位}
+        - {key: sample_size, label: 样本}
+        - {key: valid_text_rows, label: 有效分母}
+        - {key: matching_records, label: 命中记录}
+        - {key: overlap_occurrences, label: 重叠次数}
+        - {key: hit_pct, label: 命中率百分数}
+        - {key: status, label: 状态}
+ledgers:
+  member_words:
+    metric: member_words
+    sheets:
+    - sheet_name: 范围词位
+      rows: text_member_word_rows
+      strict_row_source: true
+      columns:
+      - {key: record_scope, label: 范围}
+      - {key: region, label: 站点}
+      - {key: theme, label: 标签}
+      - {key: word_slot, label: 词位}
+      - {key: sample_size, label: 样本}
+      - {key: valid_text_rows, label: 有效分母}
+      - {key: matching_records, label: 命中记录}
+      - {key: overlap_occurrences, label: 重叠次数}
+      - {key: hit_pct, label: 命中率百分数}
+      - {key: status, label: 状态}
+    - sheet_name: 词位宽表
+      rows: text_member_word_wide_rows
+      strict_row_source: true
+      columns:
+      - {key: record_scope, label: 范围}
+      - {key: region, label: 站点}
+      - {key: theme, label: 标签}
+      - {key: sample_size, label: 样本}
+      - {key: word_1_matching_records, label: 词位一记录}
+      - {key: word_2_matching_records, label: 词位二记录}
+    - sheet_name: 覆盖状态
+      rows: text_member_scope_rows
+      strict_row_source: true
+      columns:
+      - {key: status, label: 状态}
+      - {key: input_rows, label: 范围输入}
+      - {key: eligible_rows, label: 可判成员}
+      - {key: unknown_rows, label: 依据未知}
+      - {key: member_rows, label: 成员行数}
+  typed_measure:
+    metric: member_number_source
+    sheets:
+    - sheet_name: 可组合比例
+      rows: rows
+      strict_row_source: true
+      columns:
+      - {key: record_scope, label: 范围}
+      - {key: region, label: 站点}
+      - {key: theme, label: 标签}
+      - {key: word_slot, label: 词位}
+      - {key: hit_pct, label: 原生比例}
+ledger_filename: member-words.xlsx

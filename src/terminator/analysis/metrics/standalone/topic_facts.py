@@ -72,20 +72,26 @@ class Module:
 
     def normalize_pages(self, definition: MetricDefinition, pages, context: dict[str, Any]) -> dict[str, Any]:
         collector = self.record_collector(definition, context)
-        for page in pages:
-            collector.consume(page)
-        return collector.finish()
+        with collector:
+            for page in pages:
+                collector.consume(page)
+            return collector.finish()
 
     def record_collector(self, definition: MetricDefinition, context: dict[str, Any]) -> RecordCollector:
-        rules = text_review.Rules.parse(definition.params, context.get("data_profile") or {})
+        rules = text_review.Rules.parse({**definition.params, "inputs": definition.inputs},
+                                       context.get("data_profile") or {})
         if rules:
-            collector = text_review.Review(rules)
+            member_review = rules.members is not None
+            collector = (text_review.MemberReview(rules, profile=context.get("profile_path"),
+                                                  checkpoint=context.get("_scan_checkpoint"))
+                         if member_review else text_review.Review(rules))
 
             def consume_review(page):
                 for hit in page:
                     collector.add(hit.get("_source") or {})
 
-            return RecordCollector(consume_review, lambda: {"id": definition.id, **collector.finish()})
+            return RecordCollector(consume_review, lambda: {"id": definition.id, **collector.finish()},
+                                   collector.close if member_review else None)
         fields = _fields(definition)
         theme_field = fields["theme_field"]
         object_field = fields["object_field"]

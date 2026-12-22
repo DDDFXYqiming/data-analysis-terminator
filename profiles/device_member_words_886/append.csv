@@ -1,0 +1,2 @@
+record_id,site,device,period,day,fault_tag,remarks
+demo-008,A,private-s1,2026-02,2026-02-03,提示,温度高温度高
