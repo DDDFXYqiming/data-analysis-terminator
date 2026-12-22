@@ -45,14 +45,15 @@ function check(context, right, expanded) {
     bodyView: context.view === "editor" && context.editorTab === "body",
     right,
     expanded,
-    chatOpen: right === "chat" || (context.view === "editor" && !!context.floatingChatOpen),
+    chatOpen: right === "chat" || !!context.floatingChatOpen,
   }, JSON.stringify(context));
 }
 
-test("模块库不显示右栏，即使离开编辑器前已打开对话", () => {
+test("模块库只显示对话，不显示编辑器的属性或添加面板", () => {
   for (const rightPane of panes) {
     for (const manual of [false, true]) {
-      check({ view: "catalog", editorTab: "body", manual, rightPane, hasSection: true }, "hidden", false);
+      check({ view: "catalog", editorTab: "body", manual, rightPane, hasSection: true },
+        rightPane === "chat" ? "chat" : "hidden", rightPane === "chat");
     }
   }
 });
@@ -84,7 +85,7 @@ for (const editorTab of tabs) {
   });
 }
 
-test("浮动对话不占右栏：可以与编辑属性共存，预览和模块库仍按原布局", () => {
+test("浮动对话不占右栏，在编辑器可与属性共存，也可在模块库展开", () => {
   const context = { view: "editor", editorTab: "body", rightPane: "inspector", hasSection: true, floatingChatOpen: true };
   check({ ...context, manual: true }, "inspector", true);
   check({ ...context, manual: false }, "inspector-empty", false);
