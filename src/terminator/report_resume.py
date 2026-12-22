@@ -7,6 +7,7 @@ import re
 import shutil
 import sqlite3
 from functools import lru_cache
+from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
 from threading import RLock
 
@@ -123,6 +124,56 @@ def _relative(value: str):
     return rel
 
 
+_CSS_URL = re.compile(r'''url\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)''', re.I)
+_CSS_RESOURCE = re.compile(r"@import|url\s*\(", re.I)
+_ASSET_ATTRS = {"src", "poster", "href", "xlink:href", "background"}
+
+
+def _inline(value):
+    value = value.strip().casefold()
+    return not value or value.startswith(("data:", "#"))
+
+
+def _check_css(value):
+    urls = list(_CSS_URL.finditer(value))
+    if (len(list(_CSS_RESOURCE.finditer(value))) != len(urls)
+            or any(not _inline(next(x for x in url.groups() if x is not None)) for url in urls)):
+        raise ReceiptError("HTML 尚有未封存的样式资源")
+
+
+class InlineReport(HTMLParser):
+    """Accept only self-contained render assets; anchors may still link out."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._style = False
+
+    def handle_starttag(self, name, attrs):
+        if name in ("base", "iframe", "object", "embed"):
+            raise ReceiptError("HTML 有无法封存的嵌入资源")
+        if name == "style":
+            self._style = True
+        for attr, value in attrs:
+            if not value:
+                continue
+            if attr in ("srcset", "srcdoc"):
+                raise ReceiptError("HTML 有未封存的嵌入资源")
+            if attr == "style":
+                _check_css(value)
+            if name in ("a", "area") and attr in ("href", "xlink:href"):
+                continue
+            if attr in _ASSET_ATTRS and not _inline(value):
+                raise ReceiptError("HTML 有未封存的资源引用")
+
+    def handle_endtag(self, name):
+        if name == "style":
+            self._style = False
+
+    def handle_data(self, data):
+        if self._style:
+            _check_css(data)
+
+
 class Journal:
     def __init__(self, repo_root: Path, job_id: str):
         if not _ID.fullmatch(job_id):
@@ -220,6 +271,12 @@ class Journal:
                 if (size <= 0 or total + size > MAX_ARTIFACTS
                         or shutil.disk_usage(self.path).free < DISK_RESERVE + size):
                     raise ReceiptError("正式文件超过断点预算")
+                if stage == "html":
+                    parser = InlineReport()
+                    with source.open(encoding="utf-8") as page:
+                        for chunk in iter(lambda: page.read(256 * 1024), ""):
+                            parser.feed(chunk)
+                    parser.close()
                 dest = _safe(self.path / "files" / rel)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(source, dest)

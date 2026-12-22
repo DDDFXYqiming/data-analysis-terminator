@@ -239,10 +239,13 @@ class TerminatorAgent:
         self._mixed_receipt = None
         self._formal_checkpoint = None
         store = key = loaded = None
-        if not force_recompute and not skip_llm and not start_date and not end_date:
-            store, key, loaded = self._metric_reuse(profile, required, pins, checkpoint_for_render)
+        if not skip_llm and not start_date and not end_date:
+            if not force_recompute:
+                store, key, loaded = self._metric_reuse(profile, required, pins, checkpoint_for_render)
+            # The optional audit must still use the native source and its
+            # normal grant/scope checks when restart intentionally skips caches.
             self._require_native_archive(profile, context, metrics_config, loaded)
-            if checkpoint_for_render:
+            if checkpoint_for_render and not force_recompute:
                 self._mixed_receipt = self._configure_mixed_receipt(profile, context, pins, store, key)
         results = execute_metrics(
             context["es"],

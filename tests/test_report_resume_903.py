@@ -73,7 +73,8 @@ def chart_fixture(root):
         ]},
         "report": {"title": "Synthetic report recovery", "chapters": [{"id": "c", "title": "Synthetic facts", "sections": [
             {"id": "s", "title": "Summary", "renderer": "table_section", "metrics": ["intake", "counts"]}]}],
-            "outputs": {"docx": [{"key": "docx", "filename": "test.docx"}]}},
+            "outputs": {"docx": [{"key": "docx", "filename": "test.docx"}],
+                        "html": [{"key": "html", "filename": "test.html"}]}},
         "render": {"docx": {"preset": "formal"}, "ledger_filename": "test.xlsx",
             "ledgers": {"intake": {"metric": "intake", "sheets": [
                 {"sheet_name": "核对", "rows": "intake_summary_rows", "columns": columns}]}},
@@ -156,6 +157,8 @@ def test_formal_report_restarts_without_rescanning_or_redrawing(tmp_path):
             assert before.count("scan") and before.count("word") == 1
             private = tmp_path / "data" / "report-resume" / old
             original_word = (private / "files" / "docx" / "test.docx").read_bytes()
+            original_html = (private / "files" / "html" / "test.html").read_bytes()
+            assert b'src="data:image/png;base64,' in original_html
             with ZipFile(io.BytesIO(original_word)) as word:
                 assert any(name.startswith("word/media/") for name in word.namelist())
             assert read_job(owner, old)["status"] == "running"
@@ -178,6 +181,8 @@ def test_formal_report_restarts_without_rescanning_or_redrawing(tmp_path):
             assert calls.read_text().splitlines() == before
             output = owner.get(f"/api/reports/jobs/{old}/files/test.docx").content
             assert hashlib.sha256(output).digest() == hashlib.sha256(original_word).digest()
+            html = owner.get(f"/api/reports/jobs/{old}/files/test.html")
+            assert html.status_code == 200 and html.content == original_html
             assert (60_000, 997) in workbook(owner, old)
             print(f"resumed {old}: scan and Word-phase counts unchanged ({before}), embedded chart bytes preserved")
 
@@ -295,3 +300,91 @@ def test_private_journal_never_admits_partial_or_tampered_stage(tmp_path, monkey
             writer.verify()
     finally:
         writer.discard()
+
+
+
+def test_force_recompute_keeps_native_archive_gate_without_loading_old_facts(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from fastapi import HTTPException
+    from terminator import agent_core
+    from terminator.api import profile_sources
+    from terminator.report_es_archive import Grant
+
+    grant = Grant.model_validate({
+        "index": "synthetic-orders", "index_uuid": "x" * 22, "metric": "orders", "month": "2026-02",
+        "order_field": "order_id", "date_field": "month", "status_field": "state", "flag_field": "flag",
+        "cancelled": "removed", "complaint": "yes", "row_filters": [{"field": "site","op": "eq","value": "A"}],
+        "retention_hours": 2, "max_rows": 100, "expires_at": (datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+    })
+    flags = {"conversion_object_field": "order_id", "conversion_month_field": "month", "base_field": "state",
+             "base_op": "ne", "base_value": "removed", "conversion_field": "flag", "conversion_op": "eq",
+             "conversion_value": "yes"}
+    data = {"engine": "elasticsearch", "es_index": grant.index, "date_field": "month", "target_month": grant.month,
+            "field_types": {"order_id": "keyword", "month": "date", "state": "keyword", "flag": "keyword"},
+            "row_filters": grant.row_filters}
+    note = SimpleNamespace(grant=grant)
+    agent = agent_core.TerminatorAgent()
+    agent.es = object()
+    agent.archive_order_capture = note
+    profile = {"_dir": tmp_path, "data": data, "metrics": {"metrics":[{"id": "orders","module":"object_conversion",**flags}]},
+               "report": {"title": "Synthetic receipts", "chapters": []}}
+    monkeypatch.setattr(agent_core, "read_profile", lambda _: profile)
+    observed = []
+
+    def no_cache(*a, **kw):
+        raise AssertionError("restarting must not read a previous statistics receipt")
+
+    def execute(*a, **kw):
+        observed.append(a[3])
+        return {}
+
+    monkeypatch.setattr(agent, "_metric_reuse", no_cache)
+    monkeypatch.setattr(agent_core, "execute_metrics", execute)
+    agent.analyze(profile_path=str(tmp_path), checkpoint_for_render=True, force_recompute=True)
+    assert observed[-1]["archive_order_capture"] is note and observed[-1]["_verified_preview"] is None
+
+    data["row_filters"] = [{"field": "site","op": "eq","value": "wrong-site"}]
+    agent.analyze(profile_path=str(tmp_path), checkpoint_for_render=True, force_recompute=True)
+    assert "archive_order_capture" not in observed[-1]
+
+    data["connected_read_only"] = True
+    from terminator.config import settings
+
+    # Deployment permit still names this concrete index; its live read grant has been revoked.
+    monkeypatch.setattr(settings, "get_settings", lambda: agent.settings.model_copy(
+        update={"es_profile_bind_index": grant.index}))
+    def revoke(source, client):
+        assert source is data and client is agent.es
+        raise HTTPException(403, "synthetic revoked read grant")
+
+    monkeypatch.setattr(profile_sources, "verify_saved_source", revoke)
+    with pytest.raises(HTTPException, match="synthetic revoked"):
+        agent.analyze(profile_path=str(tmp_path), checkpoint_for_render=True, force_recompute=True)
+    assert len(observed) == 2
+
+
+def test_html_journal_refuses_unsealed_image_but_not_a_citation(tmp_path):
+    from types import SimpleNamespace
+    from terminator.report_resume import Journal
+
+    job = {"profile": "synthetic", "createdAt": 1,
+           "_reportOwner": SimpleNamespace(signature="only-hash", principal=None), "_reportSourceScope": "scope"}
+    out = tmp_path / "staging"
+    (out / "html").mkdir(parents=True)
+    doc = out / "html" / "report.html"
+    positive = '<img src="data:image/png;base64,eA=="><a href="./widget-reference">引用资料</a>'
+    for suffix, content, sealed in [("a", positive, True), ("b", '<img src="./outside-chart.png">', False)]:
+        writer = Journal(tmp_path, suffix * 12)
+        try:
+            writer.create(job, None, None, "synthetic")
+            for stage in ("metrics", "narrative"):
+                writer.writer(stage, {})
+            writer.seal_files("markdown", {}, out, {})
+            doc.write_text(content, encoding="utf-8")
+            writer.seal_files("html", {"main": doc}, out, {})
+            assert ("html" in writer.peek()["stages"]) is sealed
+            if sealed:
+                writer.verify()
+        finally:
+            writer.discard()
