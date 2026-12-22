@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useId } from "react";
 
 // Decorative print patterns, independent of the figures in a report.
 const inks = ["#426883", "#697f74", "#91644e", "#476a69", "#78687e", "#536080", "#98763f", "#8a5860"];
@@ -187,18 +187,19 @@ export const StoryPrint = memo(function StoryPrint({name, ink}: {name: string; i
 
 // Fine contours fade into the page at both ends of the masthead.
 export const Panorama = memo(function Panorama() {
+  const id = useId();
   return <div className="report-panorama" aria-hidden="true">
     {/* The landscape stretches to fit the header. The sun keeps a square viewport. */}
     <svg className="report-sun" viewBox="0 0 48 48"><circle cx="24" cy="24" r="24" fill="#ce9170" opacity=".65" /></svg>
     <svg className="report-landscape" viewBox="0 0 800 104" preserveAspectRatio="none">
       <defs>
-        <linearGradient id="print-veil">
+        <linearGradient id={`${id}-veil`}>
           <stop stopColor="white" stopOpacity="0"/><stop offset=".18" stopColor="white"/>
           <stop offset=".78" stopColor="white"/><stop offset="1" stopColor="white" stopOpacity="0"/>
         </linearGradient>
-        <mask id="print-window"><rect width="800" height="104" fill="url(#print-veil)"/></mask>
+        <mask id={`${id}-window`}><rect width="800" height="104" fill={`url(#${id}-veil)`}/></mask>
       </defs>
-      <g mask="url(#print-window)">
+      <g mask={`url(#${id}-window)`}>
         <g fill="currentColor">
           <path opacity=".10" d="M0 66 69 50 142 65 226 50 253 53 342 30 413 51 458 45 525 57 583 39 615 43 680 17 760 55 800 41V84H0Z"/>
           <path opacity=".14" d="M0 70 79 61 122 63 219 34 253 45 267 42 319 61 357 54 413 65 505 61 568 50 611 54 669 38 721 48 800 40V82H0Z"/>

@@ -184,6 +184,7 @@ type CatalogProps = {
   status: "ready" | "error" | "loading";
   onRetry: () => void;
   onAdd: (name: string) => void;
+  onSelectModule?: (name: string) => void;
   savedBlocks: Section["blocks"];
   addDisabled: string;
   children?: React.ReactNode;
@@ -212,6 +213,7 @@ export default function Catalog({
   fields,
   status,
   onRetry,
+  onSelectModule,
   onAdd,
   savedBlocks,
   addDisabled,
@@ -237,13 +239,14 @@ export default function Catalog({
   }, [profile, initialModule, selectionRequest]);
 
   const select = useCallback((name: string) => {
+    onSelectModule?.(name);
     setExpanded(current => current === name ? null : name);
     const root = pageRef.current;
     if (root && name && root.clientWidth < 920) {
       const top = root.querySelector(".catalog-browser")?.getBoundingClientRect().top ?? 0;
       root.scrollTop += top - root.getBoundingClientRect().top;
     }
-  }, []);
+  }, [onSelectModule]);
 
   const infos = useMemo<ModuleInfo[]>(() => modules.map(buildInfo), [modules]);
   const usages = useMemo(() => {
@@ -674,7 +677,7 @@ function CatalogDetail({ info, actions, refs, usages, local, profile, sections, 
     <div className="catalog-actions">
       <Button size="small" type="primary" disabled={!!unavailable} aria-describedby={unavailable ? "catalog-add-hint" : undefined}
         onClick={() => actions.onAdd(m.name)}>添加到报告</Button>
-      <Button size="small" onClick={() => actions.onQuote("module:" + m.name, starter)}>问问 AI</Button>
+      <Button data-tour="quote" size="small" onClick={() => actions.onQuote("module:" + m.name, starter)}>问问 AI</Button>
     </div>
     {unavailable && <p className="catalog-add-hint" id="catalog-add-hint">{unavailable}</p>}
       <div className="gallery-meta">

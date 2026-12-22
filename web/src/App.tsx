@@ -35,6 +35,7 @@ import { switchPane, switchTemplateMode, switchWorkspace } from "./switchTemplat
 import { reducedMotion, useWorkspaceMotion } from "./motion";
 import { usePaneWidth } from "./usePaneWidth";
 import type { RightPanelTab } from "./components/RightPanel";
+import PanelDock from "./components/PanelDock";
 import { useCanvas } from "./useCanvas";
 import CanvasZoom from "./components/CanvasZoom";
 import { useEditorStructure } from "./useEditorStructure";
@@ -105,10 +106,9 @@ import {
 import FirstReport from "./components/FirstReport";
 import { Wordmark } from "./components/ReportArt";
 import ReportsHome from "./components/ReportsHome";
-import type { OnboardingAction } from "./components/ReportOnboarding";
 import { checkpointName, interruptionText } from "./runProgressText";
 
-type HomeAction = OnboardingAction | "draft" | { job: string; mode: "continue" | "restart" };
+type HomeAction = "draft" | { job: string; mode: "continue" | "restart" };
 import { firstExample, recordVisit } from "./reportShelf";
 import RenameProfileModal from "./components/RenameProfileModal";
 import NewProfileModal from "./components/NewProfileModal";
@@ -1667,15 +1667,6 @@ function App() {
       message.warning("报告列表读取失败，正在重新读取。");
     } else message.info("暂无示例报告，请先选择一份报告。");
   };
-  const guideAction = (action: OnboardingAction, name?: string, configured?: boolean) => {
-    if (!name) {
-      if (action === "catalog") goCatalog();
-      else openNewProfile();
-      return;
-    }
-    if (action === "source" && configured === false) { setSettingsOpen(true); return; }
-    changeProfile(name, action);
-  };
   const confirmRestart = (onOk: () => void | Promise<void>) => Modal.confirm({
     title: "重新开始生成？",
     content: "将放弃本次断点并重新取数，已有成品不变。",
@@ -1703,20 +1694,11 @@ function App() {
       }
       return;
     }
-    if ((action === "draft" && recovery.state === "loading") || (action === "import" && source.fieldsStatus === "loading")) return;
+    if (recovery.state === "loading") return;
     setHomeAction(undefined);
-    if (action === "draft") {
-      if (parked) resume();
-      else if (!manual && !lockedDraft && recovery.state !== "failed") applyTemplateMode(true);
-    } else if (action === "source") setSourceInfoProfile(profile);
-    else if (action === "import") {
-      if (source.fieldsStatus === "error") message.warning("无法核对此方案的导入配置，请重新打开报告");
-      else if (source.sourceReadOnly) setSourceInfoProfile(profile);
-      else if (fieldDraft.dirty) message.info("请先保存字段再导入");
-      else setImportOpen(true);
-    } else if (action === "catalog") goCatalog();
-    else handleRun();
-  }, [homeAction, workspace, profile, loading, runJob, lostJobId, runError, recovery.state, source.fieldsStatus]);
+    if (parked) resume();
+    else if (!manual && !lockedDraft && recovery.state !== "failed") applyTemplateMode(true);
+  }, [homeAction, workspace, profile, loading, runJob, lostJobId, runError, recovery.state]);
 
   useEffect(() => {
     if (!awaitingExample || source.listStatus === "loading") return;
@@ -1966,7 +1948,7 @@ function App() {
         <ReportsHome visible={home} memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
           currentDraft={hasDraft}
           unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
-          currentJob={runJob} resumeBusy={resumeBusy} onRecover={recoverFromHome} onGuide={guideAction}
+          currentJob={runJob} resumeBusy={resumeBusy} onRecover={recoverFromHome}
           onOpen={(name, draft) => changeProfile(name, draft ? "draft" : undefined)} onNew={openNewProfile} onRetry={source.retryList}
           onImport={() => setProfileImportOpen(true)}
           onSettings={() => setSettingsOpen(true)}
@@ -2291,7 +2273,7 @@ function App() {
           ) : (
             <div
               className="canvas-zoom" data-section={activeSec.section.id}
-              style={{ "--canvas-zoom": effectiveZoom, zoom: effectiveZoom, width: paperWidth } as React.CSSProperties}
+              style={{ "--canvas-zoom": effectiveZoom, zoom: effectiveZoom, width: canvasZoom === "fit" && !focusMode && effectiveZoom === 1 ? "100%" : paperWidth } as React.CSSProperties}
             >
               {canvasChapter && <ChapterOverviewHeading chapter={canvasChapter} values={overviewValues} stale={previewStale}
                 onEdit={manual && !lockedDraft ? () => openChapterOverview(canvasChapter.id) : undefined}/>}
@@ -2358,6 +2340,11 @@ function App() {
         )}
 
         </div>
+        {manual && layout.right === "inspector-empty" && (
+          <RightPanelEmpty onClick={() => showPane("inspector")} />
+        )}
+        <PanelDock split={layout.expanded && !dockedChatOverlay && paneWidth.canSideBySide}
+          overlay={dockedChatOverlay || paneWidth.overlay || detachedChat}>
         {layout.expanded && !dockedChatOverlay && paneWidth.canSideBySide && (
           <PaneSplitter
             width={paneWidth.width}
@@ -2445,9 +2432,6 @@ function App() {
               onRightTabChange={showPane}
             />}
           </ErrorBoundary>
-        )}
-        {manual && layout.right === "inspector-empty" && (
-          <RightPanelEmpty onClick={() => showPane("inspector")} />
         )}
         {layout.chatOpen && (
           <ErrorBoundary level="block" label="对话面板">
@@ -2576,6 +2560,7 @@ function App() {
             />
           </ErrorBoundary>
         )}
+        </PanelDock>
       </div>
 
       </div>
