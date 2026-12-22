@@ -400,19 +400,42 @@ def describe(module, params=None, result=None):
             composable = {key: value for key, value in composable.items() if key in rowsets}
         status = "dynamic"
     elif module == "topic_facts" and params and params.get("topic_text_review") is True:
-        from .standalone.topic_text_review import AXES, COUNTS, WORDS
+        from .standalone.topic_text_review import (
+            AXES, COUNTS, MEMBERS, MEMBER_GROUPS, MEMBER_MEASURES, MEMBER_SCOPES, MEMBER_WIDE,
+            MEMBER_WORDS, TERM_MEASURES, WORDS, word_slots,
+        )
 
         axes = params.get("topic_review_axes", ["region", "theme"])
         if not isinstance(axes, list) or any(not isinstance(key, str) or key not in AXES for key in axes):
             return {"status": "unknown", "scalars": {}, "rowSets": {}}
         dims = dict.fromkeys(axes, column("string", nullable=True, group=True))
-        counts = dict.fromkeys(COUNTS, column("integer", "条", nullable=True))
-        rowsets = {
-            "text_review_group_rows": {**dims, **counts},
-            "text_review_word_rows": {**dims, **dict.fromkeys(WORDS, column("integer", nullable=True))},
-            "text_review_summary_rows": {**counts, **dict.fromkeys(("short_max", "word_count", "duplicate_words"), count),
-                                         "exact_configured": column("boolean"), "status": label, "note": label},
-        }
+        if params.get(MEMBERS) is True:
+            groups = {"record_scope": column("string", group=True), **dims}
+            amounts = {key: column("integer", "" if key == "label_rank" else "条", nullable=True)
+                       for key in MEMBER_MEASURES}
+            terms = {key: column("number" if key == "hit_pct" else "integer",
+                                 "%" if key == "hit_pct" else "次" if key == "overlap_occurrences" else "条",
+                                 nullable=True) for key in TERM_MEASURES}
+            base = {**groups, **amounts, "status": column("string")}
+            word_shape = {"word_slot": column("integer", group=True), **terms}
+            wide = {f"word_{slot}_{key}": spec for slot in word_slots(params.get("topic_review_words"))
+                    for key, spec in terms.items()}
+            rowsets = {
+                MEMBER_GROUPS: base, MEMBER_WORDS: {**base, **word_shape}, MEMBER_WIDE: {**base, **wide},
+                MEMBER_SCOPES: {**dict.fromkeys(("input_rows", "eligible_rows", "unknown_rows"), count),
+                                "member_rows": column("integer", "条", nullable=True),
+                                **dict.fromkeys(("status", "window", "note"), label)},
+            }
+            for name, extra in ((MEMBER_GROUPS, ()), (MEMBER_WORDS, word_shape), (MEMBER_WIDE, wide)):
+                composable[name] = [*groups, *amounts, *extra]
+        else:
+            counts = dict.fromkeys(COUNTS, column("integer", "条", nullable=True))
+            rowsets = {
+                "text_review_group_rows": {**dims, **counts},
+                "text_review_word_rows": {**dims, **dict.fromkeys(WORDS, column("integer", nullable=True))},
+                "text_review_summary_rows": {**counts, **dict.fromkeys(("short_max", "word_count", "duplicate_words"), count),
+                                             "exact_configured": column("boolean"), "status": label, "note": label},
+            }
     elif module == "topic_coverage":
         scalars = {"sample_size": count, "covered_count": count, "display_covered_count": count,
                    "display_top_n": column("integer"), "label_coverage.sample_size": count,

@@ -1,0 +1,25 @@
+metrics:
+- id: member_words
+  module: topic_facts
+  scope: default
+  topic_text_review: true
+  topic_review_exact_members: true
+  topic_review_member_device_field: device
+  topic_review_member_window: combined
+  topic_review_member_min_repeats: 2
+  province_field: site
+  theme_field: fault_tag
+  content_field: remarks
+  topic_review_axes: [region, theme]
+  topic_review_public_labels: ['region:A', 'region:B', 'theme:热', 'theme:电', 'theme:提示']
+  topic_review_words: [温度高, 温度低]
+- id: member_number_source
+  module: result_projection
+  inputs: {source: member_words}
+  row_set: text_member_word_rows
+  projection_columns:
+  - {key: record_scope, type: string, unit: '', nullable: false, group: true}
+  - {key: region, type: string, unit: '', nullable: true, group: true}
+  - {key: theme, type: string, unit: '', nullable: true, group: true}
+  - {key: word_slot, type: integer, unit: '', nullable: false, group: true}
+  - {key: hit_pct, type: number, unit: '%', nullable: true, group: false}

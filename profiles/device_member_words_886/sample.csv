@@ -1,0 +1,8 @@
+record_id,site,device,period,day,fault_tag,remarks
+demo-001,A,private-s1,2026-01,2026-01-02,热,温度高温度高
+demo-002,A,private-s1,2026-02,2026-02-02,热,温度高温度高
+demo-003,A,private-s1,2026-02,2026-02-02,热,温度低
+demo-004,A,private-s2,2026-02,2026-02-02,热,温度高温度高
+demo-005,A,private-s2,2026-02,2026-02-02,电,供电中断
+demo-006,A,private-s2,2026-02,2026-02-02,电,供电中断
+demo-007,B,private-s1,2026-02,2026-02-02,热,温度高温度高

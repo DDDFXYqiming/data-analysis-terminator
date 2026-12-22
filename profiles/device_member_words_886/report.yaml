@@ -1,0 +1,13 @@
+title: 合成设备词表与精确成员核对
+heading_titles: plain-v1
+chapters:
+- id: inspection
+  title: 设备事件
+  sections:
+  - id: checks
+    title: 普通范围与重复成员
+    renderer: table_section
+    metrics: [member_words, member_number_source]
+outputs:
+  docx:
+  - {key: docx, filename: member-words.docx}
