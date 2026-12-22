@@ -8,7 +8,7 @@ from typing import Any
 
 from terminator.analysis.portable.definition import DATES, bucket_name, decimal_value, offset_minutes
 from terminator.analysis.portable.query import MAX_COMPOSITE_KEYS, MAX_GROUPS, Predicate, Query, finish
-from .statistics import columns, compute, extended, presence_only
+from .statistics import columns, compute, compute_exact, exact_keys, exact_stream, extended, presence_only
 from terminator.data.es_client import IncompleteSearch
 from terminator.data.es_snapshot import PointInTime
 
@@ -19,6 +19,8 @@ ES_TYPES = {
     "date": {"date"}, "datetime": {"date"}, "boolean": {"boolean"},
 }
 PAGE_SIZE = 1000
+_GOVERNANCE_PAGE_SIZE = 2048
+_GOVERNANCE_SECONDS = 300
 
 
 def _check_mapping(mapping, query: Query) -> None:
@@ -154,8 +156,9 @@ class ElasticAnalysis:
             raise ValueError("ES 忽略了参与统计的字段值，请核对映射和字段长度")
         return total
 
-    def _buckets(self, query: Query, field: str | tuple[str, ...] | None, total: int, deadline: float):
-        composite = {"size": PAGE_SIZE, "sources": _sources(query, field)}
+    def _buckets(self, query: Query, field: str | tuple[str, ...] | None, total: int, deadline: float,
+                 *, page_size=PAGE_SIZE, max_keys=MAX_COMPOSITE_KEYS):
+        composite = {"size": page_size, "sources": _sources(query, field)}
         if not composite["sources"]:
             if total:
                 yield {}, total
@@ -182,8 +185,8 @@ class ElasticAnalysis:
                     raise IncompleteSearch("ES 分桶出现重复项，无法确认统计完整性")
                 page.add(entry)
                 keys += 1
-                if keys > MAX_COMPOSITE_KEYS:
-                    raise ValueError(f"精确分析超过 {MAX_COMPOSITE_KEYS} 个组合键，请缩小范围")
+                if keys > max_keys:
+                    raise ValueError(f"精确分析超过 {max_keys} 个组合键，请缩小范围")
                 weight = bucket["doc_count"]
                 if type(weight) is not int or weight <= 0:
                     raise IncompleteSearch("ES 分桶记录数无效")
@@ -202,7 +205,7 @@ class ElasticAnalysis:
         if rows != total:
             raise IncompleteSearch("ES 分桶记录数与总数不符，请核对是否有多值字段")
 
-    def _observations(self, query: Query, total: int, deadline: float):
+    def _observations(self, query: Query, total: int, deadline: float, *, governance=False):
         names = columns(query)
         if len(names) == 1 and presence_only(query):
             for op, value in (("not_null", True), ("is_null", None)):
@@ -211,7 +214,10 @@ class ElasticAnalysis:
                 for keys, count in self._buckets(scoped, None, size, deadline):
                     yield _dimension_key(query, keys), (value,), count
             return
-        for keys, count in self._buckets(query, names, total, deadline):
+        buckets = (self._buckets(query, names, total, deadline, page_size=_GOVERNANCE_PAGE_SIZE,
+                                 max_keys=exact_keys.MAX_OBSERVATIONS) if governance
+                   else self._buckets(query, names, total, deadline))
+        for keys, count in buckets:
             values = []
             for i, name in enumerate(names):
                 value = keys[f"f{i}"]
@@ -228,10 +234,23 @@ class ElasticAnalysis:
             yield _dimension_key(query, keys), values, count
 
     def execute(self, query: Query, mid: str) -> dict[str, Any]:
-        deadline = time.monotonic() + 120
+        from ..metrics.standalone.governance_actions import BreakdownAnalysis
+
+        governance = isinstance(query.spec, BreakdownAnalysis) and exact_stream(query)
+        deadline = time.monotonic() + (_GOVERNANCE_SECONDS if governance else 120)
         total = self._validate(query)
         if extended(query):
-            result = compute(query, mid, self._observations(query, total, deadline), "elasticsearch")
+            if governance:
+                if total > exact_keys.MAX_OBSERVATIONS:
+                    raise ValueError(f"治理精确分析超过 {exact_keys.MAX_OBSERVATIONS} 条记录，请缩小范围")
+                # Keep all conditional families on the same exhaustive PIT
+                # pages. Spill exact keys instead of raising the general RAM cap.
+                result = compute_exact(query, mid, self._observations(query, total, deadline, governance=True),
+                                       "elasticsearch")
+                if time.monotonic() > deadline:
+                    raise IncompleteSearch("治理精确统计超时，未返回部分结果")
+            else:
+                result = compute(query, mid, self._observations(query, total, deadline), "elasticsearch")
             if result["total"] != total:
                 raise IncompleteSearch("有效与缺失记录未覆盖所有匹配行")
             return result

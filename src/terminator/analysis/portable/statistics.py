@@ -47,7 +47,7 @@ def _matcher(query, conditions):
     for c in conditions:
         raw = c.value if isinstance(c.value, list) else [] if c.value is None else [c.value]
         values = tuple(literal(v, query.types[c.field], query.timezone) for v in raw)
-        tests.append((c.field, c.op, values))
+        tests.append((c.field, c.op, frozenset(values) if c.op in ("in", "not_in") else values))
 
     def matches(row):
         for name, op, values in tests:
@@ -56,8 +56,8 @@ def _matcher(query, conditions):
                 ok = (value is None) == (op == "is_null")
             elif value is None:
                 ok = False
-            elif op == "in":
-                ok = value in values
+            elif op in ("in", "not_in"):
+                ok = (value in values) == (op == "in")
             elif op in LITERAL_WHERE:
                 ok = (values[0] in value) == (op == "contains")
             else:

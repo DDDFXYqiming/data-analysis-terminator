@@ -450,7 +450,9 @@ def describe(module, params=None, result=None):
     elif module == "filters":
         status = "dynamic"
     elif module == "action_plan" and params and "governance_actions" in params:
-        from .standalone.governance_actions import ACTION_COUNTS, PRIORITY, PRIORITY_COUNTS, SUMMARY_COUNTS
+        from .standalone.governance_actions import (
+            ACTION_COUNTS, BREAKDOWN, BUCKETS, DETAIL_COUNTS, DETAIL_SUMMARY, PRIORITY, PRIORITY_COUNTS, SUMMARY_COUNTS,
+        )
 
         optional_count = column("integer", nullable=True)
         number = column("number", nullable=True)
@@ -468,6 +470,19 @@ def describe(module, params=None, result=None):
         rowsets = {"rows": rows, "summaryRows": summary,
                    "overlapRows": {**dict.fromkeys(("left", "right", "left_label", "right_label"), label),
                                    "covered": count}}
+        if params.get(BREAKDOWN) is True:
+            proved = {**dict.fromkeys((*DETAIL_COUNTS, *ACTION_COUNTS, *PRIORITY_COUNTS, "receipt_count",
+                                      "window_difference"), column("integer", "条", nullable=True)),
+                      **dict.fromkeys(("whole_groups", "window_groups"), column("integer", "组", nullable=True)),
+                      "coverage_pct": share, "assigned_pct": share, "scenario_pct": share,
+                      "scenario_reduction": column("number", "条", nullable=True),
+                      "actual_reduction": column("number", "条", nullable=True)}
+            rows.update(proved, scenario_basis=label)
+            summary.update(dict.fromkeys(DETAIL_SUMMARY, column("integer", "条", nullable=True)),
+                           identity_mode=label, assignment_state=label)
+            rowsets[BUCKETS] = {**{k: {**value, "group": False} for k, value in rows.items()},
+                                "key": column("string", group=True)}
+            composable[BUCKETS] = ["key", *proved]
         scalars = {**summary, "row_count": count}
     elif module == "directional_contribution" and params and "window_keys" in params:
         from .standalone.contribution_windows import ANOMALY_COLUMNS, ANOMALY_COUNTS, ANOMALY_PARAMS, COMPARED, TOTALS, ROW_COLUMNS

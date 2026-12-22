@@ -15,6 +15,7 @@ NUMERIC = {"number", "float", "integer"}
 DATES = {"date", "datetime"}
 TEXT = {"string", "keyword"}
 LITERAL_WHERE = frozenset({"contains", "not_contains"})
+MEASURE_ONLY = LITERAL_WHERE | {"not_in"}
 
 
 class StrictModel(BaseModel):
@@ -31,12 +32,12 @@ class Dimension(StrictModel):
 def condition_value(op: str) -> str:
     if op in {"is_null", "not_null"}:
         return "forbidden"
-    return "list" if op == "in" else "scalar"
+    return "list" if op in {"in", "not_in"} else "scalar"
 
 
 class Condition(StrictModel):
     field: Name
-    op: Literal["eq", "ne", "in", "gt", "gte", "lt", "lte", "is_null", "not_null", "contains", "not_contains"]
+    op: Literal["eq", "ne", "in", "gt", "gte", "lt", "lte", "is_null", "not_null", "contains", "not_contains", "not_in"]
     value: Value | list[Value] | None = None
 
     @model_validator(mode="after")
@@ -176,8 +177,8 @@ class AnalysisSpec(StrictModel):
         return names
 
     def check_filter_scope(self) -> None:
-        if any(condition.op in LITERAL_WHERE for condition in self.filters):
-            raise ValueError("字面包含只用于度量条件，不能作为取数范围或授权筛选")
+        if any(condition.op in MEASURE_ONLY for condition in self.filters):
+            raise ValueError("该条件只用于度量，不能作为取数范围或授权筛选")
 
     def check_fields(self, types: dict[str, str]) -> None:
         # bind() also checks row authorization using a copied spec.
