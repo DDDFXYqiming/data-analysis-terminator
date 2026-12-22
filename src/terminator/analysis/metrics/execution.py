@@ -265,7 +265,11 @@ def _normalize_scanned(es, index, req, inputs, on_progress, position, metric_tot
              and job.definition.params.get(SPILL) is True and similar_enabled(job.definition.params)]
     limits = [(job.definition.id, job.context.get("_review_spill_limits") or deployment_limits(job.definition.params))
               for job in spill]
-    local_exact = req.record_scope is not None and (bool(spill) or any(has_distribution(job) for job in jobs))
+    from .standalone.topic_text_review import MEMBERS, MemberBudget
+
+    limits.extend((job.definition.id, MemberBudget.deployment()) for job in jobs
+                  if job.definition.module == "topic_facts" and job.definition.params.get(MEMBERS) is True)
+    local_exact = req.record_scope is not None and (bool(limits) or any(has_distribution(job) for job in jobs))
     requires_exact = local_exact or req.record_scope is None and any(
         getattr(job.module, "requires_exact_scan", lambda _: False)(job.definition)
         for job in jobs
@@ -553,6 +557,14 @@ def _reuse_blocker(value: Any) -> str | None:
                     return "coverage_unknown"
             except ValueError:
                 return "coverage_unknown"
+    if value.get("topic_review_exact_members") is True:
+        from .standalone.topic_text_review import MemberBudget
+
+        try:
+            if not MemberBudget.deployment().matches(value):
+                return "coverage_unknown"
+        except ValueError:
+            return "coverage_unknown"
     if ("_error" in value or value.get("mock") or value.get("sample")
             or value.get("complete") is False or value.get("approximate") is True
             or any(value.get(key) for key in ("truncated", "truncatedRowSets", "rows_omitted", "errors"))

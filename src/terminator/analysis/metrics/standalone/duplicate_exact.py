@@ -318,12 +318,12 @@ def diagnostic_collector(definition, fields):
 class ExactMemberRange:
     """Private grouped row multiplicities for consumers inside one authorized scan."""
 
-    def __init__(self, profile=None):
+    def __init__(self, profile=None, *, disk_limit=128*1024**2):
         from pathlib import Path
         from shutil import disk_usage
         from tempfile import TemporaryDirectory
 
-        self.scratch = self.db = None
+        self.scratch = self.db = self.pending = None
         try:
             root = None
             if profile is not None:
@@ -335,11 +335,12 @@ class ExactMemberRange:
                 root.mkdir(parents=True, exist_ok=True, mode=0o700)
             self.scratch = TemporaryDirectory(prefix="terminator-members-", dir=root)
             folder = Path(self.scratch.name)
-            usable = min(128 * 1024**2, disk_usage(folder).free - 64 * 1024**2)
+            usable = min(disk_limit, disk_usage(folder).free - 64 * 1024**2)
             self.db = sqlite3.connect(folder / "members.sqlite")
             page = self.db.execute("PRAGMA page_size").fetchone()[0]
             if usable < 10 * page:
                 raise ValueError("精确成员临时盘不足，未生成部分汇总")
+            self.disk_limit = usable // page * page
             self.db.execute(f"PRAGMA max_page_count={usable // page}")
             self.db.executescript("""
                 PRAGMA cache_size=-4096;
@@ -363,23 +364,36 @@ class ExactMemberRange:
             raise
 
     def add(self, key, bucket):
+        if self.pending is not None and self.pending[:2] == (key, bucket):
+            self.pending = (key, bucket, self.pending[2]+1)
+            return
+        self._flush()
+        self.pending = (key, bucket, 1)
+
+    def _flush(self):
+        if self.pending is None:
+            return
+        key, bucket, amount = self.pending
         try:
             self.db.execute("""
-                INSERT INTO matched_key (site,period,device,body,amount) VALUES (?,?,?,?,1)
-                ON CONFLICT (site,period,device,body) DO UPDATE SET amount=amount+1
-            """, key)
+                INSERT INTO matched_key (site,period,device,body,amount) VALUES (?,?,?,?,?)
+                ON CONFLICT (site,period,device,body) DO UPDATE SET amount=amount+excluded.amount
+            """, (*key, amount))
             group = self.db.execute("""
                 SELECT id FROM matched_key WHERE site=? AND period=? AND device=? AND body=?
             """, key).fetchone()[0]
             self.db.execute("""
-                INSERT INTO member VALUES (?,?,1)
-                ON CONFLICT (group_id,bucket) DO UPDATE SET amount=amount+1
-            """, (group, bucket))
+                INSERT INTO member VALUES (?,?,?)
+                ON CONFLICT (group_id,bucket) DO UPDATE SET amount=amount+excluded.amount
+            """, (group, bucket, amount))
         except sqlite3.Error as exc:
-            raise ValueError("精确成员临时盘预算不足或存储不可用，未生成部分汇总") from exc
+            raise ValueError(f"精确成员临时盘额度 {self.disk_limit:,} 字节不足或存储不可用；"
+                             "请核对可用磁盘与 DAT_TOPIC_MEMBER_MAX_SPOOL_MIB，未生成部分汇总") from exc
+        self.pending = None
 
     def members(self, minimum):
         """Yield only qualifying bucket multiplicities; never emit a source record ID."""
+        self._flush()
         try:
             yield from self.db.execute("""
                 SELECT k.body,m.bucket,m.amount FROM member m
@@ -388,7 +402,14 @@ class ExactMemberRange:
         except sqlite3.Error as exc:
             raise ValueError("精确成员组无法完整归并，未生成部分汇总") from exc
 
+    def usage(self):
+        self._flush()
+        return {"spool_bytes": self.db.execute("PRAGMA page_size").fetchone()[0]
+                               * self.db.execute("PRAGMA page_count").fetchone()[0],
+                "spool_limit_bytes": self.disk_limit}
+
     def close(self):
+        self.pending = None
         try:
             if self.db is not None:
                 self.db.close()

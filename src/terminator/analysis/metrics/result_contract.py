@@ -401,7 +401,7 @@ def describe(module, params=None, result=None):
         status = "dynamic"
     elif module == "topic_facts" and params and params.get("topic_text_review") is True:
         from .standalone.topic_text_review import (
-            AXES, COUNTS, MEMBERS, MEMBER_GROUPS, MEMBER_MEASURES, MEMBER_SCOPES, MEMBER_WIDE,
+            AXES, COUNTS, MEMBERS, MEMBER_BUDGET_FIELDS, MEMBER_GROUPS, MEMBER_MEASURES, MEMBER_SCOPES, MEMBER_WIDE,
             MEMBER_WORDS, TERM_MEASURES, WORDS, word_slots,
         )
 
@@ -424,6 +424,7 @@ def describe(module, params=None, result=None):
                 MEMBER_GROUPS: base, MEMBER_WORDS: {**base, **word_shape}, MEMBER_WIDE: {**base, **wide},
                 MEMBER_SCOPES: {**dict.fromkeys(("input_rows", "eligible_rows", "unknown_rows"), count),
                                 "member_rows": column("integer", "条", nullable=True),
+                                **dict.fromkeys(MEMBER_BUDGET_FIELDS, column("integer")),
                                 **dict.fromkeys(("status", "window", "note"), label)},
             }
             for name, extra in ((MEMBER_GROUPS, ()), (MEMBER_WORDS, word_shape), (MEMBER_WIDE, wide)):
