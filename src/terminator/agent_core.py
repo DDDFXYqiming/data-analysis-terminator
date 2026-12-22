@@ -337,6 +337,16 @@ class TerminatorAgent:
             values = saved_metrics["results"]
             if set(values) != set(required.ids):
                 raise ValueError("断点缺少完整统计，未继续生成")
+
+            from terminator.analysis.metrics.standalone.topic_text_review import MEMBERS, MemberBudget
+
+            members = [metric["id"] for metric in (profile.get("metrics") or {}).get("metrics", [])
+                       if metric.get("id") in values and metric.get("module") == "topic_facts"
+                       and metric.get(MEMBERS) is True]
+            if members:
+                budget = MemberBudget.deployment()
+                if any(not budget.matches(values[mid]) for mid in members):
+                    raise ValueError("精确成员词表的部署预算或校验记录已变化；请重新开始生成，不复用旧断点")
             report_data = normalize_aggregations(values, required.by_chapter)
             report_data.report_focus_month = saved_metrics["focus"]
             self.last_rule_scope = self.confirmed_rule_scope

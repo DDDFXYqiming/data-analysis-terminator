@@ -268,6 +268,24 @@ def check_profile(profile_path: str | None = None) -> dict[str, Any]:
         return {"ok": False, "status": "blocked", "checked": {"metrics": len(by_id)}, "findings": findings}
 
     used = _referenced_metrics(cfg, invalid=findings)
+    from terminator.analysis.metrics.standalone.topic_text_review import MEMBERS, MemberBudget
+
+    for mid, metric in by_id.items():
+        if metric.get("module") != "topic_facts" or metric.get(MEMBERS) is not True:
+            continue
+        fix = "查明范围：行数、字数和临时盘分别受限，不要拆页把部分统计当作全期"
+        try:
+            budget = MemberBudget.deployment()
+        except ValueError as exc:
+            severity = "blocking" if mid in used else "warning"
+            note = str(exc)
+        else:
+            severity = "info"
+            note = (f"部署额度：扫描 {budget.scan_rows:,} 行；私有盘最多 {budget.spool_bytes:,} 字节；"
+                    f"词匹配共 {budget.word_work:,} 工作单位。这里只检查配置，未扫描数据")
+        findings.append({"kind": "member_word_budget", "severity": severity, "target": mid,
+                         "message": note, "where": used.get(mid, []), "fix": fix})
+
     from terminator.render.ledger_reconciliation import ReconciliationConfigurationError, plan_rules
     from terminator.render.xlsx_ledger import configured_route_names
 

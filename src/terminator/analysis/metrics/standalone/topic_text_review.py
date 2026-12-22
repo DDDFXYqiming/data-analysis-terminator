@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import json
+import os
 import re
 
 from terminator.analysis.metrics.standalone.contributions import docs
@@ -19,6 +21,9 @@ MEMBER_ROWSETS = (MEMBER_GROUPS, MEMBER_WORDS, MEMBER_WIDE, MEMBER_SCOPES)
 MEMBER_MEASURES = ("sample_size", "valid_text_rows", "label_rank")
 TERM_MEASURES = ("matching_records", "overlap_occurrences", "hit_pct")
 MAX_MEMBER_ROWS = 250_000
+MEMBER_BUDGET_FIELDS = ("scan_row_limit", "spool_bytes", "spool_limit_bytes", "spool_budget_bytes",
+                        "word_work", "word_work_limit")
+MIB = 1024**2
 AXES = {"region": "province_field", "category": "category_field", "subcategory": "category_two_field",
         "theme": "theme_field", "month": "topic_review_month_field"}
 COUNTS = ("observed", "blank_text", "invalid_text", "valid_text", "short_count", "distinct_text",
@@ -58,6 +63,61 @@ def enabled(params):
 def _selected_name(value):
     return (isinstance(value, str) and 0 < len(value) <= 200
             and value == value.strip() and value.isprintable() and not value.startswith("_"))
+
+
+@dataclass(frozen=True)
+class MemberBudget:
+    scan_rows: int
+    spool_bytes: int
+    word_work: int
+
+    @classmethod
+    def deployment(cls):
+        def limit(name, default, high):
+            raw = os.getenv(name, str(default))
+            if not raw.isascii() or not raw.isdecimal() or len(raw) > len(str(high)) or not 1 <= int(raw) <= high:
+                raise ValueError(f"部署配置 {name} 须为 1 到 {high:,} 的整数")
+            return int(raw)
+
+        return cls(limit("DAT_TOPIC_MEMBER_MAX_SCAN_ROWS", MAX_MEMBER_ROWS, 10_000_000),
+                   limit("DAT_TOPIC_MEMBER_MAX_SPOOL_MIB", 128, 2048) * MIB,
+                   limit("DAT_TOPIC_MEMBER_MAX_WORD_WORK", MAX_SCAN_WORK, 10_000_000_000))
+
+    def signature(self):
+        return {"scan_row_limit": self.scan_rows, "spool_budget_bytes": self.spool_bytes,
+                "word_work_limit": self.word_work}
+
+    def matches(self, result):
+        rows = result.get(MEMBER_SCOPES) if isinstance(result, dict) else None
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            return False
+        return all(type(rows[0].get(k)) is int and rows[0][k] == value for k, value in self.signature().items())
+
+    def check_scan(self, count, *, trusted=False):
+        if count > self.scan_rows:
+            scope = "来源已确认" if trusted else "至少读到"
+            raise ValueError(f"精确成员词表超出完整扫描行数上限 {self.scan_rows:,}；{scope} {count:,} 行。"
+                             "请缩小授权范围或由部署方调整 DAT_TOPIC_MEMBER_MAX_SCAN_ROWS，未生成部分汇总")
+
+
+class MemberWordWork:
+    """One total work budget, with a bounded per-call cache shared by both views."""
+
+    def __init__(self, rules, limit):
+        self.words = rules.words
+        self.work = 0
+        self.limit = limit
+        self.match = lru_cache(maxsize=64)(self._measure)
+
+    def _measure(self, text):
+        self.work += len(text) * (len(self.words) + 1)
+        if self.work > self.limit:
+            raise ValueError(f"精确成员词匹配工作上限 {self.limit:,} 单位；"
+                             "请缩小范围或由部署方调整 DAT_TOPIC_MEMBER_MAX_WORD_WORK，未生成部分汇总")
+        return tuple(_occurrences(text, word) for word in self.words)
+
+    def close(self):
+        self.match.cache_clear()
 
 
 @dataclass(frozen=True)
@@ -219,9 +279,10 @@ class Counts:
 
 
 class Review:
-    def __init__(self, rules, *, retain_distinct=True):
+    def __init__(self, rules, *, retain_distinct=True, match=None):
         self.rules = rules
         self.retain_distinct = retain_distinct
+        self.match = match
         self.groups = {}
         self.total = self._counts()
         self.stored = self.work = 0
@@ -257,10 +318,13 @@ class Review:
                 count.invalid += weight
             return
         text = raw.strip()
-        self.work += len(text) * (len(rules.words) + 1)
-        if self.work > MAX_SCAN_WORK:
-            raise ValueError("文本复核扫描预算不足，请缩小范围；未生成部分汇总")
-        words = [_occurrences(text, word) for word in rules.words]
+        if self.match is not None:
+            words = self.match(text)
+        else:
+            self.work += len(text) * (len(rules.words) + 1)
+            if self.work > MAX_SCAN_WORK:
+                raise ValueError("文本复核扫描预算不足，请缩小范围；未生成部分汇总")
+            words = [_occurrences(text, word) for word in rules.words]
         for count in counts:
             if self.retain_distinct and text not in count.distinct:
                 self.stored += 4 * len(text) + 112
@@ -330,15 +394,16 @@ class MemberReview:
 
     def __init__(self, rules, *, profile=None, checkpoint=None):
         self.rules = rules
-        self.all = Review(rules, retain_distinct=False)
-        self.confirmed = Review(rules, retain_distinct=False)
-        self.index = ExactMemberRange(profile)
+        self.budget = MemberBudget.deployment()
+        self.matcher = MemberWordWork(rules, self.budget.word_work)
+        self.all = Review(rules, retain_distinct=False, match=self.matcher.match)
+        self.confirmed = Review(rules, retain_distinct=False, match=self.matcher.match)
+        self.index = ExactMemberRange(profile, disk_limit=self.budget.spool_bytes)
         self.checkpoint = checkpoint
         self.eligible = self.uncertain = 0
 
     def add(self, source):
-        if self.all.total.rows >= MAX_MEMBER_ROWS:
-            raise ValueError("精确成员词表超出完整扫描行数上限；请缩小授权范围，未生成部分汇总")
+        self.budget.check_scan(self.all.total.rows + 1)
         rules, members = self.rules, self.rules.members
         reporting_key = self.all.key(source)
         body = _source(source, rules.content)
@@ -420,10 +485,14 @@ class MemberReview:
             MEMBER_SCOPES: [{"status": status, "input_rows": self.all.total.rows, "eligible_rows": self.eligible,
                              "unknown_rows": self.uncertain,
                              "member_rows": None if self.uncertain else self.confirmed.total.rows,
-                             "window": self.rules.members.policy.window, "note": note}],
+                             "window": self.rules.members.policy.window, "note": note,
+                             "word_work": self.matcher.work, **self.budget.signature(), **self.index.usage()}],
             "rowset_coverage": {name: "limited" if self.uncertain and name != MEMBER_SCOPES else "complete"
                                 for name in MEMBER_ROWSETS},
         }
 
     def close(self):
-        self.index.close()
+        try:
+            self.index.close()
+        finally:
+            self.matcher.close()
