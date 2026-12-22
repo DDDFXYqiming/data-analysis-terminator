@@ -207,7 +207,7 @@ function App() {
   const {
     running, handleRun, submitRun, runJob, runOpen, runError, artifactOpen, artifactJobId, artifactFile,
     confirmOpen, cancelConfirm, resetRunState, closeRun, showArtifact, closeArtifact,
-    recovered, dismissRecovered, lostJobId, ackLost, reopenRun, stopRun,
+    recovered, dismissRecovered, lostJobId, ackLost, reopenRun, stopRun, continueRun, restartRun,
   } = run;
   const [stopCandidate, setStopCandidate] = useState<{id: string; profile: string}>();
   const [stopBusy, setStopBusy] = useState(false);
@@ -228,6 +228,12 @@ function App() {
     } finally {
       setStopBusy(false);
     }
+  };
+  const [resumeBusy, setResumeBusy] = useState(false);
+  const chooseResume = async (next: () => Promise<void>) => {
+    if (resumeBusy) return;
+    setResumeBusy(true);
+    try { await next(); } finally { setResumeBusy(false); }
   };
   const runDelivery = useArchiveDeliveryRoute(runDetail, profile, confirmOpen);
   const [ruleProfile, setRuleProfile] = useState("");
@@ -1800,7 +1806,7 @@ function App() {
             </Button>
         </div>}
       </header>
-      {(running || runError || recovered || lostJobId || runJob?.status === "cancelled") && (
+      {(running || runError || recovered || lostJobId || ["cancelled", "interrupted"].includes(runJob?.status ?? "")) && (
         <div className="report-status" role="status">
           {running ? <>
             {runJob ? <RunProgress key={runJob.id} job={runJob} history={historyTiming} compact /> : <span>正在提交报告</span>}
@@ -1810,6 +1816,9 @@ function App() {
             <span>上次生成中断，尚未确认结果</span>
             <Button size="small" type="link" onClick={reopenRun}>查看原因</Button>
             <Button size="small" onClick={resetRunState}>知道了</Button>
+          </> : runJob?.status === "interrupted" ? <>
+            <span>上次生成已中断{runJob.canResume ? "，可从断点继续" : ""}</span>
+            <Button size="small" type="link" onClick={reopenRun}>查看断点</Button>
           </> : runJob?.status === "cancelled" ? <>
             <span>本次生成已停止，未发布新成品</span>
             <Button size="small" type="link" onClick={reopenRun}>查看记录</Button>
@@ -2606,7 +2615,8 @@ function App() {
               ? (runJob.findingReview?.missing.length ? "文件已生成，核心发现待补齐"
                 : contentNeedsReview(runJob.findingReview) ? "文件已生成，内容待核对" : "报告生成完成")
               : runJob?.status === "cancelled" ? "报告生成已停止"
-                : runJob?.status === "cancelling" ? "正在停止报告生成" : "报告生成中"
+                : runJob?.status === "cancelling" ? "正在停止报告生成"
+                  : runJob?.status === "interrupted" ? "上次报告生成已中断" : "报告生成中"
         }
         open={runOpen}
         onCancel={closeRun}
@@ -2617,6 +2627,13 @@ function App() {
                 <Button type="primary" onClick={() => { closeRun(); handleRun(); }}>重新核对并生成</Button>}
               <Button onClick={resetRunState}>知道了</Button>
               <Button onClick={closeRun}>关闭</Button>
+            </>
+          ) : runJob?.status === "interrupted" ? (
+            <>
+              <Button onClick={closeRun} disabled={resumeBusy}>稍后</Button>
+              <Button onClick={() => void chooseResume(restartRun)} disabled={resumeBusy}>重新开始</Button>
+              {runJob.canResume && <Button type="primary" loading={resumeBusy}
+                onClick={() => void chooseResume(continueRun)}>从断点继续</Button>}
             </>
           ) : (
             <>
@@ -2639,6 +2656,12 @@ function App() {
         ) : (
           <>
             <RunProgress key={runJob.id} job={runJob} history={historyTiming} />
+            {runJob.status === "interrupted" && <Alert type="info" showIcon title="中断未发布半份报告"
+              description={runJob.resumeReason || (runJob.canResume
+                ? "已完成阶段可以继续沿用：" + (runJob.completedStages ?? []).map(stage =>
+                    ({metrics: "数据分析", narrative: "叙事", markdown: "Markdown", html: "HTML", docx: "Word/图表", xlsx: "Excel"}[stage] ?? stage)).join("、")
+                : "上次未完成可复用的阶段，请重新开始。")} />}
+            {runJob.status === "interrupted" && <p>重新开始会放弃本次断点并重新取数，已有成品不变。</p>}
             {runJob.status === "done" && <ReportFindingsNotice review={runJob.findingReview}
               onModelSettings={() => { closeRun(); setModelSettings(true); setSettingsOpen(true); }}
               onRerun={() => { closeRun(); handleRun(); }} />}

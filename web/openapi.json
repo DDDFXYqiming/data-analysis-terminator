@@ -4421,6 +4421,55 @@
         }
       }
     },
+    "/api/reports/jobs/{job_id}/resume": {
+      "post": {
+        "summary": "Resume Job",
+        "operationId": "resume_job_api_reports_jobs__job_id__resume_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportResumeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/reports/jobs/{job_id}/cancel": {
       "post": {
         "summary": "Cancel Job",
@@ -14533,7 +14582,8 @@
               "cancelling",
               "cancelled",
               "done",
-              "error"
+              "error",
+              "interrupted"
             ],
             "title": "Status"
           },
@@ -14544,6 +14594,21 @@
           "canCancel": {
             "type": "boolean",
             "title": "Cancancel"
+          },
+          "canResume": {
+            "type": "boolean",
+            "title": "Canresume"
+          },
+          "completedStages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Completedstages"
+          },
+          "resumeReason": {
+            "type": "string",
+            "title": "Resumereason"
           },
           "stopRequestedAt": {
             "type": "number",
@@ -15050,6 +15115,24 @@
           "state"
         ],
         "title": "ReviewResponse"
+      },
+      "ReportResumeRequest": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "continue",
+              "discard",
+              "restart"
+            ],
+            "title": "Mode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "mode"
+        ],
+        "title": "ReportResumeRequest"
       },
       "ReportRunRequest": {
         "properties": {

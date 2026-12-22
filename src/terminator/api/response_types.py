@@ -334,9 +334,12 @@ class JobArtifact(TypedDict):
 class ReportJob(TypedDict):
     id: str
     profile: str
-    status: Literal["queued", "running", "cancelling", "cancelled", "done", "error"]
+    status: Literal["queued", "running", "cancelling", "cancelled", "done", "error", "interrupted"]
     progress: int
     canCancel: NotRequired[bool]
+    canResume: NotRequired[bool]
+    completedStages: NotRequired[list[str]]
+    resumeReason: NotRequired[str]
     stopRequestedAt: NotRequired[float]
     stage: NotRequired[str]
     stageLabel: NotRequired[str]

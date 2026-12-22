@@ -1869,6 +1869,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/reports/jobs/{job_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resume Job */
+        post: operations["resume_job_api_reports_jobs__job_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/reports/jobs/{job_id}/cancel": {
         parameters: {
             query?: never;
@@ -5914,11 +5931,17 @@ export interface components {
              * Status
              * @enum {string}
              */
-            status: "queued" | "running" | "cancelling" | "cancelled" | "done" | "error";
+            status: "queued" | "running" | "cancelling" | "cancelled" | "done" | "error" | "interrupted";
             /** Progress */
             progress: number;
             /** Cancancel */
             canCancel?: boolean;
+            /** Canresume */
+            canResume?: boolean;
+            /** Completedstages */
+            completedStages?: string[];
+            /** Resumereason */
+            resumeReason?: string;
             /** Stoprequestedat */
             stopRequestedAt?: number;
             /** Stage */
@@ -6116,6 +6139,13 @@ export interface components {
             hypothesis?: string | null;
         };
         /** ReportRunRequest */
+        ReportResumeRequest: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "continue" | "discard" | "restart";
+        };
         ReportRunRequest: {
             /**
              * Profile
@@ -11138,6 +11168,41 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_job_api_reports_jobs__job_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportResumeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportJob"];
                 };
             };
             /** @description Validation Error */
