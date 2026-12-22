@@ -66,13 +66,9 @@ def write_profile(profile_dir: Path, body: dict[str, Any], *,
     if before_replace is not None and (_atomic_part not in {"render", "metrics"} or set(parts) != {_atomic_part}):
         raise ValueError("一次原子保存仅允许替换一个获准的配置文件")
     if isinstance(parts.get("render"), dict):
-        from terminator.render.number_display import validate_display_config
-        from terminator.render.table_rank_window import validate_rank_windows
-        from terminator.render.word_pagination import validate_pagination
+        from terminator.render.config_validation import validate_render
 
-        validate_display_config(parts["render"])
-        validate_rank_windows(parts["render"])
-        validate_pagination(parts["render"])
+        validate_render(parts["render"])
     written: list[str] = []
     for part in PARTS:
         if part not in parts:

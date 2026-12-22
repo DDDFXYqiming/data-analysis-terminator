@@ -3171,9 +3171,11 @@ def create_app() -> FastAPI:
         cfg = read_profile(str(target))
         source = cfg["data"]
         from terminator.api.profile_sources import verify_saved_source
+        from terminator.render.config_validation import has_word_output, validate_render
         from terminator.render.cross_ledger_route import validate_cross_ledger_layout
 
         try:
+            validate_render(cfg.get("render") or {}, check_word=has_word_output(cfg))
             validate_cross_ledger_layout(cfg.get("report") or {}, cfg.get("render") or {})
             from terminator.render.evidence_paragraphs import validate_sections
 

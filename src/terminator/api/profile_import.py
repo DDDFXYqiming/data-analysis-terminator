@@ -31,7 +31,7 @@ from terminator.api.report_delivery_routes import _safe_filenames
 from terminator.config.profile import metric_requirements_from_profile, read_profile, report_spec_from_profile
 from terminator.data import ADAPTERS, dataset
 from terminator.logger import get_logger
-from terminator.render.number_display import validate_display_config
+from terminator.render.config_validation import render_issues
 
 logger = get_logger()
 
@@ -422,10 +422,8 @@ def _structure(parts: dict, issue) -> dict[str, int]:
                 raise ValueError("输出只能使用单个文件名")
     except (KeyError, TypeError, ValueError):
         issue("error", "report.outputs / render.ledger_filename", "输出文件名或日期变量无效")
-    try:
-        validate_display_config(render)
-    except (ValueError, TypeError) as exc:
-        issue("error", "render.number_display", str(exc))
+    for finding in render_issues(render):
+        issue("error", finding.path, f"{finding.message}。{finding.fix}")
     if not any(error for error in check["findings"] if error["kind"] not in {"undeclared_param", "unknown_field"}):
         try:
             for mid in metric_requirements_from_profile(parts).ids:
