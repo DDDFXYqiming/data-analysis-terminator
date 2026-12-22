@@ -11,7 +11,7 @@ import { useChat } from "./chat/useChat";
 import type { ChatImageTurn } from "./chat/chatImages";
 import type { DesignAnswer } from "./chat/designCards";
 import { usePlanReview } from "./usePlanReview";
-import { aliasOf } from "./catalogInfo";
+import { aliasOf, sourceRestriction, usableModule } from "./catalogInfo";
 import { blockNames, descriptions } from "./components/blockChoices";
 import { storeDesign } from "./planDraft";
 import ReportSheet from "./components/ReportSheet";
@@ -182,16 +182,19 @@ function App() {
   const workspace = home ? "home" : view;
   const [awaitingExample, setAwaitingExample] = useState(false);
   const [reference, setReference] = useState("auto");
+  const [catalogReference, setCatalogReference] = useState("auto");
+  const catalogChat = view === "catalog";
+  const chatReference = catalogChat ? catalogReference : reference;
   useEffect(() => {
     if (!home && profile && preview?.profile === profile) recordVisit(profile, "open");
   }, [home, profile, preview?.profile]);
   const [chatDraftSeed, setChatDraftSeed] = useState({ text: "", nonce: 0 });
-  const designing = reference === "plan";
+  const designing = !catalogChat && reference === "plan";
   const previousReference = useRef("auto");
   const [submitProposal] = useState(createProposalGuard);
   const planTrace = useRef<{ trace: ChatTrace; proposalId: string; stepId?: string } | null>(null);
   const reportChat = useChat(profile, false, Boolean(profile));
-  const designChat = useChat(profile, true, designing);
+  const designChat = useChat(profile, true, reference === "plan");
   const chat = designing ? designChat : reportChat;
   const chatBusy = reportChat.busy || designChat.busy;
   const dataButton = useRef<HTMLButtonElement | HTMLAnchorElement>(null);
@@ -781,6 +784,7 @@ function App() {
     storeDesign(profile, null);
     setPlanReview(null);
     setReference("auto");
+    setCatalogReference("auto");
     previousReference.current = "auto";
     designFromHome.current = false;
     if (name === profile) {
@@ -854,7 +858,7 @@ function App() {
 
   const rightTabs = useMemo<RightPanelTab[]>(
     () => [
-      ...(manual ? [{
+      ...(manual && view === "editor" ? [{
         key: "inspector",
         label: "属性",
         icon: <SettingOutlined style={{ fontSize: 11 }} />,
@@ -865,7 +869,7 @@ function App() {
         icon: <MessageOutlined style={{ fontSize: 11 }} />,
       },
     ],
-    [manual]
+    [manual, view]
   );
 
   const toggleChatDock = () => switchPane(paneWidth.canSideBySide, () => {
@@ -985,18 +989,19 @@ function App() {
         const name = descriptions[id] || aliasOf(id) || id;
         return { kind: "module" as const, value: "module:" + id, name, detail: id, label: `模块 · ${name} · ${id}` };
       }),
-    ];
-  }, [layout.chatOpen, flatSections, activeSec, blockRefs, profileMetrics, metricDefs, modules]);
-  const autoLabel = autoBlock ? `聚焦选中块 · ${autoBlock.label}`
+    ].filter(item => !catalogChat || item.kind === "module" || item.kind === "metric");
+  }, [layout.chatOpen, catalogChat, flatSections, activeSec, blockRefs, profileMetrics, metricDefs, modules]);
+  const autoLabel = catalogChat ? "模块库 · 当前方案" : autoBlock ? `聚焦选中块 · ${autoBlock.label}`
     : activeSec ? `当前小节 · ${activeSec.section.title || "未命名小节"}` : "当前报告结构";
-  const refOptions = useMemo(() => chatReferences(evidenceChoice ? [evidenceChoice, ...scopeItems] : scopeItems, [
-    { value: "auto", label: autoLabel }, { value: "none", label: "不关注当前选区" }, planOption,
-  ]), [scopeItems, evidenceChoice, autoLabel, planOption]);
+  const refOptions = useMemo(() => chatReferences(!catalogChat && evidenceChoice ? [evidenceChoice, ...scopeItems] : scopeItems, [
+    { value: "auto", label: autoLabel }, { value: "none", label: "不关注当前选区" }, ...(!catalogChat ? [planOption] : []),
+  ]), [scopeItems, evidenceChoice, autoLabel, planOption, catalogChat]);
   const resolveReference = refOptions.resolve;
   const liveBlocks = useRef(blockRefs);
   liveBlocks.current = blockRefs;
   const changeReference = (value: string) => {
-    setReference(value);
+    if (catalogChat) setCatalogReference(value);
+    else setReference(value);
   };
   const focusBlock = (index: number) => {
     if (!activeSec || (designing && designChat.busy) || (!manual && window.getSelection()?.isCollapsed === false)) return;
@@ -1009,6 +1014,11 @@ function App() {
     if (designing && designChat.busy) return;
     if (starter && !chat.draft.current.text.trim()) {
       setChatDraftSeed(current => ({ text: starter, nonce: current.nonce + 1 }));
+    }
+    if (value !== "plan" && catalogChat) {
+      setCatalogReference(value);
+      showPane("chat");
+      return;
     }
     switchWorkspace(workspace, "editor", () => {
       setReference(value);
@@ -1043,7 +1053,7 @@ function App() {
       route("");
     }
   };
-  const quotedTrial = currentTrial && autoBlock && (reference === "auto" || reference === autoBlock.value)
+  const quotedTrial = !catalogChat && currentTrial && autoBlock && (reference === "auto" || reference === autoBlock.value)
     ? currentTrial : null;
   const selectionSection = activeSec;
   const evidenceVersion=previewMode==="real"&&!previewStale&&preview?.profile===profile ? preview.dataset?.version : undefined;
@@ -1080,7 +1090,7 @@ function App() {
       setReference("order-evidence");setReadingEvidence(undefined);showPane("chat");
     }).catch(error=>{if(!controller.signal.aborted)message.info(humanError(error));});
   };
-  const handleChatSend = (text: string, target = reference, resuming = false, trialId?: string, attachment?: ChatImageTurn, designAnswer?: DesignAnswer) => {
+  const handleChatSend = (text: string, target = chatReference, resuming = false, trialId?: string, attachment?: ChatImageTurn, designAnswer?: DesignAnswer) => {
     if (target==="order-evidence") {
       if (attachment?.images.length) return false;
       if(chatBusy||loading||saving||designing)return false;
@@ -1150,9 +1160,9 @@ function App() {
       }}>查看待确认业务规则</Button>
     </span>});
     const pinned = blockRefs.find(item => item.value === target);
-    const selected = target === "auto" ? autoBlock : pinned;
+    const selected = target === "auto" ? (catalogChat ? undefined : autoBlock) : pinned;
     const activeSec = selected?.sec ?? (target === "auto"
-      ? selectionSection
+      ? (catalogChat ? undefined : selectionSection)
       : flatSections.find(({ section }) => "section:" + section.id === target));
     const currentBlock = selected?.block;
     const requestDraft = draftContext().draftId;
@@ -1221,7 +1231,7 @@ function App() {
       return false;
     }
     nextTurn();
-    context.shortEdit = binding;
+    if (!catalogChat) context.shortEdit = binding;
     context.draftDirty = dirty;
     const stepByOp = new Map<string, string>();
     for (const msg of chat.messages) {
@@ -1363,10 +1373,10 @@ function App() {
     const label = target === "auto" ? refTarget.label
       : target === "none" ? "本轮不引用选区"
       : "明确引用" + refTarget.label;
-    const instruction = target.startsWith("module:") ? "（仅讨论模板，不修改任何指标实例或草稿）" : "";
-    const originalTarget = autoBlock?.value ?? (activeSec ? "section:" + activeSec.section.id : "none");
+    const instruction = catalogChat || target.startsWith("module:") ? "（仅咨询模块，不修改任何指标实例或草稿）" : "";
+    const originalTarget = selected?.value ?? (activeSec ? "section:" + activeSec.section.id : "none");
     void chat.send(text, profile, context, (op, trace) => {
-      if (target.startsWith("module:")) return false;
+      if (catalogChat || target.startsWith("module:")) return false;
       if (pinned && "blockIndex" in op) {
         const live = liveBlocks.current.find((item) => item.value === pinned.value);
         if (!live || live.sec.section.id !== op.sectionId || live.idx + 1 !== op.blockIndex ||
@@ -1376,7 +1386,7 @@ function App() {
       }
       return submitProposal(op, getPending, value => applyDraftOp(value, trace));
     }, label + instruction, target === "auto" ? originalTarget : target, attachment);
-    setReference("auto");
+    if (!catalogChat) setReference("auto");
     return true;
   };
 
@@ -1460,13 +1470,11 @@ function App() {
     leaveDraft();
     return true;
   };
-  const homeDisabled = editingBusy || refreshing || trialBusy || loading || running;
   const goHome = () => {
-    if (homeDisabled) return;
+    if (home) return;
     setAwaitingExample(false);
-    if (changedTabs.length && !keepDraft()) return;
+    setHeaderMenuOpen(false);
     void switchWorkspace(workspace, "home", () => {
-      setManual(false);
       setHome(true);
       route("");
     }).then(source.retryList);
@@ -1478,6 +1486,7 @@ function App() {
       setCatalogTarget(target);
       setView("catalog");
       setHome(false);
+      route(profile);
     });
   };
   const discard = () => Modal.confirm({
@@ -1518,37 +1527,31 @@ function App() {
   const statusText = recovery.state === "conflict" ? "版本冲突"
     : recovery.state === "failed" ? "草稿异常"
     : recovery.state === "loading" ? "检查草稿中"
-    : recovery.state === "pending" ? "同步中…"
-    : parked ? "有草稿" : hasDraft ? "草稿已保存" : null;
+    : recovery.state === "pending" ? (hasDraft ? "有草稿 · 同步中" : "同步中…")
+    : hasDraft ? "有草稿" : "已保存";
   const statusIcon = recovery.state === "pending" || recovery.state === "loading" ? <LoadingOutlined />
     : recovery.state === "conflict" || recovery.state === "failed" ? <ExclamationCircleOutlined /> : null;
   const statusRows = parked ? Object.keys(parked.changes) as (keyof Changes)[] : changedTabs;
   const draftInfo = statusRows.map(k => tabNames[k]).join("、");
-  const saveState = !statusText ? null : !hasDraft ? (
+  const saveState = !hasDraft ? (
     <span className="save-state" role="status">{statusIcon}{statusText}</span>
   ) : <Popover arrow={false} trigger="click" placement="bottomRight" content={<div className="draft-info">
     <strong>{statusText}</strong>
     {draftTime > 0 && <div>{new Date(draftTime).toLocaleString()} · {draftInfo}</div>}
     {recovery.lastSaved && <div>最近正式保存 {recovery.lastSaved}</div>}
-    {draftTime > 0 && <div>草稿用于恢复，不会替换正式版本。</div>}
+    {draftTime > 0 && <div>草稿尚未生成，不会替换正式版本。</div>}
     {parked && <Button size="small" onClick={() => hideDraft(false)}>查看草稿提示</Button>}
   </div>}>
-    <button type="button" className={`save-state recovery-state${draftTime ? " has-draft" : ""}`}>
+    <button type="button" aria-label={statusText} className={`save-state recovery-state${draftTime ? " has-draft" : ""}`}>
       {statusIcon}
-      <span role="status" title={saveTitle}>{statusText}</span>
+      <span role="status">{statusText}</span>
     </button>
   </Popover>;
 
   const changeProfile = (next: string) => {
     if (editingBusy || refreshing || regrouping || trialBusy) return;
     if (next === profile) {
-      switchWorkspace(workspace, "editor", () => {
-        setManual(false);
-        hideDraft(false);
-        setHome(false);
-        setView("editor");
-        route(profile);
-      });
+      goEditor();
       return;
     }
     const switchToProfile = () => switchWorkspace(workspace, "editor", () => openProfile(next));
@@ -1570,6 +1573,7 @@ function App() {
     if (workspace === "editor") return;
     if (profile) {
       switchWorkspace(workspace, "editor", () => {
+        setHome(false);
         setView("editor");
         route(profile);
       });
@@ -1589,50 +1593,39 @@ function App() {
   useEffect(() => {
     if (!awaitingExample || source.listStatus === "loading") return;
     setAwaitingExample(false);
-    if (workspace === "catalog" && !profile) goEditor();
+    if (workspace !== "editor" && !profile) goEditor();
   }, [awaitingExample, source.listStatus, workspace, profile]);
 
   return (
     <NumberDisplayContext.Provider value={preview?.numberDisplay ?? undefined}>
     <div className="app-shell" data-mode={manual ? "edit" : "read"} inert={regrouping}>
-      <React.Activity mode={home ? "visible" : "hidden"}>
-        <ReportsHome visible={home} memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
-          unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
-          onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
-          onImport={() => setProfileImportOpen(true)}
-          onCatalog={() => goCatalog()} onCatalogIntent={preloadModules}
-          onSettings={() => setSettingsOpen(true)}
-          onDesign={() => {
-            if (chatBusy) { message.info("请先等本轮对话结束"); return; }
-            designFromHome.current = true;
-            route(profile); continuePlan();
-          }} />
-      </React.Activity>
-      <div style={{ display: home ? "none" : "contents" }}>
       <header className="app-header">
-        <button type="button" className="brand" aria-label="DAT 首页" disabled={homeDisabled} onClick={goHome}>
+        <button type="button" className="brand" aria-label="DAT 首页" onClick={goHome}>
           <Wordmark />
         </button>
         <nav className="nav-links" aria-label="工作区">
-          <button className="nav-link" disabled={homeDisabled} onClick={goHome}>我的报告</button>
+          <button className={"nav-link" + (home ? " active" : "")}
+            aria-current={home ? "page" : undefined} onClick={goHome}>我的报告</button>
           <button
-            aria-current={view === "editor" ? "page" : undefined}
-            className={"nav-link" + (view === "editor" ? " active" : "")}
+            aria-current={workspace === "editor" ? "page" : undefined}
+            className={"nav-link" + (workspace === "editor" ? " active" : "")}
             onClick={goEditor} aria-busy={awaitingExample}
           >
             编辑器
           </button>
           <button
-            aria-current={view === "catalog" ? "page" : undefined}
-            className={"nav-link" + (view === "catalog" ? " active" : "")}
+            aria-current={workspace === "catalog" ? "page" : undefined}
+            className={"nav-link" + (workspace === "catalog" ? " active" : "")}
             onPointerEnter={preloadModules} onFocus={preloadModules} onClick={() => goCatalog()}
           >
             模块库
           </button>
         </nav>
 
-        <span className="nav-divider" aria-hidden="true" />
-        <div className="header-document">
+        {!home && (profile || view === "editor") && <>
+          <span className="nav-divider" aria-hidden="true" />
+          <div className="header-document" role="group" aria-label="方案上下文">
+            {view === "editor" ? (<>
           <Select
             variant="borderless"
             value={profile || undefined}
@@ -1658,48 +1651,6 @@ function App() {
             disabled={editingBusy || refreshing || regrouping || trialBusy}
             onChange={changeProfile}
           />
-          {view === "editor" && profile && !editingBusy && saveState}
-          <Dropdown trigger={["click"]} open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}
-            classNames={{ root: "document-menu" }} menu={{ items: [
-            { key: "design", label: reviewing ? "继续设计待审报告" : "AI 设计新报告", icon: <MessageOutlined />,
-              disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
-            { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
-              disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
-            { key: "import", label: "导入已有方案", icon: <PlusSquareOutlined />,
-              disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: () => setProfileImportOpen(true) },
-            { key: "rename", label: "修改方案显示名", icon: <EditOutlined />,
-              disabled: !profile || editingBusy || refreshing || loading, onClick: () => setRenameTitle(profileTitle) },
-            ...(manual || view === "catalog" ? [{ type: "divider" as const },
-            { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
-              disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
-            { type: "divider" },
-            ...(!manual && bodyView ? [{ key: "focus", label: focusMode ? "退出沉浸阅读" : "沉浸阅读",
-              icon: focusMode ? <FullscreenExitOutlined /> : <FullscreenOutlined />, onClick: () => setImmersive(!focusMode) }] : []),
-            { key: "refresh", label: "重新取数", icon: <ReloadOutlined />,
-              title: "重新取数，保留未保存的编辑，不生成报告文件",
-              disabled: !bodyView || refreshing || !refreshPreview, onClick: () => refreshPreview?.() },
-            { type: "divider" },
-            { key: "back", icon: <UndoOutlined />, label: "撤销", extra: "Ctrl+Z", title: nextUndo?.summary,
-              disabled: !bodyView || !canUndo || editingBusy, onClick: undo },
-            { key: "forward", icon: <RedoOutlined />, label: "重做", extra: "Ctrl+Shift+Z", title: nextRedo?.summary,
-              disabled: !bodyView || !canRedo || editingBusy, onClick: redo },
-            { type: "divider" },
-            { key: "business-rules", label: "业务规则", icon: <SettingOutlined />,
-              disabled: !profile || loading || editingBusy || lockedDraft, onClick: () => {setRuleSeed(undefined);setRuleProfile(profile);} },
-            { key: "metric-scope", label: "核对和切换统计口径", icon: <FileSearchOutlined />,
-              disabled: !profile || loading || ledgerMoveBlocked,
-              onClick: () => openMetricScopes(profile) },
-            { key: "latest", label: "查看上次成品", icon: <EyeOutlined />,
-              disabled: loading || !profile, onClick: () => showArtifact(null) },
-            { key: "history", label: "历史报告", icon: <HistoryOutlined />,
-              disabled: loading || !profile, onClick: () => setHistoryOpen(true) },
-          ] }}>
-            <Button ref={profileMenu} type="text" className="toolbar-btn header-menu more-menu" size="small"
-              disabled={loading} aria-haspopup="menu" aria-expanded={headerMenuOpen} aria-label="方案与更多操作" icon={<EllipsisOutlined />} />
-          </Dropdown>
-        </div>
-        {(view === "editor" || profile) && <div className="toolbar-actions">
-          <div className="toolbar-cluster">
             <Dropdown
               trigger={["click"]}
               autoFocus
@@ -1763,6 +1714,55 @@ function App() {
                 <span aria-live="polite"><span key={dataLabel}>{dataLabel}</span></span> <DownOutlined />
               </Button>
             </Dropdown>
+            </>) : <>
+              <span className="context-name" title={profileTitle}>{profileTitle}</span>
+              <span className="context-source" title={dataTitle}>数据来源 · {dataLabel}</span>
+            </>}
+            {profile && saveState}
+            {view === "editor" && (
+          <Dropdown trigger={["click"]} open={headerMenuOpen} onOpenChange={setHeaderMenuOpen}
+            classNames={{ root: "document-menu" }} menu={{ items: [
+            { key: "design", label: reviewing ? "继续设计待审报告" : "AI 设计新报告", icon: <MessageOutlined />,
+              disabled: loading || editingBusy || chatBusy, onClick: continuePlan },
+            { key: "create", label: "新建或复制方案", icon: <PlusSquareOutlined />,
+              disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: openNewProfile },
+            { key: "import", label: "导入已有方案", icon: <PlusSquareOutlined />,
+              disabled: editingBusy || refreshing || regrouping || trialBusy || loading, onClick: () => setProfileImportOpen(true) },
+            { key: "rename", label: "修改方案显示名", icon: <EditOutlined />,
+              disabled: !profile || editingBusy || refreshing || loading, onClick: () => setRenameTitle(profileTitle) },
+            ...(manual ? [{ type: "divider" as const },
+            { key: "metric", label: "新建指标", icon: <PlusSquareOutlined />,
+              disabled: !profile || loading || editingBusy || running, onClick: () => openCreator() }] : []),
+            { type: "divider" },
+            ...(!manual && bodyView ? [{ key: "focus", label: focusMode ? "退出沉浸阅读" : "沉浸阅读",
+              icon: focusMode ? <FullscreenExitOutlined /> : <FullscreenOutlined />, onClick: () => setImmersive(!focusMode) }] : []),
+            { key: "refresh", label: "重新取数", icon: <ReloadOutlined />,
+              title: "重新取数，保留未保存的编辑，不生成报告文件",
+              disabled: !bodyView || refreshing || !refreshPreview, onClick: () => refreshPreview?.() },
+            { type: "divider" },
+            { key: "back", icon: <UndoOutlined />, label: "撤销", extra: "Ctrl+Z", title: nextUndo?.summary,
+              disabled: !bodyView || !canUndo || editingBusy, onClick: undo },
+            { key: "forward", icon: <RedoOutlined />, label: "重做", extra: "Ctrl+Shift+Z", title: nextRedo?.summary,
+              disabled: !bodyView || !canRedo || editingBusy, onClick: redo },
+            { type: "divider" },
+            { key: "business-rules", label: "业务规则", icon: <SettingOutlined />,
+              disabled: !profile || loading || editingBusy || lockedDraft, onClick: () => {setRuleSeed(undefined);setRuleProfile(profile);} },
+            { key: "metric-scope", label: "核对和切换统计口径", icon: <FileSearchOutlined />,
+              disabled: !profile || loading || ledgerMoveBlocked,
+              onClick: () => openMetricScopes(profile) },
+            { key: "latest", label: "查看上次成品", icon: <EyeOutlined />,
+              disabled: loading || !profile, onClick: () => showArtifact(null) },
+            { key: "history", label: "历史报告", icon: <HistoryOutlined />,
+              disabled: loading || !profile, onClick: () => setHistoryOpen(true) },
+          ] }}>
+            <Button ref={profileMenu} type="text" className="toolbar-btn header-menu more-menu" size="small"
+              disabled={loading} aria-haspopup="menu" aria-expanded={headerMenuOpen} aria-label="方案与更多操作" icon={<EllipsisOutlined />} />
+          </Dropdown>
+            )}
+          </div>
+        </>}
+        {workspace === "editor" && <div className="toolbar-actions" role="group" aria-label="编辑器操作">
+          <div className="toolbar-cluster">
             {focusMode && <Button className="toolbar-btn is-active" icon={<FullscreenExitOutlined />}
               onClick={() => setImmersive(false)}>退出沉浸</Button>}
             <Button className="toolbar-btn report-run" size="small"
@@ -1773,8 +1773,8 @@ function App() {
                 icon={<HistoryOutlined />} onClick={reopenRun}>{runJob.outputs.length}</Button>
             </Tooltip>}
           </div>
-          {view === "editor" && <span className="toolbar-separator" aria-hidden="true" />}
-          {view === "editor" && <div className="toolbar-cluster">
+          <span className="toolbar-separator" aria-hidden="true" />
+          <div className="toolbar-cluster">
             {!!changedTabs.length && !editingBusy &&
               <Button className="toolbar-btn" size="small" type="text" disabled={pendingReview} onClick={discard}>放弃修改</Button>}
             {editingBusy || saveFailed || changedTabs.length ? (
@@ -1792,15 +1792,59 @@ function App() {
               aria-pressed={manual} disabled={editingBusy || loading || (lockedDraft && !parked)} onClick={toggleTemplate}>
               {manual ? "完成编辑" : "编辑模板"}
             </Button>
+          </div>
+        </div>}
+        {!home && <div className="toolbar-assistant">
             <Button ref={chatButton} className={`toolbar-btn chat-switch${layout.chatOpen ? " is-active" : ""}`} size="small"
               aria-expanded={layout.chatOpen}
               onKeyDown={e => { if (e.key === "Escape" && layout.chatOpen) closeChat(); }}
               onClick={() => layout.chatOpen ? closeChat() : showPane("chat")}>
               AI 对话{chatBusy && <span className="chat-busy-dot" aria-hidden="true" />}
             </Button>
-          </div>}
         </div>}
       </header>
+      {(running || runError || recovered || lostJobId || runJob?.status === "cancelled") && (
+        <div className="report-status" role="status">
+          {running ? <>
+            {runJob ? <RunProgress key={runJob.id} job={runJob} history={historyTiming} compact /> : <span>正在提交报告</span>}
+            <Button size="small" type="link" onClick={reopenRun}>查看进度</Button>
+            {runJob?.canCancel && <Button size="small" danger onClick={askStop}>停止本次生成</Button>}
+          </> : runError ? <>
+            <span>上次生成中断，尚未确认结果</span>
+            <Button size="small" type="link" onClick={reopenRun}>查看原因</Button>
+            <Button size="small" onClick={resetRunState}>知道了</Button>
+          </> : runJob?.status === "cancelled" ? <>
+            <span>本次生成已停止，未发布新成品</span>
+            <Button size="small" type="link" onClick={reopenRun}>查看记录</Button>
+            <Button size="small" onClick={resetRunState}>知道了</Button>
+          </> : recovered ? <>
+            <span>{recovered.status === "error" ? "上次生成失败" : recovered.status === "cancelled" ? "上次生成已停止" :
+              `上次生成了 ${recovered.outputs} 个文件${recovered.findingGaps ? `，${recovered.findingGaps} 处核心发现未生成` : ""}`}</span>
+            {recovered.status === "done" &&
+              <Button size="small" type="link" onClick={() => { showArtifact(recovered.id); dismissRecovered(); }}>查看结果</Button>}
+            <Button size="small" onClick={dismissRecovered}>知道了</Button>
+          </> : <>
+            <span>找不到上次运行的记录，已生成的文件可能仍在历史报告里。</span>
+            <Button size="small" type="link" onClick={() => { ackLost(); setHistoryOpen(true); }}>打开历史报告</Button>
+            <Button size="small" onClick={ackLost}>知道了</Button>
+          </>}
+        </div>
+      )}
+
+      <React.Activity mode={home ? "visible" : "hidden"}>
+        <ReportsHome visible={home} memory={shelf} profiles={profiles} current={profile} status={source.listStatus}
+          currentDraft={hasDraft}
+          unsaved={anyDirty || !!pendingChanges.length || !!ledgerProposal || chatBusy}
+          onOpen={changeProfile} onNew={openNewProfile} onRetry={source.retryList}
+          onImport={() => setProfileImportOpen(true)}
+          onSettings={() => setSettingsOpen(true)}
+          onDesign={() => {
+            if (chatBusy) { message.info("请先等本轮对话结束"); return; }
+            designFromHome.current = true;
+            route(profile); continuePlan();
+          }} />
+      </React.Activity>
+      <div style={{ display: home ? "none" : "contents" }}>
       <Modal open={finishOpen} title="如何处理本次修改？" width={500}
         onCancel={() => setFinishOpen(false)} footer={<div className="draft-actions">
           <Button type="text" danger disabled={pendingReview || editingBusy}
@@ -1851,34 +1895,6 @@ function App() {
         <Button size="small" onClick={source.cancelRefresh}>取消取数</Button>
       </div>}
       {trialRun && <TrialStatus key={trialRun.key} profile={profile} trial={trialRun} cancel={cancelTrial} />}
-      {(running || runError || recovered || lostJobId || runJob?.status === "cancelled") && (
-        <div className="report-status" role="status">
-          {running ? <>
-            {runJob ? <RunProgress key={runJob.id} job={runJob} history={historyTiming} compact /> : <span>正在提交报告</span>}
-            <Button size="small" type="link" onClick={reopenRun}>查看进度</Button>
-            {runJob?.canCancel && <Button size="small" danger onClick={askStop}>停止本次生成</Button>}
-          </> : runError ? <>
-            <span>上次生成中断，尚未确认结果</span>
-            <Button size="small" type="link" onClick={reopenRun}>查看原因</Button>
-            <Button size="small" onClick={resetRunState}>知道了</Button>
-          </> : runJob?.status === "cancelled" ? <>
-            <span>本次生成已停止，未发布新成品</span>
-            <Button size="small" type="link" onClick={reopenRun}>查看记录</Button>
-            <Button size="small" onClick={resetRunState}>知道了</Button>
-          </> : recovered ? <>
-            <span>{recovered.status === "error" ? "上次生成失败" : recovered.status === "cancelled" ? "上次生成已停止" :
-              `上次生成了 ${recovered.outputs} 个文件${recovered.findingGaps ? `，${recovered.findingGaps} 处核心发现未生成` : ""}`}</span>
-            {recovered.status === "done" &&
-              <Button size="small" type="link" onClick={() => { showArtifact(recovered.id); dismissRecovered(); }}>查看结果</Button>}
-            <Button size="small" onClick={dismissRecovered}>知道了</Button>
-          </> : <>
-            <span>找不到上次运行的记录，已生成的文件可能仍在历史报告里。</span>
-            <Button size="small" type="link" onClick={() => { ackLost(); setHistoryOpen(true); }}>打开历史报告</Button>
-            <Button size="small" onClick={ackLost}>知道了</Button>
-          </>}
-        </div>
-      )}
-
       <OperationRecovery displayedJob={runJob?.status === "done" ? runJob.id : recovered?.id} profile={profile} onHistory={() => setHistoryOpen(true)} />
       {loading && <span className="sr-only" role="status">{canvasLoadingLabel}</span>}
       <div
@@ -2204,6 +2220,7 @@ function App() {
           <CanvasZoom zoom={effectiveZoom} fitting={canvasZoom === "fit"} onChange={setCanvasZoom} />
         )}
 
+        </div>
         {layout.expanded && !dockedChatOverlay && paneWidth.canSideBySide && (
           <PaneSplitter
             width={paneWidth.width}
@@ -2227,122 +2244,6 @@ function App() {
               hidePane();
               scrollRef.current?.querySelector<HTMLButtonElement>(".add-btn")?.focus({ preventScroll: true });
             }} />
-        )}
-        {layout.chatOpen && (
-          <ErrorBoundary level="block" label="对话面板">
-            <ChatPanel
-              queue={chat.queue} delivered={chat.delivered} settled={chat.settled} notices={chat.notices} enqueue={chat.enqueue}
-              cardScope={cardScope} onCardModule={name => {
-                if (!resolveReference("module:" + name)) { message.info("该模块已不在当前目录，请重选。"); return false; }
-                if (!designing) setReference("module:" + name);
-                return true;
-              }}
-              formalReview={(formalReview?.profile === profile && formalReview.conversation === chat.conversation ||
-                archiveOffer?.selection.profile === profile && archiveOffer.conversation === chat.conversation) && <>
-                {formalReview?.profile === profile && formalReview.conversation === chat.conversation && (
-                  <div className="operation-proposal">
-                    <span>{formalReview.proposal.kind === "rename-profile" ? "请求修改当前档案显示名" : `请求修改字段「${formalReview.proposal.field}」`}</span>
-                    <Button size="small" disabled={chatBusy || formalBusy} onClick={() => void inspectFormal(formalReview)}>核对变更影响</Button>
-                    <Button size="small" disabled={formalBusy} onClick={() => { formalPending.current = null; setFormalReview(null); }}>拒绝请求</Button>
-                  </div>
-                )}
-                {archiveOffer?.selection.profile === profile && archiveOffer.conversation === chat.conversation && (
-                  <div className="operation-proposal">
-                    <span>指定成品 · {archiveOffer.selection.filename} · {archiveOffer.selection.generatedAt}</span>
-                    <Button size="small" disabled={chatBusy} onClick={() => {
-                      if (source.currentProfile.current !== archiveOffer.selection.profile) return;
-                      setArchiveToOpen(archiveOffer.selection); showArtifact(null); setArchiveOffer(null);
-                    }}>打开这份成品</Button>
-                  </div>
-                )}
-              </>}
-              operation={requested}
-              onOperation={proceed => {
-                if (!requested) return;
-                if (proceed && (chatBusy || editingBusy || running || loading)) return;
-                if (proceed && (pendingChanges.length || ledgerProposal)) {
-                  message.info("请先处理待审提案，再核对正式操作。");
-                  return;
-                }
-                setIntent(null);
-                if (!proceed) { message.info("已拒绝，没有执行。"); return; }
-                if (requested === "generate") handleRun();
-                if (requested === "import") setImportOpen(true);
-                if (requested === "save") void saveCurrent(false, true);
-              }}
-              messages={chat.messages}
-              key={chat.conversation}
-              savedDraft={chat.draft}
-              pinned={paneWidth.canSideBySide && !focusMode ? !floatingChatOpen : undefined}
-              floating={freeChat}
-              overlay={detachedChat}
-              onPin={toggleChatDock}
-              onModelSettings={() => { setModelSettings(true); setSettingsOpen(true); }}
-              onLocate={reference==="order-evidence" && previousEvidence.current ? ()=>{
-                const previous=previousEvidence.current;
-                if(previous?.session.profile===profile)setReadingEvidence(previous);
-              } : reference.startsWith("module:") ? () => {
-                goCatalog(reference.slice(7));
-              } : reference.startsWith("section:") ? () => {
-                setEditorTab("body");
-                dispatch({type:"section",id:reference.slice(8)});
-                scrollRef.current?.scrollTo({top:0});
-                if (dockedChatOverlay || (detachedChat && !freeChat)) closeChat();
-              } : reference === "auto" && autoBlock || blockRefs.some(b => b.value === reference || "metric:"+b.block.metric === reference) ? () => {
-                const item = reference === "auto" ? autoBlock : blockRefs.find(b => b.value === reference || "metric:"+b.block.metric === reference);
-                if (!item) return;
-                setEditorTab("body");
-                selectBlock(item.sec.section.id, item.idx);
-                if (dockedChatOverlay || (detachedChat && !freeChat)) closeChat();
-                requestAnimationFrame(() => {
-                  const node = scrollRef.current?.querySelector<HTMLElement>(`[data-sort-id="${item.value}"]`);
-                  node?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "instant" : "smooth" });
-                  node?.classList.add("locate-flash");
-                  window.setTimeout(() => node?.classList.remove("locate-flash"), 1600);
-                });
-              } : undefined}
-              onSeedUsed={() => setChatDraftSeed({ text: "", nonce: 0 })}
-              draftSeed={chatDraftSeed}
-              onSend={handleChatSend}
-              onRetryTrial={(trialMessage) => {
-                const found = blockRefs.find(item => item.value === trialMessage.reference)
-                  ?? blockRefs.find(item => item.label === trialMessage.referenceLabel);
-                if (!found) {
-                  message.info("原选区已不存在，请在要引用的内容块上重新试跑。");
-                  return;
-                }
-                if (lockedDraft) { hideDraft(false); return; }
-                applyTemplateMode(true);
-                selectBlock(found.sec.section.id, found.idx);
-                onRightTabChange("inspector");
-                message.info("已定位原内容块，请在属性栏重新试跑后再引用。");
-              }}
-              reference={reference}
-              options={refOptions.options}
-              onReturn={leaveDesign}
-              hasProfile={!!profile && !designFromHome.current}
-              onReference={changeReference}
-              invalidReference={!resolveReference(reference)}
-              onReset={() => { if (!designing) setReference("auto"); chat.reset(); }}
-              onStop={chat.cancel}
-              onCompact={() => void chat.compact()} compacting={chat.compacting} compactFeedback={chat.compactFeedback}
-              busy={chat.busy || chat.compacting}
-              steps={chat.steps}
-              receipts={structureReceipts}
-              trial={quotedTrial}
-              pending={pendingChanges}
-              undoableIds={undoableIds}
-              onAccept={acceptChange}
-              onReject={rejectChange}
-              onUndo={undoAccepted}
-              focusLabel={reference === "plan" ? (reviewing ? "继续设计 · " + (reviewing.plan.title || "待审方案") : "从零设计新报告")
-                : !profile ? "还未选择报告" : reference === "auto" && autoBlock?.title ? autoBlock.title
-                : resolveReference(reference)?.label ?? "请重新选择关注内容"}
-              onClose={closeChat}
-              rightTabs={detachedChat ? undefined : rightTabs}
-              onRightTabChange={showPane}
-            />
-          </ErrorBoundary>
         )}
         {layout.right === "inspector" && (
           <ErrorBoundary level="block" label="属性面板">
@@ -2411,7 +2312,133 @@ function App() {
         {manual && layout.right === "inspector-empty" && (
           <RightPanelEmpty onClick={() => showPane("inspector")} />
         )}
-        </div>
+        {layout.chatOpen && (
+          <ErrorBoundary level="block" label="对话面板">
+            <ChatPanel
+              queue={chat.queue} delivered={chat.delivered} settled={chat.settled} notices={chat.notices} enqueue={chat.enqueue}
+              cardScope={cardScope} onCardModule={name => {
+                if (!resolveReference("module:" + name)) { message.info("该模块已不在当前目录，请重选。"); return false; }
+                if (!designing) changeReference("module:" + name);
+                return true;
+              }}
+              formalReview={(catalogChat && !!profile && chatReference.startsWith("module:") ||
+                !catalogChat && (formalReview?.profile === profile && formalReview.conversation === chat.conversation ||
+                  archiveOffer?.selection.profile === profile && archiveOffer.conversation === chat.conversation)) && <>
+                {catalogChat && !!profile && chatReference.startsWith("module:") && (() => {
+                  const name = chatReference.slice(7);
+                  const schema = modules.find(item => item.name === name);
+                  return schema && usableModule(schema) && !sourceRestriction(schema, !!source.dataset) &&
+                    <div className="operation-proposal">
+                      <span>由你确认参数后再加入当前方案</span>
+                      <Button size="small" disabled={chatBusy || editingBusy || running} onClick={() => openCreator(name)}>用该模块建指标</Button>
+                    </div>;
+                })()}
+                {!catalogChat && formalReview?.profile === profile && formalReview.conversation === chat.conversation && (
+                  <div className="operation-proposal">
+                    <span>{formalReview.proposal.kind === "rename-profile" ? "请求修改当前档案显示名" : `请求修改字段「${formalReview.proposal.field}」`}</span>
+                    <Button size="small" disabled={chatBusy || formalBusy} onClick={() => void inspectFormal(formalReview)}>核对变更影响</Button>
+                    <Button size="small" disabled={formalBusy} onClick={() => { formalPending.current = null; setFormalReview(null); }}>拒绝请求</Button>
+                  </div>
+                )}
+                {!catalogChat && archiveOffer?.selection.profile === profile && archiveOffer.conversation === chat.conversation && (
+                  <div className="operation-proposal">
+                    <span>指定成品 · {archiveOffer.selection.filename} · {archiveOffer.selection.generatedAt}</span>
+                    <Button size="small" disabled={chatBusy} onClick={() => {
+                      if (source.currentProfile.current !== archiveOffer.selection.profile) return;
+                      setArchiveToOpen(archiveOffer.selection); showArtifact(null); setArchiveOffer(null);
+                    }}>打开这份成品</Button>
+                  </div>
+                )}
+              </>}
+              operation={catalogChat ? null : requested}
+              onOperation={proceed => {
+                if (!requested) return;
+                if (proceed && (chatBusy || editingBusy || running || loading)) return;
+                if (proceed && (pendingChanges.length || ledgerProposal)) {
+                  message.info("请先处理待审提案，再核对正式操作。");
+                  return;
+                }
+                setIntent(null);
+                if (!proceed) { message.info("已拒绝，没有执行。"); return; }
+                if (requested === "generate") handleRun();
+                if (requested === "import") setImportOpen(true);
+                if (requested === "save") void saveCurrent(false, true);
+              }}
+              messages={chat.messages}
+              key={chat.conversation}
+              savedDraft={chat.draft}
+              pinned={paneWidth.canSideBySide && !focusMode ? !floatingChatOpen : undefined}
+              floating={freeChat}
+              overlay={detachedChat}
+              onPin={toggleChatDock}
+              onModelSettings={() => { setModelSettings(true); setSettingsOpen(true); }}
+              onLocate={chatReference==="order-evidence" && previousEvidence.current ? ()=>{
+                const previous=previousEvidence.current;
+                if(previous?.session.profile===profile)setReadingEvidence(previous);
+              } : chatReference.startsWith("module:") ? () => {
+                goCatalog(chatReference.slice(7));
+              } : !catalogChat && reference.startsWith("section:") ? () => {
+                setEditorTab("body");
+                dispatch({type:"section",id:reference.slice(8)});
+                scrollRef.current?.scrollTo({top:0});
+                if (dockedChatOverlay || (detachedChat && !freeChat)) closeChat();
+              } : !catalogChat && (reference === "auto" && autoBlock || blockRefs.some(b => b.value === reference || "metric:"+b.block.metric === reference)) ? () => {
+                const item = reference === "auto" ? autoBlock : blockRefs.find(b => b.value === reference || "metric:"+b.block.metric === reference);
+                if (!item) return;
+                setEditorTab("body");
+                selectBlock(item.sec.section.id, item.idx);
+                if (dockedChatOverlay || (detachedChat && !freeChat)) closeChat();
+                requestAnimationFrame(() => {
+                  const node = scrollRef.current?.querySelector<HTMLElement>(`[data-sort-id="${item.value}"]`);
+                  node?.scrollIntoView({ block: "nearest", behavior: reducedMotion() ? "instant" : "smooth" });
+                  node?.classList.add("locate-flash");
+                  window.setTimeout(() => node?.classList.remove("locate-flash"), 1600);
+                });
+              } : undefined}
+              onSeedUsed={() => setChatDraftSeed({ text: "", nonce: 0 })}
+              draftSeed={chatDraftSeed}
+              onSend={handleChatSend}
+              onRetryTrial={catalogChat ? undefined : (trialMessage) => {
+                const found = blockRefs.find(item => item.value === trialMessage.reference)
+                  ?? blockRefs.find(item => item.label === trialMessage.referenceLabel);
+                if (!found) {
+                  message.info("原选区已不存在，请在要引用的内容块上重新试跑。");
+                  return;
+                }
+                if (lockedDraft) { hideDraft(false); return; }
+                applyTemplateMode(true);
+                selectBlock(found.sec.section.id, found.idx);
+                onRightTabChange("inspector");
+                message.info("已定位原内容块，请在属性栏重新试跑后再引用。");
+              }}
+              reference={chatReference}
+              options={refOptions.options}
+              onReturn={leaveDesign}
+              hasProfile={!!profile && (catalogChat || !designFromHome.current)}
+              onReference={changeReference}
+              invalidReference={!resolveReference(chatReference)}
+              onReset={() => { if (!designing) changeReference("auto"); chat.reset(); }}
+              onStop={chat.cancel}
+              onCompact={() => void chat.compact()} compacting={chat.compacting} compactFeedback={chat.compactFeedback}
+              busy={chat.busy || chat.compacting}
+              steps={chat.steps}
+              receipts={catalogChat ? [] : structureReceipts}
+              trial={quotedTrial}
+              pending={catalogChat ? [] : pendingChanges}
+              undoableIds={catalogChat ? [] : undoableIds}
+              onAccept={acceptChange}
+              onReject={rejectChange}
+              onUndo={undoAccepted}
+              focusLabel={chatReference === "plan" ? (reviewing ? "继续设计 · " + (reviewing.plan.title || "待审方案") : "从零设计新报告")
+                : !profile ? "还未选择报告"
+                : !catalogChat && chatReference === "auto" && autoBlock?.title ? autoBlock.title
+                : resolveReference(chatReference)?.label ?? "请重新选择关注内容"}
+              onClose={closeChat}
+              rightTabs={detachedChat || catalogChat ? undefined : rightTabs}
+              onRightTabChange={showPane}
+            />
+          </ErrorBoundary>
+        )}
       </div>
 
       </div>

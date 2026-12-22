@@ -6,7 +6,7 @@ import ReportReviewDialog from "./ReportReviewDialog";
 import { memo, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Dropdown, Empty, Input, message, Spin, Tooltip } from "antd";
 import {
-  AppstoreOutlined, FileTextOutlined, FileAddOutlined, PlusOutlined,
+  FileTextOutlined, FileAddOutlined, PlusOutlined,
   SearchOutlined, SettingOutlined, MoreOutlined, LinkOutlined, CopyOutlined,
 } from "@ant-design/icons";
 import type { ProfileMeta } from "../types";
@@ -17,6 +17,7 @@ type Props = {
   memory: React.MutableRefObject<{ search: string; scroll: number }>;
   status: "loading" | "ready" | "error";
   current: string;
+  currentDraft: boolean;
   visible: boolean;
   unsaved: boolean;
   onRetry: () => void;
@@ -24,8 +25,6 @@ type Props = {
   onNew: () => void;
   onImport: () => void;
   onDesign: () => void;
-  onCatalog: () => void;
-  onCatalogIntent: () => void;
   onSettings: () => void;
 };
 
@@ -49,7 +48,7 @@ const ReportMenu = memo(function ReportMenu({ name, title }: { name: string; tit
 });
 
 export default function ReportsHome({
-  profiles, memory, status, current, visible, unsaved, onRetry, onOpen, onNew, onImport, onDesign, onSettings, onCatalog, onCatalogIntent,
+  profiles, memory, status, current, currentDraft, visible, unsaved, onRetry, onOpen, onNew, onImport, onDesign, onSettings,
 }: Props) {
   const [search, setSearch] = useState(memory.current.search);
   const [review, setReview] = useState(false);
@@ -64,9 +63,9 @@ export default function ReportsHome({
   // Avoid re-reading browser storage for every row during unrelated editor updates.
   const [reports, examples] = useMemo(() => [false, true].map(samples =>
     shelfRows(profiles, samples, current, search).map(p => ({
-      ...p, touched: recent(p.name, "save"), hasDraft: hasRecovery(p.name),
+      ...p, touched: recent(p.name, "save"), hasDraft: (p.name === current && currentDraft) || hasRecovery(p.name),
     }))
-  ), [profiles, current, search, unsaved, visible]);
+  ), [profiles, current, currentDraft, search, visible]);
   const create = <Dropdown trigger={["click"]} placement="bottomRight" menu={{items:[
     {key:"new",icon:<FileTextOutlined/>,label:"从表格、空白或副本创建",onClick:onNew},
     {key:"review",icon:<FileTextOutlined/>,label:"从已有报告创建",onClick:()=>setReview(true)},
@@ -139,10 +138,6 @@ export default function ReportsHome({
             onChange={event => updateSearch(event.target.value)} />
           <div className="report-start">{create}</div>
           <div className="library-tools">
-            <Tooltip title="模块库" arrow={false}>
-              <Button type="text" aria-label="模块库" icon={<AppstoreOutlined />}
-                onPointerEnter={onCatalogIntent} onFocus={onCatalogIntent} onClick={onCatalog} />
-            </Tooltip>
             <Tooltip title="系统配置" arrow={false}>
               <Button type="text" aria-label="系统配置" icon={<SettingOutlined />} onClick={onSettings} />
             </Tooltip>
@@ -150,7 +145,7 @@ export default function ReportsHome({
         </header>
         {current && unsaved && (
           <button type="button" className="report-resume" onClick={() => onOpen(current)}>
-            返回「{profiles.find(p => p.name === current)?.description || current}」继续处理未保存的改动或提案
+            返回「{profiles.find(p => p.name === current)?.description || current}」继续处理草稿或提案
           </button>
         )}
         {status === "loading" ? (
