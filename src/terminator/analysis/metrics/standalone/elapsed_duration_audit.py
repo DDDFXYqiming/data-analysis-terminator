@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 import json
 from math import isfinite
+from operator import itemgetter
 import re
 
 from terminator.analysis.metrics.standalone._record_scan import RecordCollector, SharedPage, scan_query
@@ -53,7 +54,21 @@ def _source_value(source, field):
     return current if field else None
 
 
-def _time(value, offset):
+_SECOND_CLOCK = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}[ T][0-9]{2}:[0-9]{2}:[0-9]{2}")
+
+
+def _time(value, offset, delta=None):
+    # The fixed-offset rule was validated at collector creation. Use the
+    # exact intersection of the legacy parser's second-resolution ISO forms.
+    # Offset, fractional, compact and alternate date inputs keep their path.
+    if delta is not None and isinstance(value, str):
+        value = value.strip()
+        if len(value) == 19 and _SECOND_CLOCK.fullmatch(value):
+            try:
+                parsed = datetime.fromisoformat(value)
+                return parsed - delta if delta else parsed
+            except (ValueError, OverflowError):
+                return None
     if isinstance(value, datetime):
         text = value.isoformat()
     elif (compact := compact_clock(value)) is not None:
@@ -304,22 +319,33 @@ class Module:
                 family_cubes[item.id] = by_axes[spec.axes]
         unique_cubes = tuple(dict.fromkeys(family_cubes.values()))
         family_axes = tuple(dict.fromkeys(axis for c in unique_cubes for axis in c.rules.axes))
+        variants = [(variant, itemgetter(*(family_axes.index(a) for a in variant.rules.axes)),
+                     len(variant.rules.axes) == 1) for variant in unique_cubes]
         remaining = [quality_cube.MAX_GROUPS]
 
         def parse(hit):
             row = hit.get("_source") or {}
             raw_start, raw_end = _source_value(row, r.start), _source_value(row, r.end)
-            return raw_start, raw_end, _time(raw_start, r.offset), _time(raw_end, r.offset)
+            start, end = _time(raw_start, r.offset, r.local_delta), _time(raw_end, r.offset, r.local_delta)
+            time_state = _time_reason(raw_start, raw_end, start, end)
+            elapsed = _elapsed_micros(start, end) if start is not None and end is not None else None
+            # Imported DuckDB datetimes are already UTC; only the optional
+            # modern audits use this basis, not the original base totals.
+            astart = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
+            aend = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
+            if astart is start and aend is end:
+                return start, time_state, elapsed, astart, aend, time_state, elapsed
+            audit_state = _time_reason(raw_start, raw_end, astart, aend)
+            audit_elapsed = _elapsed_micros(astart, aend) if astart is not None and aend is not None else None
+            return start, time_state, elapsed, astart, aend, audit_state, audit_elapsed
 
         def consume_one(row, parts, weight=1):
-            raw_start, raw_end, start, end = parts
-            time_state = _time_reason(raw_start, raw_end, start, end)
+            start, time_state, elapsed_base, audit_start, audit_end, audit_state, elapsed = parts
             quality[time_state] += weight
             status = _label(_source_value(row, r.status)) if r.status else None
             business_state = ("status_missing" if status is None else "status_ineligible") if r.status and status not in r.accepted else None
             reason = business_state or time_state
             valid = reason == "valid"
-            elapsed_base = _elapsed_micros(start, end) if start is not None and end is not None else None
             exceeded = valid and elapsed_base > r.limit_micros
             overall.add(valid, exceeded, weight)
             if not valid:
@@ -336,9 +362,7 @@ class Module:
                 # DuckDB datetime columns are already stored as UTC instants.
                 # Explicitly preserve that basis in the new evidence without
                 # changing earlier duration and calendar results.
-                review_start = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
-                review_end = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
-                review_state = _time_reason(raw_start, raw_end, review_start, review_end)
+                review_start, review_end, review_state = audit_start, audit_end, audit_state
                 review_month = month
                 if r.month is None and review_start is not start:
                     try:
@@ -350,13 +374,6 @@ class Module:
                 evidence = _label(_source_value(row, r.review.evidence)) if review_state == "reversed" else None
                 review.add((review_month, region, topic), review_state, marker, evidence, review_start, review_end)
             if cube is not None or distribution is not None or joint is not None:
-                # Imported DuckDB datetime columns are already normalized UTC.
-                audit_start = _time(raw_start, "UTC") if local_snapshot and isinstance(raw_start, datetime) else start
-                audit_end = _time(raw_end, "UTC") if local_snapshot and isinstance(raw_end, datetime) else end
-                audit_state = time_state if audit_start is start and audit_end is end else _time_reason(
-                    raw_start, raw_end, audit_start, audit_end)
-                elapsed = elapsed_base if audit_start is start and audit_end is end else (
-                    _elapsed_micros(audit_start, audit_end) if audit_start is not None and audit_end is not None else None)
                 if joint is not None:
                     def local(dt):
                         try:
@@ -382,12 +399,14 @@ class Module:
                     completed = business_state is None if r.status else None
                     if family:
                         flags, score = cube.measurement(lambda f: _source_value(row, f), _label)
-                        cube.total.add(flags, score, completed, audit_state, elapsed, r.limit_micros, weight)
-                        labels = {axis: calendar[axis] if axis in quality_cube.CALENDAR else
-                                  _label(_source_value(row, axis)) for axis in family_axes}
-                        for variant in unique_cubes:
-                            variant.add_shared(tuple(labels[axis] for axis in variant.rules.axes),
-                                               flags, score, completed, audit_state, elapsed, weight, remaining)
+                        effects, micros = quality_cube.tally_inputs(flags, completed, audit_state, elapsed,
+                                                                   r.limit_micros, weight)
+                        cube.total.add_prepared(effects, micros, score, weight)
+                        labels = tuple(calendar[axis] if axis in quality_cube.CALENDAR else
+                                       _label(_source_value(row, axis)) for axis in family_axes)
+                        for variant, select, single in variants:
+                            key = select(labels)
+                            variant.add_shared((key,) if single else key, effects, micros, score, weight, remaining)
                     else:
                         cube.add(lambda field: _source_value(row, field), _label, calendar,
                                  completed, audit_state, elapsed)
@@ -478,6 +497,6 @@ class Module:
 
         if family:
             return consume_family, finish
-        shared = SharedPage((self.module, r.start, r.end, r.offset),
+        shared = SharedPage((self.module, r.start, r.end, r.offset, "local" if local_snapshot else "external"),
                             lambda page: list(map(parse, page)), consume)
         return RecordCollector(consume, finish, shared_page=shared)

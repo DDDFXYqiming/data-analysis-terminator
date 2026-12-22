@@ -148,7 +148,8 @@ class ExactRows:
     def add_page(self, rows):
         self.db.executemany("INSERT INTO scan VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
 
-    def finish(self, minimum: int, attribution=False, joint=None, *, diagnostics=False) -> list[ExactGroup]:
+    def finish(self, minimum: int, attribution=False, joint=None, *, diagnostics=False,
+               release=True) -> list[ExactGroup]:
         out = []
         try:
             cursor = self.db.execute("SELECT * FROM scan ORDER BY province_key, month, grid, content, seq")
@@ -187,7 +188,8 @@ class ExactRows:
                                           second[10], bool(second[11]), grid, month, promoted, themes, periods,
                                           month_counts, literal_signals(sample, *joint) if joint is not None else (None,None)))
         finally:
-            self.close()
+            if release:
+                self.close()
         return out if attribution or diagnostics else sorted(out, key=lambda item: item.promoted_at)
 
     def close(self):
