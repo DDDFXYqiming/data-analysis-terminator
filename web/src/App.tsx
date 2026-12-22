@@ -158,7 +158,7 @@ function App() {
     metricDefs, groupFields, poolFields, fields, applyProfileMetrics, applyProfileFields, switchProfile,
     mockPreview, setMockPreview, previewMode, previewError, previewStale, refreshFeedback, lastRealSuccessAt, hasRealPreview,
     invalidateRealPreview } = source;
-  const shelf = useRef({ search: "", scroll: 0 });
+  const shelf = useRef({ search: "" });
   const [immersive, setImmersive] = useState(false);
   const [preferFloatingChat, setPreferFloatingChat] = useState(() => {
     try { return localStorage.getItem("terminator.chat-floating") === "true"; } catch { return false; }
