@@ -29,7 +29,7 @@ type Output = { key?: string; filename: string; chapter?: string | null };
 type Font = { asiatype?: string; latin?: string; size?: number; line_spacing?: number; line_spacing_pt?: number; first_line_chars?: number; align?: string; bold?: boolean; space_before_pt?: number; space_after_pt?: number };
 type Docx = {
   preset?: string;
-  page?: { size?: string; margin_cm?: number[] };
+  page?: { size?: string; orientation?: "portrait" | "landscape"; margin_cm?: number[] };
   fonts?: { heading?: Font; body?: Font; levels?: Font[] };
   table?: {
     style?: string;
@@ -239,6 +239,13 @@ function WordOptions({ value: d, change }: { value: Docx; change: (patch: Docx) 
             options={[{ value: "A4" }, { value: "A3" }]}
             onChange={(size) => change({ page: { ...d.page, size } })}
           />
+        </label>
+        <label>
+          纸张方向
+          <Select aria-label="纸张方向" value={d.page?.orientation ?? "inherit"}
+            options={[{value:"inherit",label:"沿用模板或纵向"},{value:"portrait",label:"纵向"},{value:"landscape",label:"横向"}]}
+            onChange={(value: "inherit" | "portrait" | "landscape") => change({
+              page: {...d.page,orientation:value === "inherit" ? undefined : value}})}/>
         </label>
         <label>
           模板文件

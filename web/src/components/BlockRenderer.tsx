@@ -1,6 +1,6 @@
 import { DownOutlined } from "@ant-design/icons";
 import { EvidenceParagraphBlock } from "./EvidenceParagraphFields";
-import { chartAxes, chartMarks, markBinding } from "../chartMarks";
+import { chartAxes, chartMarks, facetBinding, placedFacetPoints, markBinding } from "../chartMarks";
 import { rankingTable, sampleTable } from "../businessRules";
 import { createContext, useContext } from "react";
 import { OrderEvidence, OrderEvidenceLink, type OrderAnchor } from "./ReadingOrderEvidence";
@@ -623,24 +623,28 @@ function HeatBlock({ block, theme }: { block: Block; theme?: Theme }) {
       formatter: ({value}: {value:number[]}) => shareNum(value[2]) + (matrix.unit === "%" ? "%" : "") },
       itemStyle: { borderColor: "#fff", borderWidth: 1 } }],
   };
+  const layout = isRow(data._wordMatrixLayout) ? data._wordMatrixLayout : null;
   return <>{title}<div className="muted share-chart-note">{matrix.note}</div>
+    {layout && <p className="muted" role="status">按保存配置的 Word 图数：{String(layout.count)} 幅{layout.note ? " · "+String(layout.note):""}</p>}
     <div className="chart-frame dense-chart"><DataChart option={option} block={block} /></div></>;
 }
 
-function FacetLines({ block, labels, groups, values, colors, unit }: {
-  block: Block; labels: string[]; groups: string[]; values: (number|null)[][]; colors: string[]; unit: string;
+function FacetLines({ block, labels, groups, values, colors, unit, seriesField }: {
+  block: Block; labels: string[]; groups: string[]; values: (number|null)[][]; colors: string[]; unit: string; seriesField:string;
 }) {
   const cfg = block.config, opts = isRow(cfg.chart_options) ? cfg.chart_options : {};
   const shared = opts.facet_scale !== "independent";
   const finite = values.flat().filter((v): v is number => v !== null);
   const min = finite.length ? Math.min(...finite) : 0, max = finite.length ? Math.max(...finite) : 1;
   const pad = (max-min) * .16 || Math.max(Math.abs(min)*.12, 1);
+  const placed=placedFacetPoints(block,facetBinding(block,seriesField),{labels,groups,values,problem:""});
   return <>
     {cfg.title && <div className="block-subtitle">{String(cfg.title)}</div>}
     <div className="muted share-chart-note">{shared ? "共享量轴" : "各分面独立量轴"}{unit && ` · ${unit}`}；缺期断开</div>
     <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit,minmax(min(100%,230px),1fr))",gap:12}}>
       {groups.map((group,i) => {
-        const points = facetMarks(values[i], String(opts.facet_marks ?? ""));
+        const explicit=placed.filter(p=>p.series===group);
+        const points = facetMarks(values[i], String(opts.facet_marks ?? "")).filter(p=>!explicit.some(m=>m.i===p.i));
         const option = {
           grid: {left: 30,right: 24,top: 32,bottom: 40,containLabel:true},
           tooltip: {trigger:"axis", valueFormatter:(v:number|null)=>v==null?"缺报":shareNum(v)+unit},
@@ -649,14 +653,22 @@ function FacetLines({ block, labels, groups, values, colors, unit }: {
           yAxis: { type:"value", scale:true, ...(shared ? {min:min-pad,max:max+pad}:{}),
             axisLabel:{fontSize:9,formatter:(v:number)=>shareNum(v)+unit} },
           series: [{name:group,type:"line",data:values[i],connectNulls:false,itemStyle:{color:colors[i % colors.length]},
-            markPoint:{symbol:"circle",symbolSize:5,data:points.map(({i,value,change})=>({
+            markPoint:{symbol:"circle",symbolSize:5,data:[...points.map(({i,value,change})=>({
               coord:[labels[i],value],value,label:{show:true,position:"top",formatter:shareNum(value)+unit+change},
-            }))}}],
+            })),...explicit.map(({i,value,change,number})=>({
+              coord:[labels[i],value],value,symbol:"diamond",symbolSize:9,itemStyle:{color:"#a21d45"},
+              label:{show:true,position:i===0 ? "topRight" : i===labels.length-1 ? "topLeft":"top",
+                formatter:number+" · "+shareNum(value)+unit+(change==null?"":" · "+shareNum(change)+"%")},
+            }))]}}],
         };
         return <section aria-label={`分面 ${group}`} key={group}>
           <strong>{group}</strong><div className="chart-frame" style={{height:190}}>
             <DataChart option={option} block={block}/>
           </div>
+          {explicit.map(p=><div className="muted share-chart-note" key={p.number}>
+            标记 {p.number} · {p.series} / {p.label}：{shareNum(p.value)}{unit}
+            {p.hasChange && ("；变化率 "+(p.change==null?"—":shareNum(p.change)+"%"))}{p.note && "；"+p.note}
+          </div>)}
         </section>;
       })}
     </div>
@@ -932,7 +944,7 @@ function ChartBlock({
   }
   if (split && chartType === "line" && cfg.chart_options?.line_layout === "facet")
     return <FacetLines block={block} labels={split.labels} groups={split.groups} values={split.values}
-      colors={series} unit={String(cfg.chart_options?.unit || cfg.unit || (valueKey === "share_pct" ? "%" : ""))}/>;
+      colors={series} seriesField={String(splitField)} unit={String(cfg.chart_options?.unit || cfg.unit || (valueKey === "share_pct" ? "%" : ""))}/>;
   const numerator = split ? undefined : cfg.chart_options?.numerator;
   const seriesTotals: Map<string, number>[] = valueKeys.map(() => new Map<string, number>());
   const labelOrder: string[] = [];

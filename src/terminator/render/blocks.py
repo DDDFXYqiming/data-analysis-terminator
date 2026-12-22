@@ -64,6 +64,7 @@ class Figure(Block):
     width_cm: float = 15.5
     image_bytes: bytes | None = None
     description: str = ""
+    caption_block: Paragraph | None = None
 
 
 @dataclass(frozen=True)

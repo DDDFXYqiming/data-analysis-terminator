@@ -1153,6 +1153,23 @@ def _render_block_lines(
                             display=config.get("_number_display"), numbering=numbering,
                             authored=kind != "scope" or bool(block.get("text")))
 
+    figure_group = kind == "chart" and bool(local.get("figure_group")) and config.get("_charts_enabled", True)
+    figure_emitted = False
+    figure_lead = prose(str(block["lead"]), "lead") if figure_group and block.get("lead") else ""
+    figure_note = (f"注：{prose(str(block['note']), 'note')}"
+                   if figure_group and block.get("note") and not local.get("note") else "")
+
+    def place_figure(*, caption_above=False, first=True, last=True, physical=None, range_text=""):
+        nonlocal figure_emitted
+        if not (figure_group or physical or range_text):
+            placement("figure", "caption", caption_above=caption_above)
+            return
+        figure_emitted = True
+        word.add(lines, "figure", local.get("caption") if first else None, caption_above=caption_above,
+                 figure_group=figure_group, figure_lead=figure_lead if first else "",
+                 figure_note=figure_note if last else "", figure_range=range_text,
+                 figure_width=physical[0] if physical else None, figure_continued=not first)
+
     if kind == "evidence_paragraphs":
         from terminator.render.evidence_paragraphs import render
 
@@ -1177,7 +1194,7 @@ def _render_block_lines(
             if image:
                 lines.extend([image, ""])
         return
-    if block.get("lead") and kind != "enum":
+    if block.get("lead") and kind != "enum" and not figure_group:
         source = str(block["lead"])
         lines.extend([prose(source, "lead") if kind in ("table", "chart") else
                       _scope_text(source, report_data, data, profile_config), ""])
@@ -1372,7 +1389,7 @@ def _render_block_lines(
     elif kind == "chart" and block.get("chart_type") == "heat":
         from urllib.parse import quote
 
-        from terminator.render.matrix_chart import view, word_panels
+        from terminator.render.matrix_chart import WORD_MODES, view, word_block_plan, word_panels
 
         matrix = view(data, block)
         target = config.get("_output_target", "markdown")
@@ -1383,16 +1400,35 @@ def _render_block_lines(
             width = float(config.get("_chart_paper_width") or 16)
             if not local_word:
                 width *= 0.5
-            panels = word_panels(matrix, width) if target == "docx" else [(0, len(matrix.rows), 0, len(matrix.cols))]
+            options = block.get("chart_options") or {}
+            paper = config.get("_chart_paper")
+            mode = options.get("word_matrix_mode")
+            plan = None
+            if (target == "docx" and local_word and paper and isinstance(mode, str) and mode in WORD_MODES):
+                plan = word_block_plan(matrix, block, paper, lead=figure_lead, note=figure_note)
+            panels = (plan.panels if plan is not None else word_panels(matrix, width)) if target == "docx" else [
+                (0, len(matrix.rows), 0, len(matrix.cols))]
             fields = ("title", "rows", "row_key", "col_key", "value", "unit", "chart_options", "color")
             encoded = {key: block[key] for key in fields if key in block}
             for index, panel in enumerate(panels, 1):
-                spec = quote(json.dumps({"config": encoded, "panel": panel, "part": index, "count": len(panels)},
+                physical = plan.image(panel) if plan else None
+                spec = quote(json.dumps({"config": encoded, "panel": panel, "part": index, "count": len(panels),
+                                         **({"physical": physical} if physical else {})},
                                         ensure_ascii=False), safe="")
-                if index == 1:
-                    placement("figure", "caption", caption_above=numbered)
+                if plan and word is not None:
+                    rs, re, cs, ce = panel
+                    shown = (f"{'首幅' if index == 1 else '续图'} {index}/{len(panels)}"
+                             f" · 行 {rs+1}–{re} · 列 {cs+1}–{ce}") if len(panels) > 1 else ""
+                    place_figure(caption_above=numbered and index == 1, first=index == 1,
+                                 last=index == len(panels), physical=physical, range_text=shown)
+                elif index == 1:
+                    place_figure(caption_above=numbered, last=len(panels) == 1)
+                elif figure_group and index == len(panels):
+                    place_figure(first=False, last=True)
                 captioned = "|captioned=1" if numbered else ""
                 lines.extend([f"[图表] {metric}|items|key|count|matrix_heat|矩阵图||matrix_chart={spec}{captioned}", ""])
+            if plan and plan.note:
+                lines.extend([plan.note, ""])
         elif not numbered and block.get("title"):
             lines.extend(render_block_title(block, data, numbered=False))
         lines.extend([matrix.note, ""])
@@ -1450,9 +1486,17 @@ def _render_block_lines(
             for key in ("series_field", "sort_series"):
                 if key in options:
                     options[key] = quote(str(options[key]), safe="")
-        from terminator.render.chart_marks import decoration, encode
+        from terminator.render.chart_marks import decoration, encode, facet_decoration
 
         options.pop("point_decoration", None)
+        options.pop("facet_decoration", None)
+        facet_notes = []
+        if chart_type == "line" and split and not line_problem and not problem and options.get("line_layout") == "facet":
+            facet_notes = facet_decoration(block, data.get(rows_key) or [], str(rows_key), parts[2], parts[3],
+                                           split, labels, series)
+            if facet_notes:
+                # Stable selected keys and already-resolved numbers, never a post-render row index.
+                options["facet_decoration"] = encode(facet_notes)
         decor, marks = decoration(block, options, data, str(rows_key), parts[2], parts[3], str(chart_type),
                                   int(parts[6]) if parts[6].isdigit() else 0)
         if decor:
@@ -1468,19 +1512,34 @@ def _render_block_lines(
             # A named, visible caption anchors the published series when numbering is off.
             lines.extend(render_block_title(block, data, numbered=False))
         if not line_problem and (not split or (not problem and config.get("_output_target", "markdown") != "markdown")):
-            placement("figure", "caption", caption_above=numbered_title)
+            place_figure(caption_above=numbered_title)
             lines.extend(["[图表] %s" % "|".join(parts), ""])
             if split and any(None in values for values in series.values()):
                 lines.extend(["缺失留空，不计为零；同一类别、同一系列的重复值相加。", ""])
+        for mark in facet_notes:
+            from terminator.render.chart_docx import _line_value_label
+
+            group, label, note = (_plain_mark(" ".join(str(mark[key]).split()), markdown=True)
+                                  for key in ("series", "label", "note"))
+            amount = _line_value_label(mark["value"], str(options.get("unit") or ""))
+            change = _line_value_label(mark["change"], "%") if mark["change"] is not None else "—"
+            change_note = f"；变化率 {change}" if isinstance(block.get("chart_annotation"), dict) and block["chart_annotation"].get("change_field") else ""
+            lines.extend([f"标记 {mark['number']} · {group} / {label}：{amount}{change_note}"
+                          + (f"；{note}" if note else ""), ""])
         for label, number, note in marks:
             shown_label = _plain_mark(" ".join(label.split()), markdown=True)
             shown_note = _plain_mark(note or "人工标记", markdown=True)
             lines.extend([f"标记 {number} · {shown_label}：{shown_note}", ""])
+    if figure_lead and not figure_emitted:
+        lines[block_start:block_start] = [figure_lead, ""]
     notes: list[str] = []
     context_parts = table_context_parts(block, data) if kind == "table" else []
     if context_parts:
         notes.append(" · ".join(context_parts))
-    if block.get("note"):
+    if figure_note:
+        if not figure_emitted:
+            notes.append(figure_note)
+    elif block.get("note"):
         source = str(block["note"])
         note_text = (prose(source, "note") if kind in ("table", "chart") else
                      _apply_refs(_scope_text(source, report_data, data, profile_config), numbering))

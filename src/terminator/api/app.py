@@ -2989,11 +2989,11 @@ def create_app() -> FastAPI:
                         display=render.get("number_display"), fetched=preview_fetched,
                         preview_titles=titles, numbering_enabled=numbering_enabled)}
 
-        def build_block_entry(block: dict[str, Any], titles: dict) -> dict[str, Any]:
+        def build_block_entry(block: dict[str, Any], titles: dict, *, nested: bool = False) -> dict[str, Any]:
             btype = str(block.get("type", "table"))
             metric_id = str(block.get("metric") or "")
             if btype == "row":
-                children = [build_block_entry(child, titles) for child in block.get("blocks") or [] if isinstance(child, dict)]
+                children = [build_block_entry(child, titles, nested=True) for child in block.get("blocks") or [] if isinstance(child, dict)]
                 entry = {
                     "type": btype,
                     "metric": "",
@@ -3054,6 +3054,27 @@ def create_app() -> FastAPI:
                 entry["data"] = {**(entry["data"] or {}), "_prosePreview": prose}
                 if structure_only and not preview_reused and not strict:
                     is_sample |= any(block_metric(mid) is not None for mid in prose_metric_ids(block))
+            if not nested and btype == "chart" and block.get("chart_type") == "heat" and isinstance(data, dict):
+                from terminator.render.docx_style import DocxConfig, chart_paper
+                from terminator.render.matrix_chart import WORD_MODES, view, word_block_plan
+                from terminator.render.word_pagination import policies
+
+                options = block.get("chart_options") or {}
+                mode = options.get("word_matrix_mode") if isinstance(options, dict) else None
+                if isinstance(mode, str) and mode in WORD_MODES:
+                    saved = DocxConfig.from_profile(cfg)
+                    layout = policies(block)
+                    grouped = layout.get("figure_group")
+                    lead = prose.get("lead", {}).get("text", "") if grouped else ""
+                    note = prose.get("note", {}).get("text", "") if grouped and not layout.get("note") else ""
+                    plan = word_block_plan(view(data, block), block, chart_paper(saved), lead=lead,
+                                           note="注：" + note if note else "")
+                    hint = plan.note if saved.charts else "当前没有启用 Word 图表。"
+                    if saved.template and not saved.orientation:
+                        hint += " 模板可能改变纸张方向；以下载的 Word 为准。"
+                    entry["data"] = {**(entry["data"] or {}),
+                                     "_wordMatrixLayout": {"count": len(plan.panels) if saved.charts else 0,
+                                                           "note": hint.strip()}}
             if btype == "table" and is_local and not is_mock and (not structure_only or preview_reused) and isinstance(data, dict):
                 option = details.describe(target, cfg, block, data, source_revision)
                 if option:

@@ -1,6 +1,7 @@
 import { EvidenceParagraphFields, type EvidenceReviewContext } from "./EvidenceParagraphFields";
 import { tableNoteIsRepeated } from "../tableNotes";
-import { annotationLabels, chartAxes, chartMarks, markBinding, MARK_LIMIT } from "../chartMarks";
+import { annotationLabels, chartAxes, chartMarks, markBinding, MARK_LIMIT,
+  facetBinding, facetPointChoices, facetPointKey, facetPoints } from "../chartMarks";
 import { isSampleTable } from "../businessRules";
 import ArchiveOrderBindingEditor, { type OpenBindingEvidence } from "./ArchiveOrderBindingEditor";
 import { findingItems } from "../findings";
@@ -20,7 +21,7 @@ import {
 import { Button, Input, InputNumber, Modal, Segmented, Select, Switch } from "antd";
 import { HintIcon } from "./HintIcon";
 import { chartAvailability, chartShapeOf, chartShapePatch, chartShapes } from "../chartCapabilities";
-import { lineSeriesField, seriesNames } from "../longSeries";
+import { lineSeriesField, longSeries, seriesNames } from "../longSeries";
 import { kpiRowsKey, periodName } from "../kpiCard";
 import { isRow, chartNumber } from "../chartData";
 import { chartCell, chartFields, chartRowOptions, chartRows, chartRowsKey } from "../chartData";
@@ -689,6 +690,18 @@ export default function Inspector({
                     value={Number(cfg.chart_options?.matrix_top_n) || null} placeholder="不限"
                     onChange={matrix_top_n=>setChartOptions({matrix_top_n:matrix_top_n ?? undefined})}/>
                 </Field>
+                <Field label="Word 矩阵版式" hint="仅影响 Word；单幅或手动过密时按可读字号拆分，保留完整范围。">
+                  <Select aria-label="Word 矩阵版式" size="small" value={cfg.chart_options?.word_matrix_mode ?? "legacy"}
+                    options={[{value:"legacy",label:"沿用原版式"},{value:"fit",label:"优先单幅"},{value:"auto",label:"按纸面自动拆分"},{value:"manual",label:"指定分面上限"}]}
+                    onChange={value=>setChartOptions({word_matrix_mode:value==="legacy" ? undefined : value})}/>
+                </Field>
+                {cfg.chart_options?.word_matrix_mode==="manual" &&
+                  ([[ "word_matrix_rows", "每幅最多行", 16, 60],["word_matrix_cols","每幅最多列",8,24]] as const)
+                    .map(([key,label,initial,max])=><Field key={key} label={label}>
+                      <InputNumber size="small" aria-label={label} min={1} max={max} precision={0}
+                        value={Number(cfg.chart_options?.[key]) || initial}
+                        onChange={value=>setChartOptions({[key]:value ?? undefined})}/>
+                    </Field>)}
                 <Field label="矩阵数值单位">
                   <Input aria-label="矩阵数值单位" size="small" maxLength={12}
                     value={String(cfg.chart_options?.unit ?? cfg.unit ?? "")} onChange={e=>setChartOptions({unit:e.target.value})}/>
@@ -963,6 +976,35 @@ export default function Inspector({
                             {value:"latest",label:"末点"},{value:"latest_change",label:"末点及环比"}]}
                           onChange={facet_marks=>setChartOptions({facet_marks})}/>
                       </Field>
+                      {(() => {
+                        const key=facetBinding(block, String(splitField || ""));
+                        if (!key) return null;
+                        const {points,changeField}=facetPoints(cfg.chart_annotation,key,true);
+                        const plotted=longSeries(rows,key[2],key[4],key[3],true,Number(cfg.limit)||0);
+                        const available=block.sample ? [] : facetPointChoices(plotted);
+                        const choices=new Map([...available,...points].map(row=>[facetPointKey(row),row]));
+                        const save=(p:typeof points, change=changeField)=>onUpdate({
+                          chart_annotation:p.length || change ? {binding:key,points:p,change_field:change || undefined} : null});
+                        const present=new Set(available.map(facetPointKey));
+                        return <>
+                          <Field label="按分面与期间标记" hint="最多三点；缺值不标，期间相同不会串到其他分面。">
+                            <Select mode="multiple" size="small" aria-label="按分面与期间标记" maxCount={MARK_LIMIT}
+                              value={points.map(facetPointKey)} style={{width:"100%"}}
+                              options={[...choices].map(([value,p])=>({value,label:p.series+" / "+p.label+(present.has(value)?"":"（本期未显示）")}))}
+                              onChange={(ids:string[])=>save(ids.flatMap(id=>choices.has(id)?[choices.get(id)!]:[]))}/>
+                          </Field>
+                          <Field label="标记变化率列" hint="使用现有百分数列（25 表示 25%）；前期缺失/零或来源不唯一时留空。">
+                            <Select aria-label="标记变化率列" size="small" allowClear value={changeField || undefined}
+                              options={numericOptions.filter(f=>![key[2],key[3],key[4]].includes(f.key))
+                                .map(f=>({value:f.key,label:fieldNames.get(f.key)||f.key}))}
+                              onChange={value=>save(points,value ?? "")}/>
+                          </Field>
+                          {points.map((point,i)=><Field key={facetPointKey(point)} label={"分面标记说明 · "+point.series+" / "+point.label}>
+                            <Input size="small" maxLength={48} value={point.note} aria-label={"分面标记说明 "+point.series+" "+point.label}
+                              onChange={event=>save(points.map((p,index)=>index===i ? {...p,note:event.target.value}:p))}/>
+                          </Field>)}
+                        </>;
+                      })()}
                       <Field label="分面数值单位">
                         <Input aria-label="分面数值单位" size="small" maxLength={12}
                           value={String(cfg.chart_options?.unit ?? cfg.unit ?? "")} onChange={e=>setChartOptions({unit:e.target.value})}/>

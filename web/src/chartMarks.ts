@@ -55,3 +55,60 @@ export function annotationLabels(block: Block, binding: MarkBinding): string[] {
   return (ordered && limit > 0 ? pairs.slice(0, limit) : pairs)
     .filter(([, value]) => Number.isFinite(value)).map(([label]) => label);
 }
+
+type FacetBinding = [string, string, string, string, string];
+type FacetPoint = PointNote & {series: string};
+type FacetSeries = {labels:string[]; groups:string[]; values:(number|null)[][]; problem:string};
+
+export function facetBinding(block: Block, series: string): FacetBinding | null {
+  const cfg = block.config, opts = isRow(cfg.chart_options) ? cfg.chart_options : {};
+  const fields = Array.isArray(cfg.value) ? cfg.value : [cfg.value ?? "count"];
+  if (cfg.chart_type !== "line" || opts.line_layout !== "facet" || !series || fields.length !== 1) return null;
+  const label = String(cfg.label ?? "key"), value = String(fields[0]);
+  return series === label || series === value ? null : [block.metric, chartRowsKey(block.data, cfg.rows), label, value, series];
+}
+
+export const facetPointKey = ({series,label}: Pick<FacetPoint,"series"|"label">) => JSON.stringify([series,label]);
+const facetKey = (v: unknown) => typeof v === "string" || typeof v === "number" && Number.isFinite(v) ? String(v).trim() : "";
+
+export function facetPoints(value: unknown, binding: FacetBinding | null, editing = false) {
+  const saved = isRow(value) ? value.binding : null;
+  if (!binding || !isRow(value) || !Array.isArray(saved) || saved.length !== binding.length ||
+      !binding.every((key,i)=>key===saved[i]) || !Array.isArray(value.points)) return {points:[] as FacetPoint[], changeField:""};
+  const points = new Map<string, FacetPoint>();
+  for (const row of value.points) {
+    if (!isRow(row) || typeof row.label !== "string" || typeof row.series !== "string" ||
+        !row.label.trim() || !row.series.trim() || row.label.length > 180 || row.series.length > 180) continue;
+    const point = {label:row.label,series:row.series,note:axesText(row.note,48,editing)};
+    if (!points.has(facetPointKey(point))) points.set(facetPointKey(point),point);
+    if (points.size === MARK_LIMIT) break;
+  }
+  return {points:[...points.values()], changeField:typeof value.change_field==="string" ? value.change_field : ""};
+}
+
+export function facetPointChoices(plot: FacetSeries | null) {
+  if (!plot || plot.problem) return [];
+  return plot.groups.flatMap((series,i)=>plot.labels.flatMap((label,j)=>
+    Number.isFinite(plot.values[i]?.[j]) && label.length <=180 && series.length <=180 ? [{series,label,note:""}] : []));
+}
+
+export function placedFacetPoints(block: Block, binding: FacetBinding | null, plot: FacetSeries) {
+  if (block.sample || !binding || plot.problem) return [];
+  const {points,changeField}=facetPoints(block.config.chart_annotation,binding);
+  const rows = changeField ? chartRows(block.data,binding[1]) : [];
+  const source = new Map(points.map(point=>[facetPointKey(point),[] as unknown[]]));
+  for (const r of rows) {
+    const key=facetPointKey({series:facetKey(chartCell(r,binding[4])),label:facetKey(chartCell(r,binding[2]))});
+    const vals=source.get(key);
+    if (vals && vals.length < 2) vals.push(chartCell(r,changeField));
+  }
+  return points.flatMap((p,num)=>{
+    const i=plot.labels.indexOf(p.label), g=plot.groups.indexOf(p.series);
+    const value=plot.values[g]?.[i];
+    if (i<0 || value==null || !Number.isFinite(value)) return [];
+    const previous=plot.values[g]?.[i-1], supplied=source.get(facetPointKey(p));
+    const change=changeField && previous!=null && Number.isFinite(previous) && previous>0 && supplied?.length===1
+      ? chartNumber(supplied[0]) : null;
+    return [{...p,i,value,number:num+1,change,hasChange:!!changeField}];
+  });
+}

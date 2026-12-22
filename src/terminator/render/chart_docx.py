@@ -164,7 +164,7 @@ def _line_value_label(value: float, unit: str) -> str:
     return format(rounded, ",f").rstrip("0").rstrip(".") + unit
 
 
-def _facet_line(labels, series, out_dir, name, caption, scale, marks, primary, unit, width_cm=None):
+def _facet_line(labels, series, out_dir, name, caption, scale, marks, primary, unit, width_cm=None, selected=()):
     import math
 
     plt = _pyplot()
@@ -194,8 +194,21 @@ def _facet_line(labels, series, out_dir, name, caption, scale, marks, primary, u
             marked.update((min(known, key=values.__getitem__), max(known, key=values.__getitem__)))
         if marks in ("latest", "latest_change") and known and known[-1] == len(values) - 1:
             marked.add(known[-1])
-        for k in sorted(marked):
+        exact = {labels.index(m["label"]): m for m in selected
+                 if m["series"] == group and m["label"] in labels and isfinite(values[labels.index(m["label"])])}
+        for k in sorted(marked | exact.keys()):
             label = _line_value_label(values[k], unit)
+            if k in exact:
+                mark = exact[k]
+                _chart_mark(ax, k, values[k], mark["number"])
+                change = mark.get("change")
+                if type(change) in (int, float) and isfinite(change):
+                    label += " · " + _line_value_label(change, "%")
+                direction = 1 if k == 0 else -1 if k >= len(labels) - 1 else 0
+                ax.annotate(label, (k, values[k]), textcoords="offset points", xytext=(5*direction, 8),
+                            ha={1: "left", -1: "right", 0: "center"}[direction],
+                            fontsize=8, annotation_clip=False)
+                continue
             if marks == "latest_change":
                 prior = values[k-1] if k else float("nan")
                 if isfinite(prior) and prior > 0:
@@ -903,10 +916,13 @@ def heat(
     *,
     bounds: tuple[float, float] | None = None,
     unit: str = "",
+    physical=None,
 ) -> str:
     plt = _pyplot()
     width = max(5.6, min(0.42 * len(cols) + 2.6, 12.0))
     height = max(3.0, min(0.34 * len(rows) + 1.4, 9.0))
+    if physical:
+        width, height = physical[0] / 2.54, physical[1] / 2.54
     fig, ax = plt.subplots(figsize=(width, height), dpi=300)
     data = [list(row) for row in matrix]
     if bounds is None:
@@ -918,9 +934,18 @@ def heat(
         image = ax.imshow(np.ma.masked_invalid(np.asarray(data, dtype=float)), aspect="auto", cmap=cmap,
                           vmin=bounds[0], vmax=bounds[1])
     ax.set_xticks(list(range(len(cols))))
-    ax.set_xticklabels([_short_label(col) for col in cols], rotation=30, ha="right", fontsize=6.5 if len(cols) > 10 else 7)
+    if physical:
+        from terminator.render.matrix_chart import wrapped
+
+        col_labels = ["\n".join(wrapped(col, physical[3])[0]) for col in cols]
+        row_labels = ["\n".join(wrapped(row, physical[2])[0]) for row in rows]
+    else:
+        col_labels = [_short_label(col) for col in cols]
+        row_labels = [_short_label(row) for row in rows]
+    ax.set_xticklabels(col_labels, rotation=0 if physical else 30, ha="center" if physical else "right",
+                       fontsize=8 if physical else 6.5 if len(cols) > 10 else 7)
     ax.set_yticks(list(range(len(rows))))
-    ax.set_yticklabels([_short_label(row) for row in rows], fontsize=6.5 if len(rows) > 12 else 7)
+    ax.set_yticklabels(row_labels, fontsize=8 if physical else 6.5 if len(rows) > 12 else 7)
     if xlabel:
         ax.set_xlabel("" if not title and xlabel == "数量" else xlabel, fontsize=9)
     if ylabel:
@@ -932,15 +957,15 @@ def heat(
         for c, value in enumerate(row):
             if (bounds is not None and value is not None) or (bounds is None and value):
                 text = _line_value_label(value, "%" if unit == "%" else "") if bounds else "%d" % value
-                ax.text(c, r, text, ha="center", va="center", fontsize=6,
+                ax.text(c, r, text, ha="center", va="center", fontsize=8 if physical else 6,
                         color="white" if value > color_cutoff else "#1f2937")
     bar_handle = fig.colorbar(image, ax=ax, fraction=0.025, pad=0.02)
     if unit:
-        bar_handle.set_label(unit, fontsize=7)
-    bar_handle.ax.tick_params(labelsize=7)
+        bar_handle.set_label(unit, fontsize=8 if physical else 7)
+    bar_handle.ax.tick_params(labelsize=8 if physical else 7)
     path = _out(out_dir, name)
     fig.tight_layout()
-    fig.savefig(path, bbox_inches="tight")
+    fig.savefig(path, bbox_inches=None if physical else "tight")
     plt.close(fig)
     return str(path)
 
@@ -1082,12 +1107,13 @@ def render_metric_chart(
                 return "", title
             caption = str(cfg.get("title") or title)
             panel = f"分片 {document['part']}/{document['count']}" if document["count"] > 1 else ""
+            physical = document.get("physical")
         except (ValueError, TypeError, KeyError, AttributeError):
             return "", title
         name = f"matrix_{len(list(out_dir.glob('*.png')))}"
         path = safe(heat, matrix.rows[rs:re], matrix.cols[cs:ce], [r[cs:ce] for r in matrix.values[rs:re]],
-                    panel or ("" if _flag("captioned") else caption), out_dir, name,
-                    matrix.col_label, matrix.row_label, bounds=matrix.bounds, unit=matrix.unit)
+                    "" if physical else panel or ("" if _flag("captioned") else caption), out_dir, name,
+                    matrix.col_label, matrix.row_label, bounds=matrix.bounds, unit=matrix.unit, physical=physical)
         return path, caption
     if chart_type == "bullet_chart":
         import json
@@ -1249,9 +1275,12 @@ def render_metric_chart(
         unit = options.get("unit", "")
         caption = options.get("ylabel") or unit or value_key
         if chart_type == "line" and options.get("line_layout") == "facet":
+            from terminator.render.chart_marks import facet_anchors
+
             path = safe(_facet_line, labels, series, out_dir, name, caption,
                         options.get("facet_scale", "shared"), options.get("facet_marks", ""),
-                        primary or "#3b32f9", unit or ("%" if value_key == "share_pct" or _flag("pct") else ""), width_cm)
+                        primary or "#3b32f9", unit or ("%" if value_key == "share_pct" or _flag("pct") else ""), width_cm,
+                        facet_anchors(options.get("facet_decoration")))
         elif chart_type == "line":
             path = safe(line, labels, series, plot_title, out_dir, name, caption, width_cm=width_cm,
                         primary=primary or "#3b32f9", grouped=True, show_values=_flag("values"),

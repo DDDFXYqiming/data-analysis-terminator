@@ -84,6 +84,9 @@ def render_all_docx(
         header_text = str(cfg.header_text or "").replace("{report_title}", content_templates["report_title"])
         doc = build_document(cfg, profile_dir=Path(profile_dir) if profile_dir else None, header_text=header_text)
         content_templates["_chart_paper_width"] = _text_width(cfg, doc)
+        from terminator.render.docx_style import chart_paper
+
+        content_templates["_chart_paper"] = chart_paper(cfg, doc)
 
         controls = Controls()
         content_templates["_word_local_controls"] = controls
@@ -91,6 +94,13 @@ def render_all_docx(
             spec, output_spec, data_dict, narratives, content_templates, numbered_chapter_headings=True,
         )
         markdown = sanitize_output_protecting_labels(markdown, banned_words, protected_labels)
+        for key, layout in controls.registered.items():
+            if layout.figure_lead or layout.figure_note:
+                controls.registered[key] = replace(
+                    layout,
+                    figure_lead=sanitize_output_protecting_labels(layout.figure_lead, banned_words, protected_labels),
+                    figure_note=sanitize_output_protecting_labels(layout.figure_note, banned_words, protected_labels),
+                )
         blocks = _blocks_with_charts(
             markdown_to_blocks(markdown, word_controls=controls),
             data_dict,
@@ -177,24 +187,33 @@ def _blocks_with_charts(
             args = (block.text, raw, chart_dir, primary_color, chart_defaults)
             path, title = chart_for_placeholder(*args, width) if width else chart_for_placeholder(*args)
             if path:
+                layout = block.word_placement
                 caption = ""
-                if not numbered:
+                if not numbered and not (layout and layout.figure_continued):
                     index += 1
                     caption = "图%d-%d %s" % (chapter or 1, index, title)
                     if period and period not in caption:
                         caption = "%s（%s）" % (caption, period)
                 detail = chr(10).join(chart_details(block.text, raw))
-                layout = block.word_placement
+                upper = None
                 if layout and layout.caption_above:
-                    if out and isinstance(out[-1], Paragraph):
-                        out[-1] = replace(out[-1], word_placement=layout)
-                    layout = None
-                out.append(Figure(image_path=path, width_cm=15.5, caption=caption, description=detail,
-                                  word_placement=layout))
+                    if layout.figure_group and out and isinstance(out[-1], Paragraph):
+                        upper = out.pop()
+                    else:
+                        if out and isinstance(out[-1], Paragraph):
+                            out[-1] = replace(out[-1], word_placement=layout)
+                        if not (layout.figure_range or layout.figure_width):
+                            layout = None
+                out.append(Figure(image_path=path, width_cm=layout.figure_width if layout and layout.figure_width else 15.5,
+                                  caption=caption, caption_block=upper, description=detail, word_placement=layout))
                 continue
             logger.warning("图表未能生成，已在文档中标注: %s", label)
+            if block.word_placement and block.word_placement.figure_lead:
+                out.extend(markdown_to_blocks(block.word_placement.figure_lead))
             out.append(Callout(text=f"{label}：图表生成失败，数据可能缺失。", kind="warning"))
             out.extend(markdown_to_blocks(chr(10).join(chart_details(block.text, raw))))
+            if block.word_placement and block.word_placement.figure_note:
+                out.extend(markdown_to_blocks(block.word_placement.figure_note))
         return out
 
 
