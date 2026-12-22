@@ -400,6 +400,15 @@ def _structure(parts: dict, issue) -> dict[str, int]:
         mid = table.get("metric") if isinstance(table, dict) else None
         if not isinstance(mid, str) or mid not in known:
             issue("error", f"render.ledgers.{key}.metric", "台账引用的指标不存在")
+    from terminator.render.ledger_compose import validate_compositions
+    from terminator.render.ledger_reconciliation import definitions_of
+    from terminator.render.xlsx_ledger import configured_route_names
+
+    try:
+        validate_compositions(ledgers, configured_route_names(render), definitions_of(parts))
+    except (ValueError, TypeError, AttributeError) as exc:
+        issue("error", "render.ledgers", str(exc))
+
     if render.get("ledger_filename"):
         filename = render["ledger_filename"]
         if not isinstance(filename, str) or not filename.lower().endswith(".xlsx"):

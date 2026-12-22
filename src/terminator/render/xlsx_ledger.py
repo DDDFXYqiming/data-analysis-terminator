@@ -338,7 +338,7 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
     display = (profile_config or {}).get("number_display")
     data_dict = _report_data_to_dict(report_data)
     from openpyxl import Workbook
-    from terminator.render.ledger_compose import composed_rows, plan_composition, workbook_sources
+    from terminator.render.ledger_compose import composed_rows, resolve_composition, validate_composition_sources, workbook_sources
     from terminator.render.ledger_reconciliation import (
         definitions_of, plan_rules, collect_checks, write_reconciliation, Written,
     )
@@ -353,7 +353,8 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
     sections = _section_sheets(profile_config, include_section=True)
     compose_sources = workbook_sources(config)
     routed_names = {str(block["ledger_sheet"])[:31].casefold() for block in sections}
-    reconciliation = plan_rules(profile_config or {}, definitions_of(full_profile), routed_names)
+    definitions = definitions_of(full_profile)
+    reconciliation = plan_rules(profile_config or {}, definitions, routed_names)
     actuals, checked_slots = collect_checks(reconciliation, profile_config or {})
     check_writes = {}
     pages = LedgerPages(workbook, [
@@ -461,9 +462,10 @@ def render_ledger(report_data, profile_config: dict | None, out_path: Path,
         for block_index, block in enumerate(spec.get("sheets", [])):
             requested = str(block.get("sheet_name") or block.get("title") or name)
             intro = worksheet_intro({**block, "sheet_name": requested}, routed_names)
-            if "compose" in block:
+            if plan := resolve_composition(block, compose_sources, routed_names):
+                if full_profile is not None:
+                    validate_composition_sources(plan, definitions)
                 audit = audit_for(requested, "多表合并", block)
-                plan = plan_composition(block, compose_sources, routed_names)
                 header, rows = composed_rows(
                     block, plan, lambda mid: _find_metric_result(data_dict, mid),
                     compose_source_projection, audit or SheetAudit(requested, "多表合并"),

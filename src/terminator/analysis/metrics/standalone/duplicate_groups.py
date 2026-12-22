@@ -172,6 +172,7 @@ class Module:
         *intake.PARAMS,
         DIAGNOSTICS,
         *SIMILAR_PARAMS,
+        *joint_signals.DUPLICATE_PARAMS,
         ATTRIBUTION,
         "duplicate_key",
         "duplicate_window",
