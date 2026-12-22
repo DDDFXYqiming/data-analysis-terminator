@@ -11,8 +11,9 @@ _MARK = re.compile(r"\ue070DATW_[0-9a-f]{24}_[0-9]+\ue071")
 _FLAGS = ("page_before", "keep_next", "keep_lines")
 _SLOTS = {
     "text": {"body"}, "template": {"body"}, "scope": {"body"},
-    "table": {"caption", "note", "data_rows"}, "chart": {"caption", "note"},
+    "table": {"caption", "note", "data_rows"}, "chart": {"caption", "note", "figure_group"},
 }
+FIGURE_GROUP_TYPES = {"heat", "bar", "barh", "line"}
 
 
 @dataclass(frozen=True)
@@ -29,6 +30,25 @@ class Placement:
     data_rows: str | None = None
     caption_above: bool = False
     table_owner: object | None = None
+    figure_group: bool = False
+    figure_lead: str = ""
+    figure_note: str = ""
+    figure_range: str = ""
+    figure_width: float | None = None
+    figure_continued: bool = False
+
+
+def chart_text_height(paper, *texts):
+    """Conservative print height in centimeters, including wrapping and spacing."""
+    capacity = max(1, (paper.width * 28.35 - 12) / max(paper.font, 1))
+    total = 0.
+    for text in texts:
+        if not text:
+            continue
+        for line in str(text).splitlines():
+            units = sum(1.08 if unicodedata.east_asian_width(c) in "FWA" else .61 for c in line)
+            total += max(1, math.ceil(units / capacity)) * paper.line_pt + paper.before_pt + paper.after_pt
+    return total / 28.35
 
 
 def policies(block: dict) -> dict:
@@ -40,6 +60,12 @@ def policies(block: dict) -> dict:
         raise ValueError("该内容块不支持所选的 Word 局部分页位置")
     selected = {}
     for slot, option in raw.items():
+        if slot == "figure_group":
+            if type(option) is not bool or block.get("chart_type", "bar") not in FIGURE_GROUP_TYPES:
+                raise ValueError("只有标准柱形、折线和矩阵图支持 Word 图文同页")
+            if option:
+                selected[slot] = True
+            continue
         if slot == "data_rows":
             if option not in ("allow", "keep_short"):
                 raise ValueError("Word 数据行请选择允许跨页或仅短行尽量不拆")
@@ -77,10 +103,10 @@ class Controls:
         self.prefix = secrets.token_hex(12)
         self.registered = {}
 
-    def add(self, lines, target, point=None, *, data_rows=None, caption_above=False, table_owner=None):
-        if point is not None or data_rows is not None or table_owner is not None:
+    def add(self, lines, target, point=None, *, data_rows=None, caption_above=False, table_owner=None, **figure):
+        if point is not None or data_rows is not None or table_owner is not None or figure:
             key = f"\ue070DATW_{self.prefix}_{len(self.registered)}\ue071"
-            self.registered[key] = Placement(target, point, data_rows, caption_above, table_owner)
+            self.registered[key] = Placement(target, point, data_rows, caption_above, table_owner, **figure)
             lines.append(key)
 
     def read(self, marker):

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from math import isfinite
+from unicodedata import east_asian_width
 
 from terminator.render.kpi_card import _name as name, _number as number
 from terminator.render.long_series import _natural
@@ -110,3 +111,99 @@ def word_panels(matrix: Matrix, width_cm: float):
     nr = 16
     return [(r, min(r + nr, len(matrix.rows)), c, min(c + nc, len(matrix.cols)))
             for r in range(0, len(matrix.rows), nr) for c in range(0, len(matrix.cols), nc)]
+
+
+# A Word panel is drawn at its final size (not a large plot shrunken to fit).
+# Reserve enough room for an 8pt scale, labels and table-cell values.
+WORD_MODES = {"fit", "auto", "manual"}
+WORD_MAX_PANELS = 24
+
+
+@dataclass(frozen=True)
+class WordMatrix:
+    panels: list[tuple[int, int, int, int]]
+    note: str = ""
+    width: float | None = None
+    row_cm: float = .60
+    overhead: float = 3.4
+    row_label_chars: int = 16
+    col_label_chars: int = 12
+
+    def image(self, panel):
+        if self.width is None:
+            return None
+        return (self.width, self.overhead + self.row_cm * (panel[1] - panel[0]),
+                self.row_label_chars, self.col_label_chars)
+
+
+def wrapped(label, capacity, max_lines=4):
+    lines, part, used = [], "", 0
+    for char in label:
+        width = 2 if east_asian_width(char) in "FWA" else 1
+        if part and used + width > capacity:
+            lines.append(part)
+            if len(lines) == max_lines:
+                lines[-1] = lines[-1][:-1] + "…"
+                return lines, True
+            part, used = "", 0
+        part += char
+        used += width
+    return [*lines, part], False
+
+
+def _cap(value, default, maximum):
+    n = number(value)
+    return int(n) if n is not None and int(n) == n and 1 <= n <= maximum else default
+
+
+def word_plan(matrix: Matrix, options: dict, width_cm: float, height_cm: float) -> WordMatrix:
+    mode = options.get("word_matrix_mode")
+    if not matrix.rows or not matrix.cols:
+        return WordMatrix([])
+    if not isinstance(mode, str) or mode not in WORD_MODES:
+        return WordMatrix(word_panels(matrix, width_cm))
+    if width_cm < 7.5 or height_cm < 6:
+        return WordMatrix([], "Word 可用纸面不足以保证矩阵字号；请增大可用宽高或缩小范围。")
+    width = min(width_cm, 27.0)
+    row_chars = max(12, min(30, int(width * 1.3)))
+    col_chars = max(8, min(17, int(width * .8)))
+    wrapped_rows = [wrapped(x, row_chars) for x in matrix.rows]
+    wrapped_cols = [wrapped(x, col_chars) for x in matrix.cols]
+    row_lines = max(len(lines) for lines, _ in wrapped_rows)
+    col_lines = max(len(lines) for lines, _ in wrapped_cols)
+    row_cm = .61 + .31 * (row_lines - 1)
+    overhead = 3.05 + .30 * (col_lines - 1)
+    # Limit density while leaving a separate row-label and colorbar gutter.
+    gutter = 3.2 + min(2.6, row_chars / 12)
+    cols = int((width - gutter) / (1.3 + .22 * (col_lines - 1)))
+    rows = int((height_cm - overhead) / row_cm)
+    if min(rows, cols) <= 0:
+        return WordMatrix([], "Word 可用纸面不足以保证矩阵字号；请增大可用宽高或缩小范围。")
+    note = ""
+    if mode == "fit" and (rows < len(matrix.rows) or cols < len(matrix.cols)):
+        note = "单幅无法保持可读字号，已按纸面自动拆分。"
+    if mode == "manual":
+        wanted_rows = _cap(options.get("word_matrix_rows"), 16, 60)
+        wanted_cols = _cap(options.get("word_matrix_cols"), 8, 24)
+        if min(wanted_rows, len(matrix.rows)) > rows or min(wanted_cols, len(matrix.cols)) > cols:
+            note = "指定分面过密，已按可读上限拆分。"
+        rows, cols = min(rows, wanted_rows), min(cols, wanted_cols)
+    count = ((len(matrix.rows) + rows - 1) // rows
+             * ((len(matrix.cols) + cols - 1) // cols))
+    if count > WORD_MAX_PANELS:
+        return WordMatrix([], f"需要 {count} 幅图，超过 Word 可读交付上限 {WORD_MAX_PANELS}；请缩小选取范围。")
+    panels = [(r, min(r + rows, len(matrix.rows)), c, min(c + cols, len(matrix.cols)))
+              for r in range(0, len(matrix.rows), rows) for c in range(0, len(matrix.cols), cols)]
+    if any(limited for _, limited in (*wrapped_rows, *wrapped_cols)):
+        note += " 极长标签在 Word 中显示缩写；HTML 保留完整标签。"
+    return WordMatrix(panels, note.strip(), width, row_cm, overhead, row_chars, col_chars)
+
+
+def word_block_plan(matrix, block, paper, *, lead="", note=""):
+    from terminator.render.word_pagination import chart_text_height
+
+    reserved = chart_text_height(paper, str(block.get("title") or ""), lead, note,
+                                 "续图 88/88 · 行 888–888 · 列 888–888") + 1.2
+    # The sink may release unusually long prose rather than shrink the figure.
+    reserved = min(reserved, max(2.7, paper.height * .30))
+    return word_plan(matrix, block.get("chart_options") or {}, paper.width, paper.height - reserved)

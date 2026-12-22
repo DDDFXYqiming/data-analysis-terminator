@@ -36,6 +36,7 @@ _ROW_PADDING_CM = 0.12
 class DocxConfig:
     template: str = ""
     page_size: str = "A4"
+    orientation: str = ""
     margin_cm: tuple[float, float, float, float] = (2.5, 2.5, 2.5, 2.0)
     heading_font_asia: str = "黑体"
     heading_font_latin: str = "Arial"
@@ -76,6 +77,8 @@ class DocxConfig:
         page = raw.get("page", {}) or {}
         if page.get("size"):
             cfg.page_size = str(page["size"])
+        if page.get("orientation") in ("portrait", "landscape"):
+            cfg.orientation = page["orientation"]
         margins = page.get("margin_cm")
         if isinstance(margins, (list, tuple)) and len(margins) == 4:
             cfg.margin_cm = tuple(float(m) for m in margins)
@@ -150,8 +153,13 @@ def build_document(cfg: DocxConfig, profile_dir: Path | None = None, header_text
 
     section = doc.sections[0]
     width, height = _page_size(cfg.page_size)
-    if section.page_width and section.page_height and section.page_width > section.page_height:
+    inherited = section.page_width and section.page_height and section.page_width > section.page_height
+    if cfg.orientation == "landscape" or not cfg.orientation and inherited:
         width, height = height, width
+    if cfg.orientation:
+        from docx.enum.section import WD_ORIENT
+
+        section.orientation = WD_ORIENT.LANDSCAPE if cfg.orientation == "landscape" else WD_ORIENT.PORTRAIT
     section.page_width = width
     section.page_height = height
     top, bottom, left, right = cfg.margin_cm
@@ -165,6 +173,26 @@ def build_document(cfg: DocxConfig, profile_dir: Path | None = None, header_text
     if cfg.toc:
         add_toc(doc)
     return doc
+
+def chart_paper(cfg, doc=None):
+    """Printable geometry for the shared DOCX layout planner and preview."""
+    from types import SimpleNamespace
+
+    section = doc.sections[-1] if doc is not None and getattr(doc, "sections", None) else None
+    width, height = _page_size(cfg.page_size)
+    if cfg.orientation == "landscape":
+        width, height = height, width
+    top, bottom, left, right = cfg.margin_cm
+    if section is not None:
+        width, height = section.page_width or width, section.page_height or height
+        top = section.top_margin.cm if section.top_margin is not None else top
+        bottom = section.bottom_margin.cm if section.bottom_margin is not None else bottom
+        left = section.left_margin.cm if section.left_margin is not None else left
+        right = section.right_margin.cm if section.right_margin is not None else right
+    return SimpleNamespace(width=max(0, width.cm - left - right), height=max(0, height.cm - top - bottom),
+                           font=cfg.body_size, line_pt=cfg.line_spacing_pt or cfg.line_spacing * cfg.body_size,
+                           after_pt=cfg.body_space_after_pt, before_pt=cfg.body_space_before_pt or 0)
+
 
 def _page_size(name: str):
     from docx.shared import Cm
@@ -376,8 +404,9 @@ def render_blocks(doc, blocks: list[Block], cfg: DocxConfig, image_dir: Path | N
             _write_heading(doc, block, cfg)
         elif isinstance(block, Paragraph):
             paragraph = _write_paragraph(doc, block, cfg)
-            if position + 1 < len(blocks) and isinstance(blocks[position + 1], Figure):
-                paragraph.paragraph_format.keep_with_next = True
+            if position + 1 < len(blocks) and isinstance(ahead := blocks[position + 1], Figure):
+                if not (ahead.word_placement and ahead.word_placement.figure_group):
+                    paragraph.paragraph_format.keep_with_next = True
             if block.word_placement:
                 apply_point(paragraph, block.word_placement.point)
         elif isinstance(block, BulletList):
@@ -1024,29 +1053,72 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
     if path is not None and not path.exists():
         logger.warning("docx 图表文件不存在，跳过: %s" % path)
         return
+    from terminator.render.word_pagination import chart_text_height
+
+    place = block.word_placement
+    grouped = bool(place and place.figure_group)
+    before = markdown_to_blocks(place.figure_lead) if grouped and place.figure_lead else []
+    after = markdown_to_blocks(place.figure_note) if grouped and place.figure_note else []
+    upper = block.caption_block
+    range_text = place.figure_range if place else ""
     width = min(block.width_cm, _text_width(cfg, doc))
+    downgrade = False
     try:
         from PIL import Image
 
         with Image.open(source) as image:
             pixel_width, pixel_height = image.size
-        section = doc.sections[-1] if getattr(doc, "sections", None) else None
-        page_height = section.page_height.cm if section is not None and section.page_height else _page_size(cfg.page_size)[1].cm
-        max_height = page_height - cfg.margin_cm[0] - cfg.margin_cm[1] - 2.5
-        if pixel_width and width * pixel_height / pixel_width > max_height:
-            width = max_height * pixel_width / pixel_height
-    except Exception:
+        ratio = pixel_height / pixel_width if pixel_width else 0
+        paper = chart_paper(cfg, doc)
+        original_limit = paper.height - 2.5
+        max_height = original_limit
+        if grouped or range_text:
+            caption_text = (upper.lead + upper.text) if upper is not None else block.caption
+            reserved = chart_text_height(paper, caption_text, range_text,
+                                         place.figure_lead if grouped else "", place.figure_note if grouped else "") + .9
+            max_height = max(.1, paper.height - reserved)
+            if grouped and ratio and max_height < min(width * ratio, original_limit) * .78:
+                # A very long explanation must not force an unreadable image.
+                downgrade = True
+                max_height = max(.1, paper.height - chart_text_height(paper, caption_text, range_text) - .9)
+        if ratio and width * ratio > max_height:
+            width = max(.1, max_height / ratio)
+    except (ImportError, OSError, ValueError, ZeroDivisionError):
         pass
+
+    if downgrade:
+        render_blocks(doc, before, cfg)
+        _write_paragraph(doc, Paragraph(text="说明过长，图形与题注另页保留，避免压缩到不可读。", size=8.5), cfg)
+        before = []
+    for lead in before:
+        if isinstance(lead, Paragraph):
+            lead_p = _write_paragraph(doc, lead, cfg)
+            lead_p.paragraph_format.keep_together = True
+            lead_p.paragraph_format.keep_with_next = True
+        else:
+            render_blocks(doc, [lead], cfg)
+    if upper is not None:
+        upper_p = _write_paragraph(doc, replace(upper, align=ALIGN_CENTER), cfg)
+        upper_p.paragraph_format.keep_together = True
+        upper_p.paragraph_format.keep_with_next = True
+    if range_text:
+        upper_range = _write_paragraph(doc, Paragraph(text=range_text, size=9, align=ALIGN_CENTER), cfg)
+        upper_range.paragraph_format.keep_together = True
+        upper_range.paragraph_format.keep_with_next = True
     paragraph = doc.add_paragraph()
     paragraph.alignment = WD_ALIGN_PARAGRAPH.CENTER
     run = paragraph.add_run()
     if cfg.line_spacing_pt:
         paragraph.paragraph_format.line_spacing = 1.0
-    if block.caption:
+    if block.caption or (after and not downgrade):
         paragraph.paragraph_format.keep_with_next = True
-    lower_caption = block.word_placement.point if block.word_placement and block.caption else None
-    if lower_caption and lower_caption.page_before is not None:
-        # Move the image and its lower title together rather than breaking them apart.
+    lower_caption = place.point if place and block.caption else None
+    if grouped and place.point and place.point.page_before is not None:
+        # Apply a requested break to the first paragraph belonging to this figure.
+        chain = len(before) + int(upper is not None) + int(bool(range_text)) + 1
+        if all(isinstance(item, Paragraph) for item in before):
+            doc.paragraphs[-chain].paragraph_format.page_break_before = place.point.page_before
+    elif lower_caption and lower_caption.page_before is not None:
         paragraph.paragraph_format.page_break_before = lower_caption.page_before
     picture = run.add_picture(BytesIO(block.image_bytes) if block.image_bytes is not None else source, width=Cm(width))
     if block.description:
@@ -1060,6 +1132,19 @@ def _write_figure(doc, block: Figure, cfg: DocxConfig) -> None:
         _apply_run_font(run, cfg, max(cfg.table_font_size - 0.5, 8.0))
         if lower_caption:
             apply_point(caption, replace(lower_caption, page_before=None))
+        if grouped:
+            caption.paragraph_format.keep_together = True
+            if after and not downgrade:
+                caption.paragraph_format.keep_with_next = True
+    for i, note in enumerate(after):
+        if isinstance(note, Paragraph):
+            note_p = _write_paragraph(doc, note, cfg)
+            if not downgrade:
+                note_p.paragraph_format.keep_together = True
+                if i + 1 < len(after):
+                    note_p.paragraph_format.keep_with_next = True
+        else:
+            render_blocks(doc, [note], cfg)
 
 def _write_callout(doc, block: Callout, cfg: DocxConfig) -> None:
     from docx.oxml import OxmlElement

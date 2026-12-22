@@ -55,6 +55,15 @@ export function WordPaginationEditor({ block, Field, update }: {
         })}
       </div>;
     })}
+    {type === "chart" && ["heat","bar","barh","line"].includes(String(block.config.chart_type || "bar")) &&
+      <Field label="Word 图文同页">
+        <select aria-label="Word 图文同页" value={layout.figure_group === true ? "on" : "inherit"}
+          onChange={event=>patch("figure_group",event.target.value==="on" ? true : undefined)}>
+          <option value="inherit">沿用默认</option>
+          <option value="on">尽量同页摆放</option>
+        </select>
+        <p className="ins-hint">优先把本图的导引、图题、图片和图注放在一起；说明过长可合理换页。</p>
+      </Field>}
     {type === "table" && <Field label="Word 数据行跨页">
       <select aria-label="Word 数据行跨页" value={String(layout.data_rows || "inherit")} onChange={event =>
         patch("data_rows", event.target.value === "inherit" ? undefined : event.target.value)}>
