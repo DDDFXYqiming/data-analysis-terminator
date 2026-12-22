@@ -138,7 +138,7 @@
   .app-body { --dock-ease: 340ms cubic-bezier(.22,.72,.22,1); }
   .panel-dock { transition: width var(--dock-ease); }
   .app-shell[data-mode="edit"] .app-body .pane-center { transition: padding-right var(--dock-ease); }
-  .app-body .zoom-dock { transition: right var(--dock-ease), box-shadow 250ms var(--ease), border-color 150ms var(--ease); }
+  .app-shell .app-body .zoom-dock { transition: right var(--dock-ease), box-shadow 250ms var(--ease), border-color 150ms var(--ease); }
   .app-body:has(.pane-splitter.is-dragging) :is(.panel-dock, .zoom-dock) { transition: none; }
 }
 
