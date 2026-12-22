@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError
 
 from terminator import chat_saved_layout
@@ -431,7 +431,7 @@ class Operations:
             return {**self.read(op), "result": self._public_result(result)}
         return self.read(op)
 
-    def router(self, prepare, execute):
+    def router(self, prepare, execute, *, execute_generate=None):
         router = APIRouter(prefix="/api/operations")
 
         @router.post("/review", response_model=Review)
@@ -470,7 +470,13 @@ class Operations:
             return self.reject(op, body)
 
         @router.post("/{op}/confirm", response_model=Receipt)
-        def confirm(op: str, proof: str = Form(...), request: str = Form(...), file: UploadFile | None = File(None)):
-            return self.confirm(op, proof, request, file, prepare, execute)
+        def confirm(op: str, http: Request, response: Response, proof: str = Form(...),
+                    request: str = Form(...), file: UploadFile | None = File(None)):
+            def perform(spec, supplied, action, **kwargs):
+                if execute_generate and isinstance(spec, Generate):
+                    return execute_generate(spec, action, http, response)
+                return execute(spec, supplied, action, **kwargs)
+
+            return self.confirm(op, proof, request, file, prepare, perform)
 
         return router

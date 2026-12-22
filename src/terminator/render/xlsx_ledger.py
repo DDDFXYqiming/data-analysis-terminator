@@ -231,7 +231,9 @@ def _flatten(data: dict[str, Any], block: dict[str, Any]) -> tuple[list[str], li
 def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric: str,
                 columns: list[dict] | None = None, *, header_index: int = 1) -> int:
     from openpyxl.comments import Comment
+    from terminator.progress import job_stop_checkpoint
 
+    stop = job_stop_checkpoint.get()
     write_excel_row(sheet, header_index, header)
     columns = columns or []
     rules = [select_rule(display, metric, columns[i] if i < len(columns) else {})[0] for i in range(len(header))]
@@ -253,9 +255,13 @@ def _write_rows(sheet, header: list[str], rows: list[list[Any]], display, metric
             sheet.cell(header_index, i).comment = Comment("\n".join(notes), "DAT 台账" if authored else "DAT 显示格式")
     if not any(rules):
         for index, row in enumerate(rows, header_index + 1):
+            if stop is not None and (index - header_index - 1) % 256 == 0:
+                stop()
             write_excel_row(sheet, index, row)
         return header_index
     for index, row in enumerate(rows, header_index + 1):
+        if stop is not None and (index - header_index - 1) % 256 == 0:
+            stop()
         write_excel_row(sheet, index, row)
         for i, (value, rule) in enumerate(zip(row, rules), 1):
             if not rule:

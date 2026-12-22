@@ -8,6 +8,7 @@ from elasticsearch import Elasticsearch
 from terminator.config.settings import Settings
 from terminator.data.es_response_limit import BoundedResponseNode
 from terminator.logger import get_logger
+from terminator.progress import cleanup_observer
 
 logger = get_logger()
 
@@ -109,6 +110,8 @@ def _scroll_hits(page: Any) -> dict[str, Any]:
 
 
 def scroll_pages(es: Elasticsearch, index: str, body: dict[str, Any]) -> Generator[dict[str, Any], None, None]:
+    # Capture the report callback on first use; later pages can run in a worker.
+    cleanup = cleanup_observer.get()
     page = es.search(index=index, body=body, scroll="2m")
     scroll_id = page.get("_scroll_id")
     try:
@@ -139,4 +142,7 @@ def scroll_pages(es: Elasticsearch, index: str, body: dict[str, Any]) -> Generat
             try:
                 es.clear_scroll(scroll_id=scroll_id)
             except Exception as exc:
-                logger.warning("清理 Elasticsearch 分页失败 (%s)", type(exc).__name__)
+                category = type(exc).__name__
+                logger.warning("清理 Elasticsearch 分页失败 (%s)", category)
+                if cleanup is not None and getattr(exc, "status_code", None) != 404:
+                    cleanup("ES scroll", category)

@@ -39,6 +39,7 @@ class TerminatorAgent:
         self.last_rule_usage: list[dict] = []
         self.last_finding_review = None
         self._mixed_receipt = None
+        self._formal_checkpoint = None
 
     @cached_property
     def es(self):
@@ -193,6 +194,11 @@ class TerminatorAgent:
     def publish_mixed_receipt(self):
         if self._mixed_receipt:
             self._mixed_receipt.publish()
+        if self._formal_checkpoint:
+            store, key, results, verify = self._formal_checkpoint
+            self._formal_checkpoint = None
+            if verify():
+                store.save_checkpoint(key, results)
 
     def inspect_generation(self, profile):
         """Describe the saved configuration's next formal run without executing analysis."""
@@ -214,6 +220,7 @@ class TerminatorAgent:
         checkpoint_for_render: bool = False,
         on_progress: ProgressCallback | None = None,
         workbook_detail: dict | None = None,
+        defer_formal_checkpoint: bool = False,
     ) -> ReportData:
         emit(on_progress, "profile", 0, 0, "加载方案")
         # A verified run and its preflight must see the same parsed configuration,
@@ -230,6 +237,7 @@ class TerminatorAgent:
         context, metrics_config, pins, shared_facts = self._metric_inputs(profile, start_date, end_date)
         context[source_detail.WORKBOOK] = source_detail.workbook_metrics(profile) if workbook_detail is not None else ()
         self._mixed_receipt = None
+        self._formal_checkpoint = None
         store = key = loaded = None
         if not skip_llm and not start_date and not end_date:
             store, key, loaded = self._metric_reuse(profile, required, pins, checkpoint_for_render)
@@ -264,7 +272,15 @@ class TerminatorAgent:
             self._mixed_receipt and self._mixed_receipt.plan
         ):
             if self._verified_metric_key(profile, store, key, pins):
-                store.save_checkpoint(key, results)
+                if defer_formal_checkpoint:
+                    from copy import deepcopy
+                    from terminator.analysis.result_store import deterministic_results
+
+                    statistics = deterministic_results(store.metrics.get("metrics", []), required.ids, results)
+                    self._formal_checkpoint = (store, key, deepcopy(statistics),
+                                               lambda: self._verified_metric_key(profile, store, key, pins))
+                else:
+                    store.save_checkpoint(key, results)
             elif context.get("_verified_preview_used", bool(loaded)):
                 raise ValueError("生成期间数据或统计口径已变化，未复用旧结果生成报告，请重新核对运行")
         bound = self.confirmed_rule_scope
@@ -290,6 +306,7 @@ class TerminatorAgent:
         end_date: str | None = None,
         profile_path: str | None = None,
         *, on_progress: ProgressCallback | None = None, checkpoint_for_render: bool = False,
+        defer_formal_checkpoint: bool = False,
     ) -> dict[str, Path]:
         from terminator.business_rule_audit import capture
         from terminator.report_findings import capture as capture_findings, summarize
@@ -308,7 +325,8 @@ class TerminatorAgent:
         log_section(logger, f"Step 1: 数据分析 ({engine} → ReportData)")
         workbook_detail = {}
         report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress,
-                                   checkpoint_for_render=checkpoint_for_render, workbook_detail=workbook_detail)
+                                   checkpoint_for_render=checkpoint_for_render, workbook_detail=workbook_detail,
+                                   defer_formal_checkpoint=defer_formal_checkpoint)
 
         audit_unavailable = [{"sectionId": "", "sectionTitle": "", "table": "已配置正文表",
                               "sheet": "", "format": "binding", "file": "", "status": "manual",
