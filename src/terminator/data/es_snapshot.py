@@ -11,6 +11,7 @@ from elasticsearch import ApiError, TransportError
 from terminator.data.es_client import IncompleteSearch, exact_hit_count
 from terminator.data.es_response_limit import limit_response
 from terminator.logger import get_logger
+from terminator.progress import cleanup_observer
 
 logger = get_logger()
 KEEP_ALIVE = "2m"
@@ -113,7 +114,10 @@ class PointInTime:
             _bounded(self.client).close_point_in_time(id=pit)
         except Exception as exc:
             if getattr(exc, "status_code", None) != 404:
-                logger.warning("清理 ES 数据快照失败（%s）；将按原有效期回收", _category(exc))
+                category = _category(exc)
+                logger.warning("清理 ES 数据快照失败（%s）；将按原有效期回收", category)
+                if (cleanup := cleanup_observer.get()) is not None:
+                    cleanup("ES PIT", category)
 
     def _check(self):
         if self._lost:

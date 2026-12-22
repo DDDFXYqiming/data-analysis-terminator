@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from terminator.logger import get_logger
+from terminator.progress import PreviewCancelled, cleanup_observer, job_stop_checkpoint
 
 MAX_OBSERVATIONS = 4_000_000
 MAX_UTF8_BYTES = 1024**3
@@ -92,11 +93,31 @@ class ExactKeys:
 
     def totals(self):
         # GROUP BY is the primary-key prefix; no additional key-sized sort.
+        check = job_stop_checkpoint.get()
+        cancelled = None
+
+        def interrupt():
+            nonlocal cancelled
+            try:
+                check()
+            except PreviewCancelled as exc:
+                cancelled = exc
+                return 1
+            return 0
+
+        if check is not None:
+            check()
+            self.db.set_progress_handler(interrupt, 4096)
         try:
             yield from self.db.execute("""SELECT grp, family, COUNT(*), SUM(n), SUM(n>1)
                                          FROM keys GROUP BY grp, family""")
         except sqlite3.Error as exc:
+            if cancelled is not None and getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT:
+                raise cancelled from None
             raise ValueError(_RUN_CAP) from exc
+        finally:
+            if check is not None:
+                self.db.set_progress_handler(None, 0)
 
     def close(self):
         try:
@@ -111,7 +132,10 @@ class ExactKeys:
         try:
             self.close()
         except Exception as exc:
-            get_logger().warning("精确计数临时资源清理失败：%s", type(exc).__name__)
+            category = type(exc).__name__
+            get_logger().warning("精确计数临时资源清理失败：%s", category)
+            if (observe := cleanup_observer.get()) is not None:
+                observe("精确计数临时资源", category)
 
     def __enter__(self):
         return self

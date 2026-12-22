@@ -204,8 +204,28 @@ function App() {
   const {
     running, handleRun, submitRun, runJob, runOpen, runError, artifactOpen, artifactJobId, artifactFile,
     confirmOpen, cancelConfirm, resetRunState, closeRun, showArtifact, closeArtifact,
-    recovered, dismissRecovered, lostJobId, ackLost, reopenRun,
+    recovered, dismissRecovered, lostJobId, ackLost, reopenRun, stopRun,
   } = run;
+  const [stopCandidate, setStopCandidate] = useState<{id: string; profile: string}>();
+  const [stopBusy, setStopBusy] = useState(false);
+  const [stopError, setStopError] = useState("");
+  const askStop = () => {
+    if (!runJob?.canCancel) return;
+    setStopError("");
+    setStopCandidate({id: runJob.id, profile: runJob.profile});
+  };
+  const confirmStop = async () => {
+    if (!stopCandidate || stopBusy) return;
+    setStopBusy(true);
+    try {
+      await stopRun(stopCandidate.id);
+      setStopCandidate(undefined);
+    } catch (error) {
+      setStopError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setStopBusy(false);
+    }
+  };
   const runDelivery = useArchiveDeliveryRoute(runDetail, profile, confirmOpen);
   const [ruleProfile, setRuleProfile] = useState("");
   const [ruleSeed,setRuleSeed]=useState<Extract<ChatRuleSuggestion,{kind:"ranking"}>>();
@@ -1831,19 +1851,25 @@ function App() {
         <Button size="small" onClick={source.cancelRefresh}>取消取数</Button>
       </div>}
       {trialRun && <TrialStatus key={trialRun.key} profile={profile} trial={trialRun} cancel={cancelTrial} />}
-      {(running || runError || recovered || lostJobId) && (
+      {(running || runError || recovered || lostJobId || runJob?.status === "cancelled") && (
         <div className="report-status" role="status">
           {running ? <>
             {runJob ? <RunProgress key={runJob.id} job={runJob} history={historyTiming} compact /> : <span>正在提交报告</span>}
             <Button size="small" type="link" onClick={reopenRun}>查看进度</Button>
+            {runJob?.canCancel && <Button size="small" danger onClick={askStop}>停止本次生成</Button>}
           </> : runError ? <>
             <span>上次生成中断，尚未确认结果</span>
             <Button size="small" type="link" onClick={reopenRun}>查看原因</Button>
             <Button size="small" onClick={resetRunState}>知道了</Button>
+          </> : runJob?.status === "cancelled" ? <>
+            <span>本次生成已停止，未发布新成品</span>
+            <Button size="small" type="link" onClick={reopenRun}>查看记录</Button>
+            <Button size="small" onClick={resetRunState}>知道了</Button>
           </> : recovered ? <>
-            <span>{recovered.status === "error" ? "上次生成失败" :
+            <span>{recovered.status === "error" ? "上次生成失败" : recovered.status === "cancelled" ? "上次生成已停止" :
               `上次生成了 ${recovered.outputs} 个文件${recovered.findingGaps ? `，${recovered.findingGaps} 处核心发现未生成` : ""}`}</span>
-            <Button size="small" type="link" onClick={() => { showArtifact(recovered.id); dismissRecovered(); }}>查看结果</Button>
+            {recovered.status === "done" &&
+              <Button size="small" type="link" onClick={() => { showArtifact(recovered.id); dismissRecovered(); }}>查看结果</Button>}
             <Button size="small" onClick={dismissRecovered}>知道了</Button>
           </> : <>
             <span>找不到上次运行的记录，已生成的文件可能仍在历史报告里。</span>
@@ -2540,6 +2566,14 @@ function App() {
         后端 job 本来就返回 progress / logs，这里把它们显示出来，
         而不是只给用户一个转圈。失败时把 error 和过程日志一起摊开。
       */}
+      <Modal open={Boolean(stopCandidate)} title="停止本次生成？" okText="确认停止" cancelText="继续生成"
+        confirmLoading={stopBusy} okButtonProps={{danger: true}} onOk={() => void confirmStop()}
+        onCancel={() => { if (!stopBusy) setStopCandidate(undefined); }}>
+        <p>方案：{stopCandidate?.profile} · 任务：{stopCandidate?.id}</p>
+        <p>只停止本任务。已有成品、原数据、草稿和其他任务不会删除或停止。</p>
+        {stopError && <Alert type="error" showIcon message={stopError} />}
+      </Modal>
+
       {!artifactOpen && <Modal
         title={
           runError ? "报告任务状态异常" : runJob?.status === "error"
@@ -2547,7 +2581,8 @@ function App() {
             : runJob?.status === "done"
               ? (runJob.findingReview?.missing.length ? "文件已生成，核心发现待补齐"
                 : contentNeedsReview(runJob.findingReview) ? "文件已生成，内容待核对" : "报告生成完成")
-              : "报告生成中"
+              : runJob?.status === "cancelled" ? "报告生成已停止"
+                : runJob?.status === "cancelling" ? "正在停止报告生成" : "报告生成中"
         }
         open={runOpen}
         onCancel={closeRun}
@@ -2560,9 +2595,12 @@ function App() {
               <Button onClick={closeRun}>关闭</Button>
             </>
           ) : (
-            <Button onClick={closeRun}>
-              {running ? "关闭窗口，任务继续运行" : "关闭"}
-            </Button>
+            <>
+              {runJob?.canCancel && <Button danger onClick={askStop}>停止本次生成</Button>}
+              <Button onClick={closeRun}>
+                {runJob?.status === "cancelling" ? "关闭窗口，后台继续清理" : running ? "关闭窗口，任务继续运行" : "关闭"}
+              </Button>
+            </>
           )
         }
         width={640}

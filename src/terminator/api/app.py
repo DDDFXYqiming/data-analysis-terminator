@@ -43,7 +43,7 @@ from terminator.api.formal_profile_changes import (
     title_change as plan_title_change, validate_profile_files,
 )
 from terminator.progress import PreviewCancelled
-from terminator.api import mock_data, model_service, modules, operations, preview_cache, preview_progress, profiles_io, settings_routes, trial_context
+from terminator.api import mock_data, model_service, modules, operations, preview_cache, preview_progress, profiles_io, report_jobs, settings_routes, trial_context
 from terminator.api import response_types as responses
 from terminator.api.request_log import RequestLogMiddleware
 from terminator.api.chat_routes import chat_router
@@ -1285,7 +1285,7 @@ def create_app() -> FastAPI:
 
     def scope_write_ready(name: str) -> bool:
         with _jobs_lock:
-            return not any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values())
+            return not any(job["profile"] == name and job["status"] in report_jobs.ACTIVE for job in _jobs.values())
 
     app.include_router(metric_scope_router(PROFILES_DIR, _operation_version, scope_write_ready))
     from terminator.api.profile_import import profile_import_router
@@ -1379,7 +1379,7 @@ def create_app() -> FastAPI:
             if path.startswith("/api/profiles/") or path == "/api/settings":
                 with _jobs_lock:
                     guarded = [j["profile"] for j in _jobs.values() if j.get("operationId")
-                               and j["status"] in ("queued", "running")]
+                               and j["status"] in report_jobs.ACTIVE]
                 if guarded and (path == "/api/settings" or path.split("/")[3] in guarded):
                     return JSONResponse({"detail": "报告正在生成，请完成后再修改方案或设置"}, status_code=409)
             return await call_next(request)
@@ -2310,7 +2310,7 @@ def create_app() -> FastAPI:
         if target.parent != root or target.resolve() != target or not target.is_dir():
             raise HTTPException(404, "Profile 不存在或是链接")
         with _jobs_lock:
-            if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
+            if any(job["profile"] == name and job["status"] in report_jobs.ACTIVE for job in _jobs.values()):
                 raise HTTPException(409, "报告正在运行，暂不能更改指标")
             def profile_state():
                 return _profile_config_snapshot(str(target)), runtime_settings.get_settings().model_dump(mode="json")
@@ -2367,7 +2367,7 @@ def create_app() -> FastAPI:
         if body.get("expectedRevision") is not None and body["expectedRevision"] != _operation_version(target):
             raise HTTPException(409, "正式版本已变化，重新打开报告核对草稿")
         with _jobs_lock:
-            if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
+            if any(job["profile"] == name and job["status"] in report_jobs.ACTIVE for job in _jobs.values()):
                 raise HTTPException(409, "报告正在运行，暂不能更改字段定义")
             try:
                 return write_fields(target, body.get("fields"), formal=formal)
@@ -2382,7 +2382,7 @@ def create_app() -> FastAPI:
         if target.resolve() != target or target.parent != PROFILES_DIR.resolve() or not target.is_dir():
             raise HTTPException(404, "Profile 不存在")
         with _jobs_lock:
-            if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
+            if any(job["profile"] == name and job["status"] in report_jobs.ACTIVE for job in _jobs.values()):
                 raise HTTPException(409, "报告正在运行，暂不能更改分组字段")
             try:
                 written = change_group_field(target, req.metric_id, req.old_field, req.field)
@@ -3157,11 +3157,12 @@ def create_app() -> FastAPI:
 
 
     @app.post("/api/reports/run", response_model=ReportRunResponse)
-    def run_report(req: ReportRunRequest) -> dict[str, Any]:
-        return schedule_report(req)
+    def run_report(req: ReportRunRequest, request: Request, response: Response) -> dict[str, Any]:
+        return schedule_report(req, request, response)
 
-    def schedule_report(req: ReportRunRequest, operation: str | None = None, expected_revision: str | None = None) -> dict[str, Any]:
-        target = PROFILES_DIR / req.profile
+    def schedule_report(req: ReportRunRequest, request: Request, response: Response,
+                        operation: str | None = None, expected_revision: str | None = None) -> dict[str, Any]:
+        target = operations.target_for(PROFILES_DIR, req.profile)
         if not target.is_dir():
             raise HTTPException(404, f"profile 不存在: {req.profile}")
         import uuid
@@ -3193,9 +3194,11 @@ def create_app() -> FastAPI:
                 target.name,config_stamp,runtime_settings.get_settings().model_dump(mode="json")]):
             raise HTTPException(409,"方案或已确认的业务规则已变化，请重新核对")
         rule_scope=RuleExecutionScope(target,period_of(source,req.startDate,req.endDate),rules)
+        owner, cookie = report_jobs.Owner.create(request)
+        source_scope = report_jobs.source_scope(target, source)
         with _jobs_lock:
             if job_id in _jobs or any(
-                j["profile"] == req.profile and j["status"] in ("queued", "running")
+                j["profile"] == req.profile and j["status"] in report_jobs.ACTIVE
                 and (operation or j.get("operationId")) for j in _jobs.values()
             ):
                 raise HTTPException(409, "该方案已有任务，请查看进度")
@@ -3212,6 +3215,8 @@ def create_app() -> FastAPI:
                 "finishedAt": None,
                 "configStamp": config_stamp,
                 "_businessRuleScope": rule_scope,
+                "_reportOwner": owner,
+                "_reportSourceScope": source_scope,
             }
         def run_once():
             try:
@@ -3222,7 +3227,8 @@ def create_app() -> FastAPI:
                         job = _jobs[job_id]
                         finished = job["status"] == "done"
                         result = {"jobId": job_id, "outputs": len(job["outputs"]), "mock": job.get("mock", False),
-                                  "findingGaps": len(job.get("findingReview", {}).get("missing", []))}
+                                  "findingGaps": len(job.get("findingReview", {}).get("missing", [])),
+                                  "reportStatus": job["status"]}
                     receipts.change(operation, "done" if finished else "failed", result, "running")
 
         try:
@@ -3231,6 +3237,7 @@ def create_app() -> FastAPI:
             with _jobs_lock:
                 _jobs.pop(job_id, None)
             raise
+        owner.set_cookie(request, response, job_id, cookie)
         return {"jobId": job_id}
 
     @app.get("/api/reports/latest", response_model=ReportLatestResponse)
@@ -3286,7 +3293,7 @@ def create_app() -> FastAPI:
         if mock_data.story_matches(cfg, name) or not month_field(data):
             raise HTTPException(422, "此方案不开放通过生成确认修改本期")
         with _jobs_lock:
-            if any(job["profile"] == name and job["status"] in ("queued", "running") for job in _jobs.values()):
+            if any(job["profile"] == name and job["status"] in report_jobs.ACTIVE for job in _jobs.values()):
                 raise HTTPException(409, "报告正在运行，暂不能更改本期")
         settings = runtime_settings.get_settings()
         try:
@@ -3533,18 +3540,51 @@ def create_app() -> FastAPI:
         items.sort(key=lambda item: item.get("createdAt") or 0, reverse=True)
         return {"ok": True, "jobs": items[:capped]}
 
+    def report_job_snapshot(job: dict, request: Request) -> dict:
+        owner = job.get("_reportOwner")
+        result = {key: value for key, value in job.items()
+                  if not key.startswith("_") and key not in ("configStamp", "timing")}
+        result["logs"] = list(job["logs"])
+        result["canCancel"] = bool(owner and job["status"] in ("queued", "running")
+                                   and owner.matches(request, job["id"]))
+        return result
+
     @app.get("/api/reports/jobs/{job_id}", response_model=responses.ReportJob)
-    def get_job(job_id: str) -> dict[str, Any]:
+    def get_job(job_id: str, request: Request) -> dict[str, Any]:
+        with _jobs_lock:
+            original = _jobs.get(job_id)
+            if not original:
+                raise HTTPException(404, "job 不存在")
+            job = dict(original)
+            result = report_job_snapshot(job, request)
+        stale, stale_reason = _job_staleness(job)
+        return {**result, "stale": stale, "staleReason": stale_reason}
+
+    @app.post("/api/reports/jobs/{job_id}/cancel", response_model=responses.ReportJob)
+    def cancel_job(job_id: str, request: Request) -> dict[str, Any]:
         with _jobs_lock:
             job = _jobs.get(job_id)
-            if job:
-                job = dict(job)
-        if not job:
-            raise HTTPException(404, "job 不存在")
-        stale, stale_reason = _job_staleness(job)
-        job.pop("configStamp", None)
-        job.pop("timing", None)
-        return {**job, "stale": stale, "staleReason": stale_reason}
+            owner = job and job.get("_reportOwner")
+            if not owner or not owner.matches(request, job_id):
+                raise HTTPException(404, "找不到可控制的报告任务")
+            profile, scope = job["profile"], job["_reportSourceScope"]
+
+        from terminator.api.profile_sources import verify_saved_source
+
+        target = operations.target_for(PROFILES_DIR, profile)
+        source = read_profile(str(target))["data"]
+        if report_jobs.source_scope(target, source) != scope:
+            raise HTTPException(403, "任务来源或可见范围已变化，不能控制原任务")
+        verify_saved_source(source)
+
+        with _jobs_lock:
+            if _jobs.get(job_id) is not job:
+                raise HTTPException(404, "找不到可控制的报告任务")
+            report_jobs.request_stop(job)
+            result = report_job_snapshot(job, request)
+            original = dict(job)
+        stale, stale_reason = _job_staleness(original)
+        return {**result, "stale": stale, "staleReason": stale_reason}
 
     @app.get(
         "/api/reports/jobs/{job_id}/files/{filename}",
@@ -3753,7 +3793,7 @@ def create_app() -> FastAPI:
         if _operation_version(target) != spec.revision:
             raise HTTPException(409, "方案或运行配置已变化，请重新读取后再确认")
         with _jobs_lock:
-            if any(j["profile"] == spec.profile and j["status"] in ("queued", "running")
+            if any(j["profile"] == spec.profile and j["status"] in report_jobs.ACTIVE
                    for j in _jobs.values()):
                 raise HTTPException(409, "当前方案正在生成报告，请先核对任务进度")
         if isinstance(spec, operations.SaveLedgers) and spec.headerReviews:
@@ -3816,8 +3856,6 @@ def create_app() -> FastAPI:
 
     def execute_action(spec: operations.Spec, file: UploadFile | None, op: str, *,
                        expected_plan=None, expected_shared_source=None) -> dict:
-        if isinstance(spec, operations.Generate):
-            return schedule_report(ReportRunRequest(profile=spec.profile), op, spec.revision)
         if isinstance(spec, operations.ImportRows):
             checkpoint = (lambda result: receipts.checkpoint_import(op, result)) if spec.appendByContent else None
             if spec.archiveToken:
@@ -3893,7 +3931,7 @@ def create_app() -> FastAPI:
                     def checked_revision():
                         validate_profile_files(target)
                         if _operation_version(target) != spec.revision or any(
-                            j["profile"] == spec.profile and j["status"] in ("queued", "running")
+                            j["profile"] == spec.profile and j["status"] in report_jobs.ACTIVE
                             for j in _jobs.values()
                         ):
                             raise HTTPException(409, "方案、数据或规则已变化，请重新预览绑定")
@@ -3930,7 +3968,10 @@ def create_app() -> FastAPI:
             return {"count": report["count"]}
         raise HTTPException(400, "不支持此操作")
 
-    app.include_router(receipts.router(prepare_action, execute_action))
+    def execute_generation(spec, op: str, request: Request, response: Response):
+        return schedule_report(ReportRunRequest(profile=spec.profile), request, response, op, spec.revision)
+
+    app.include_router(receipts.router(prepare_action, execute_action, execute_generate=execute_generation))
     return app
 
 
@@ -3985,21 +4026,36 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
         with _jobs_lock:
             job["logs"].append(msg)
 
-    from terminator.progress import percent_for, stage_label
+    from terminator.progress import cleanup_observer, job_stop_checkpoint, percent_for, stage_label
 
     def progress(stage: str, done: int = 0, total: int = 0, message: str = "") -> None:
         label = stage_label(stage)
         with _jobs_lock:
+            report_jobs.checkpoint(job)
             if job.get("stage") != stage:
                 job["logs"].append(label)
             job.update(stage=stage, stageLabel=label, done=done, total=total, message=message,
                        updatedAt=time.time(), progress=percent_for(stage, done, total))
         logger.info("report job=%s stage=%s %s/%s %s", job_id, stage, done, total, message)
 
+    cleanup_problems = []
+
+    def record_cleanup(resource, category):
+        with _jobs_lock:
+            cleanup_problems.append(f"{resource} ({category})")
+
+    def check_stop():
+        with _jobs_lock:
+            report_jobs.checkpoint(job)
+
+    observer = cleanup_observer.set(record_cleanup)
+    stop_probe = job_stop_checkpoint.set(check_stop)
     staging = None
     try:
         started = time.monotonic()
         with _jobs_lock:
+            if job["status"] != "queued":
+                return
             job.update(status="running", startedAt=time.time())
         try:
             timing_scope = _report_timing_scope(Path(profile_path), start, end, job.get("configStamp"))
@@ -4060,6 +4116,8 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
 
         # Keep incomplete files out of history and other jobs' paths. The
         # staging parent shares the destination filesystem for atomic rename.
+        with _jobs_lock:
+            report_jobs.checkpoint(job)
         staging_root = destination.parent / ".report-writing"
         staging_root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if staging_root.is_symlink() or os.path.lexists(destination):
@@ -4099,7 +4157,7 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                 agent.archive_order_capture = order_capture
             log(f"分析指标 → 输出目录 {destination.name}")
             produced = agent.generate_report(out, start, end, profile_path, on_progress=progress,
-                                             checkpoint_for_render=True)
+                                             checkpoint_for_render=True, defer_formal_checkpoint=True)
             business_rule_usage = agent.last_rule_usage
             finding_review = agent.last_finding_review
         progress("manifest")
@@ -4154,23 +4212,23 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
                    **({"business_rule_usage": business_rule_usage} if not use_mock else {})},
         )
         if not use_mock:
+            from terminator.api.profile_sources import verify_saved_source
+
+            current_source = read_profile(profile_path)["data"]
+            confirmed_source = job.get("_reportSourceScope")
+            if confirmed_source and report_jobs.source_scope(Path(profile_path), current_source) != confirmed_source:
+                raise ValueError("生成期间任务来源或可见范围发生变化，未发布报告")
+            verify_saved_source(current_source)
             agent.check_mixed_publication()
         published = {key: destination / Path(path).relative_to(out) for key, path in (produced or {}).items()}
+        for item in outputs:
+            item["path"] = str(destination / item["rel"])
         with _jobs_lock:
+            # Stop and the directory's atomic rename share one decision.
+            report_jobs.checkpoint(job)
             if os.path.lexists(destination):
                 raise ValueError("该任务的成品目录已存在，未覆盖原成品")
             out.rename(destination)
-        for item in outputs:
-            item["path"] = str(destination / item["rel"])
-        if not use_mock:
-            agent.publish_mixed_receipt()
-        if order_capture:
-            try:
-                order_capture.save(job_id, destination, published, produced_at)
-            except Exception:
-                logger.warning("Historical order evidence could not be retained; report is unchanged")
-
-        with _jobs_lock:
             job["outputs"] = outputs
             job["mock"] = use_mock
             if finding_review:
@@ -4181,15 +4239,43 @@ def _run_report_job(job_id: str, profile_path: str, start: str | None, end: str 
             job["finishedAt"] = time.time()
             job["status"] = "done"
         log(f"完成，产物 {len(outputs)} 个")
+        if not use_mock:
+            try:
+                agent.publish_mixed_receipt()
+            except Exception:
+                logger.warning("report job=%s published but optional statistics receipt could not be retained", job_id)
+        if order_capture:
+            try:
+                order_capture.save(job_id, destination, published, produced_at)
+            except Exception:
+                logger.warning("Historical order evidence could not be retained; report is unchanged")
     except Exception as exc:
-        with _jobs_lock:
-            job["status"] = "error"
-            job["finishedAt"] = time.time()
-            job["error"] = str(exc)
-        log(f"失败: {exc}")
-    finally:
+        # Keep the job active until the worker has unwound and staging is clean.
         if staging is not None:
-            staging.cleanup()
+            try:
+                staging.cleanup()
+            except Exception as cleanup:
+                record_cleanup("临时出品", type(cleanup).__name__)
+                logger.warning("report job=%s stage cleanup failed: %s", job_id, type(cleanup).__name__)
+            staging = None
+        with _jobs_lock:
+            stop_requested = job["status"] == "cancelling"
+            if stop_requested and isinstance(exc, PreviewCancelled) and not cleanup_problems:
+                report_jobs.stopped(job)
+            elif job["status"] != "done":
+                error = str(exc.detail) if isinstance(exc, HTTPException) else str(exc)
+                if cleanup_problems:
+                    error = f"{error}；清理尚未完成：" + "、".join(cleanup_problems)
+                job.update(status="error", finishedAt=time.time(), error=error)
+                job["logs"].append(f"失败: {error}")
+        logger.info("report job=%s terminal=%s last_stage=%s", job_id, job["status"], job.get("stage"))
+    finally:
+        try:
+            if staging is not None:
+                staging.cleanup()
+        finally:
+            job_stop_checkpoint.reset(stop_probe)
+            cleanup_observer.reset(observer)
 
 
 app = create_app()

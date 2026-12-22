@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useReducer, useRef } from "react";
 import { message } from "antd";
-import { fetchJob, fetchRecentJobs, readWhenBackendReady, type JobSummary, type ReportJob } from "./api";
+import { fetchJob, fetchRecentJobs, readWhenBackendReady, stopReportJob, type JobSummary, type ReportJob } from "./api";
 import { classifyRunError } from "./runError";
 
 interface RunState {
@@ -20,6 +20,8 @@ const initial: RunState = {
 };
 
 const SUBMIT_KEY = "dat.lastSubmittedJob";
+const terminal = (status: string) => ["done", "error", "cancelled"].includes(status);
+const active = (status: string) => ["queued", "running", "cancelling"].includes(status);
 
 function recordSubmitted(profile: string, jobId: string): void {
   try {
@@ -71,7 +73,11 @@ function reduce(state: RunState, action: Action): RunState {
     case "lost": return { ...state, lostJobId: action.jobId };
     case "interrupt": return { ...state, phase: "finished", interrupt: action.error, open: true };
     case "job": {
-      const finished = action.job.status === "done" || action.job.status === "error";
+      if (state.job?.id === action.job.id) {
+        if (terminal(state.job.status) && !terminal(action.job.status)) return state;
+        if (state.job.status === "cancelling" && ["queued", "running"].includes(action.job.status)) return state;
+      }
+      const finished = terminal(action.job.status);
       return { ...state, job: action.job, phase: finished ? "finished" : "polling" };
     }
   }
@@ -104,9 +110,10 @@ export function useReportRun(profile: string) {
       .then(({ jobs }) => {
         if (!alive || epoch.current !== epochAtStart) return;
         if (phaseRef.current !== "idle") return;
-        const active = jobs.find((job) => job.status === "queued" || job.status === "running");
-        if (!active) {
-          const finished = jobs.find((job) => job.status === "done" || job.status === "error");
+        const currentJob = jobs.find((job) => active(job.status) && job.id === readSubmitted(profile))
+          ?? jobs.find((job) => active(job.status));
+        if (!currentJob) {
+          const finished = jobs.find((job) => terminal(job.status));
           if (finished) {
             clearSubmitted(profile, finished.id);
             dispatch({ type: "recovered", job: finished });
@@ -121,11 +128,11 @@ export function useReportRun(profile: string) {
         const tick = async () => {
           if (epoch.current !== epochAtStart) return;
           try {
-            const job = await readWhenBackendReady(() => fetchJob(active.id), reads.current.signal);
+            const job = await readWhenBackendReady(() => fetchJob(currentJob.id), reads.current.signal);
             if (epoch.current !== epochAtStart) return;
-            if (job.status === "done" || job.status === "error") clearSubmitted(profile, job.id);
+            if (terminal(job.status)) clearSubmitted(profile, job.id);
             dispatch({ type: "job", job });
-            if (job.status !== "done" && job.status !== "error") {
+            if (!terminal(job.status)) {
               timer.current = window.setTimeout(tick, 1200);
             }
           } catch {
@@ -169,9 +176,9 @@ export function useReportRun(profile: string) {
         try {
           const job = await readWhenBackendReady(() => fetchJob(jobId), reads.current.signal);
           if (current !== epoch.current) return;
-          if (job.status === "done" || job.status === "error") clearSubmitted(profile, job.id);
+          if (terminal(job.status)) clearSubmitted(profile, job.id);
           dispatch({ type: "job", job });
-          if (job.status === "done") {
+          if (job.status === "done" || job.status === "cancelled") {
             submitLock.current = false;
           } else if (job.status === "error") {
             message.error(`生成失败（${classifyRunError(job.error ?? "").title}）`);
@@ -189,8 +196,19 @@ export function useReportRun(profile: string) {
     }
   };
 
+  const stopRun = async (jobId: string) => {
+    if (state.job?.id !== jobId) throw new Error("报告任务已切换，请重新确认");
+    const current = epoch.current;
+    const job = await stopReportJob(jobId);
+    if (current !== epoch.current) return;
+    if (terminal(job.status)) {
+      clearSubmitted(profile, job.id);
+      submitLock.current = false;
+    }
+    dispatch({ type: "job", job });
+  };
   return {
-    running, handleRun, submitRun,
+    running, handleRun, submitRun, stopRun,
     runJob: state.job, runOpen: state.open, runError: state.interrupt,
     confirmOpen: state.confirm,
     cancelConfirm: () => dispatch({ type: "unconfirm" }),

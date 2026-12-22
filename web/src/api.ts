@@ -670,6 +670,10 @@ export function fetchJob(jobId: string): Promise<ReportJob> {
   return jsonFetch(`/api/reports/jobs/${encodeURIComponent(jobId)}`);
 }
 
+export function stopReportJob(jobId: string): Promise<ReportJob> {
+  return jsonFetch(`/api/reports/jobs/${encodeURIComponent(jobId)}/cancel`, { method: "POST" });
+}
+
 export type SourceCheck = Schemas["SourceCheck"];
 export function saveReportMonth(profile: string, month: string, expectedRevision: string):
   Promise<{ok: boolean; month: string; revision: string}> {

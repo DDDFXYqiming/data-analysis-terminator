@@ -63,6 +63,7 @@ function describe(r: Receipt) {
     case "expired": return "确认已过期，请重新审阅";
     case "rejected": return "已拒绝，没有执行";
     case "failed":
+      if (r.kind === "generate" && r.result?.reportStatus === "cancelled") return "上次报告生成已停止，没有发布新成品。";
       if (r.kind === "import" && (r.result?.partialWrite || progress) && typeof r.result?.message === "string") return r.result.message;
       return label[r.kind] + "失败，请先核对已写入的内容";
     case "unknown": return progress

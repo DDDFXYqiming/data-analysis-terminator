@@ -4421,6 +4421,45 @@
         }
       }
     },
+    "/api/reports/jobs/{job_id}/cancel": {
+      "post": {
+        "summary": "Cancel Job",
+        "operationId": "cancel_job_api_reports_jobs__job_id__cancel_post",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReportJob"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/reports/jobs/{job_id}/files/{filename}": {
       "get": {
         "summary": "Get Job File",
@@ -14491,6 +14530,8 @@
             "enum": [
               "queued",
               "running",
+              "cancelling",
+              "cancelled",
               "done",
               "error"
             ],
@@ -14499,6 +14540,14 @@
           "progress": {
             "type": "integer",
             "title": "Progress"
+          },
+          "canCancel": {
+            "type": "boolean",
+            "title": "Cancancel"
+          },
+          "stopRequestedAt": {
+            "type": "number",
+            "title": "Stoprequestedat"
           },
           "stage": {
             "type": "string",

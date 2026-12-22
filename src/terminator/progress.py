@@ -1,12 +1,16 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextvars import ContextVar
 
 from terminator.logger import get_logger
 
 logger = get_logger()
 
 ProgressCallback = Callable[[str, int, int, str], None]
+# Optional, per-execution notification; non-report callers keep existing behavior.
+cleanup_observer: ContextVar[Callable[[str, str], None] | None] = ContextVar("cleanup_observer", default=None)
+job_stop_checkpoint: ContextVar[Callable[[], None] | None] = ContextVar("job_stop_checkpoint", default=None)
 
 STAGES: dict[str, tuple[str, int, int]] = {
     "queued": ("排队中", 0, 0),
