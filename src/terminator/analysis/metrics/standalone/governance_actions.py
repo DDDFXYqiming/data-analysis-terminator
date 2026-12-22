@@ -13,7 +13,7 @@ PRIORITY = "governance_assignment"
 PRIORITY_COUNTS = ("assigned", "assigned_window_members", "awaiting_evidence")
 PARAMS = {
     PRIORITY: {"type": "enum", "options": ["independent", "first"], "desc": "保留独立候选或按优先级首条分流"},
-    "governance_actions": {"type": "array", "desc": "定义 1–3 个布尔候选动作、情景比例和可选核实条件"},
+    "governance_actions": {"type": "array", "desc": "定义 1–3 个动作，按布尔列或单个条件选入，配置情景比例和核实说明"},
     "governance_record_field": {"type": "string", "fieldType": "not_datetime", "desc": "唯一、非空的事实行标识"},
     "governance_repeat_fields": {"type": "array", "itemType": "string", "desc": "精确重复分组键（1–5 列）"},
     "governance_window_field": {"type": "string", "fieldType": "not_datetime", "desc": "每行的账期键"},
@@ -39,7 +39,7 @@ def _name(v) -> bool:
 @dataclass(frozen=True)
 class Action:
     key: str
-    field: str
+    selector: Condition
     fraction: Decimal
     text: dict[str, str]
     priority: int
@@ -65,20 +65,30 @@ def configuration(params: dict) -> Config:
         raise ValueError("配置 1–3 个动作，或继续使用原动作模板")
     actions = []
     for i, raw in enumerate(src, 1):
-        if not isinstance(raw, dict) or set(raw) - {"key", "field", "fraction", "priority", *_TEXT}:
-            raise ValueError("动作只接受键、布尔字段、比例、优先级和核实说明")
-        key, field = raw.get("key"), raw.get("field")
+        if not isinstance(raw, dict) or set(raw) - {"key", "field", "condition", "fraction", "priority", *_TEXT}:
+            raise ValueError("动作只接受键、选入条件、比例、优先级和核实说明")
+        key = raw.get("key")
+        if ("field" in raw) == ("condition" in raw):
+            raise ValueError("每个动作请二选一：布尔字段或单个选入条件")
+        if "field" in raw:
+            if not _name(raw["field"]):
+                raise ValueError("请选择已声明的布尔字段")
+            selector = Condition(field=raw["field"], op="eq", value=True)
+        else:
+            selector = Condition.model_validate(raw["condition"])
+            if selector.op not in {"eq", "contains"} or not _name(selector.field):
+                raise ValueError("动作选入仅支持单值等于或字面包含")
         fraction = decimal(raw.get("fraction"))
         priority = raw.get("priority", i)
-        if (not isinstance(key, str) or not _KEY.fullmatch(key) or not _name(field)
+        if (not isinstance(key, str) or not _KEY.fullmatch(key)
                 or fraction is None or not 0 <= fraction <= 1 or type(priority) is not int or not 1 <= priority <= 99):
-            raise ValueError("动作需要有效键、布尔字段、0–1 比例及 1–99 优先级")
+            raise ValueError("动作需要有效键、0–1 比例及 1–99 优先级")
         text = {name: raw.get(name, key if name == "label" else "") for name in _TEXT}
         if any(not isinstance(v, str) or len(v) > 240 for v in text.values()) or not text["label"].strip():
             raise ValueError("动作名称非空，说明最多 240 字")
-        if any(a.key == key or a.field == field for a in actions):
-            raise ValueError("动作键和布尔字段不能重复")
-        actions.append(Action(key, field, fraction, text, priority))
+        if any(a.key == key or a.selector == selector for a in actions):
+            raise ValueError("动作键和选入条件不能重复")
+        actions.append(Action(key, selector, fraction, text, priority))
     identity = params.get("governance_record_field")
     window = params.get("governance_window_field")
     repeat = params.get("governance_repeat_fields")
@@ -104,13 +114,16 @@ def configuration(params: dict) -> Config:
 
 
 def _membership(config: Config, idxs: tuple[int, ...]) -> list[Condition]:
-    return [Condition(field=config.actions[i].field, op="eq", value=True) for i in idxs]
+    return [config.actions[i].selector for i in idxs]
 
 
 def _assigned(config, i):
     action = config.actions[i]
     earlier = (other for other in config.actions if (other.priority, other.key) < (action.priority, action.key))
-    return [*_membership(config, (i,)), *(Condition(field=other.field, op="eq", value=False) for other in earlier)]
+    def excluded(other):
+        rule = other.selector
+        return Condition(field=rule.field, op="ne" if rule.op == "eq" else "not_contains", value=rule.value)
+    return [action.selector, *map(excluded, earlier)]
 
 
 def _overlap_key(idxs: tuple[int, ...]) -> str:
@@ -145,7 +158,8 @@ def analysis(config: Config) -> AnalysisSpec:
                 for idxs in _intersections(config)]
     if config.first:
         metrics.append(Measure(key="known_flags", op="count",
-                               where=[Condition(field=action.field, op="not_null") for action in config.actions]))
+                               where=[Condition(field=field, op="not_null")
+                                      for field in dict.fromkeys(action.selector.field for action in config.actions)]))
     if config.receipt_amount:
         metrics += [
             Measure(key="supplied_receipts", op="present", field=config.receipt_amount),
