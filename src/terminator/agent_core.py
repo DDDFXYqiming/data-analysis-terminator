@@ -13,7 +13,7 @@ from terminator.business_rule_subtable import report_subtables
 from terminator.business_rules import RuleExecutionScope, observed_rules, period_of, report_rankings
 from terminator.config.profile import (
     ProfileError, load_metric_requirements, load_profile, load_report_spec,
-    metric_requirements_from_profile, read_profile,
+    metric_requirements_from_profile, read_profile, report_spec_from_profile,
 )
 from terminator.config.schema import ReportData
 from terminator.config.settings import Settings, get_settings
@@ -319,8 +319,12 @@ class TerminatorAgent:
         log_section(logger, "Terminator 报告生成流水线 启动")
         logger.info(f"输出目录: {output_dir}")
 
-        profile = load_profile(profile_path)
-        spec = load_report_spec(profile_path)
+        from terminator.render.config_validation import validate_render
+
+        # An externally edited profile may differ from the cached editor view.
+        profile = read_profile(profile_path)
+        spec = report_spec_from_profile(profile)
+        validate_render(profile.get("render") or {}, check_word=bool(spec.docx_outputs))
         engine = engine_of(profile["data"])
         log_section(logger, f"Step 1: 数据分析 ({engine} → ReportData)")
         workbook_detail = {}

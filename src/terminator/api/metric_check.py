@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from terminator.config.profile import load_profile, metric_requirements_from_profile, report_spec_from_profile
+from terminator.config.profile import metric_requirements_from_profile, read_profile, report_spec_from_profile
 from terminator.data.source import has_analysis, local
 
 
@@ -256,12 +256,17 @@ _TERMS_PARAMS = {
 
 
 def check_profile(profile_path: str | None = None) -> dict[str, Any]:
-    cfg = load_profile(profile_path)
+    cfg = read_profile(profile_path)
     data_cfg = cfg.get("data") or {}
     metrics_list = (cfg.get("metrics") or {}).get("metrics") or []
     by_id = {str(m.get("id")): m for m in metrics_list if m.get("id")}
 
-    findings: list[dict[str, Any]] = []
+    from terminator.render.config_validation import has_word_output, render_issues
+
+    findings = [item.preflight() for item in render_issues(cfg.get("render") or {}, check_word=has_word_output(cfg))]
+    if findings:
+        return {"ok": False, "status": "blocked", "checked": {"metrics": len(by_id)}, "findings": findings}
+
     used = _referenced_metrics(cfg, invalid=findings)
     from terminator.render.ledger_reconciliation import ReconciliationConfigurationError, plan_rules
     from terminator.render.xlsx_ledger import configured_route_names
