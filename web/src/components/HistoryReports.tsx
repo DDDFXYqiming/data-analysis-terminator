@@ -2,6 +2,7 @@ import HistoryOrderLink from "./HistoryOrderLink";
 import "./HistoryReports.css";
 import WorkbookArtifact from "./WorkbookArtifact";
 import ReportFindingsNotice from "./ReportFindingsNotice";
+import HistoryTerminologyChecks from "./HistoryTerminologyChecks";
 import { useCallback, useEffect, useId, useMemo, useState } from "react";
 import { Alert, Button, Empty, Select, Spin, Tag, message } from "antd";
 import {
@@ -526,10 +527,16 @@ function HistoryFileList({ name, profile }: { name: string; profile?: string }) 
   }
 
   const usage=data.businessRuleUsage;
+  const textFile = data.files.find(file => file.format === "html")
+    ?? data.files.find(file => file.format === "markdown" || file.format === "docx");
+
   const formatNames={markdown:"Markdown",html:"HTML",docx:"Word",ledger:"Excel",narrative:"生成摘要"};
   return (
     <div className="history-files">
       <ReportFindingsNotice review={data.findingReview} />
+      {profile && textFile && (textFile.format === "html" || textFile.format === "markdown" || textFile.format === "docx")
+        && <HistoryTerminologyChecks key={profile+":"+name+":"+textFile.rel} profile={profile} archive={name}
+          format={textFile.format} filename={textFile.name} />}
       <section aria-label="这份成品的业务规则">
         <h4>这份成品的业务规则</h4>
         {usage==null ? <p>没有留存这份成品的规则使用记录，不能据此判断当时是否应用过规则。</p>

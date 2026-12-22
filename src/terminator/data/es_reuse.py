@@ -7,7 +7,12 @@ from __future__ import annotations
 from terminator.data.revisions import digest
 
 
-def observable_revision(es, index) -> str | None:
+def observable_revision(es, index, *, index_local=False) -> str | None:
+    """Attest the visible concrete index and current, readable service identity.
+
+    Only evidence about an already-published paragraph opts out of unrelated
+    cluster-state changes. Existing report/cache gates keep the stricter stamp.
+    """
     if not index or any(c in index for c in "*,?/:\\ ") or index == "_all":
         return None
     try:
@@ -69,7 +74,8 @@ def observable_revision(es, index) -> str | None:
             stamps[key] = [routing["node"], node, *values]
         # Only the digest is ever retained; no server identity, grant, or
         # authentication descriptor is persisted or returned to the caller.
-        return digest([state["cluster_uuid"], state["state_uuid"], index, item["uuid"], versions, stamps,
+        state_component = "index-local-term-evidence-v1" if index_local else state["state_uuid"]
+        return digest([state["cluster_uuid"], state_component, index, item["uuid"], versions, stamps,
                        dict(principal), dict(privileges)])
     except Exception:
         # Security disabled, permission metadata denied, old ES, unknown

@@ -793,6 +793,22 @@ export function fetchHistoryFiles(name: string): Promise<HistoryFiles> {
   return jsonFetch(`/api/reports/history/${encodeURIComponent(name)}/list`);
 }
 
+export type ChapterTerminology = Schemas["ChapterTerminology"];
+
+export async function openTerminologyReview(profile: string, archive: string, kind: "markdown" | "html" | "docx",
+                                            filename: string, signal?: AbortSignal) {
+  const base = `/api/profiles/${encodeURIComponent(profile)}`;
+  const query = new URLSearchParams({ archive, kind, filename });
+  const info = await jsonFetch<ArchiveSelection>(`${base}/archive-selection?${query}`, { signal });
+  query.set("version", info.version);
+  const url = `${base}/report-terminology?${query}`;
+  return { url, checks: await jsonFetch<ChapterTerminology[]>(url, { signal }) };
+}
+
+export function recheckTerminology(url: string, metric: string) {
+  return jsonFetch<ChapterTerminology>(url, { method: "POST", body: JSON.stringify({ metric }) });
+}
+
 export function adoptHistoryReport(
   name: string,
   profile: string,

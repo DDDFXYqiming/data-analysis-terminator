@@ -13,7 +13,7 @@ from terminator.logger import get_logger
 
 logger = get_logger()
 
-_SKIP_KEYS = frozenset({"payload", "id", "buckets", "raw", "debug", "query", "_finding_notice", "_column_placeholders"})
+_SKIP_KEYS = frozenset({"payload", "id", "buckets", "raw", "debug", "query", "_finding_notice", "_column_placeholders", "terminology_review"})
 _TEXT_LIMIT = 80
 _NAME_KEYS = ("key", "name", "topic", "label", "theme", "month", "value", "content")
 _NAME_KEYS_NESTED = _NAME_KEYS + ("group", "province", "level2", "problem", "catalog", "outer", "type")
@@ -519,6 +519,9 @@ class Module:
         "display_units",
         "percent_keys",
         "verify_terms",
+        "terminology_policy",
+        "terminology_max_terms",
+        "terminology_max_raw",
     )
 
     def build_query(self, definition: MetricDefinition, context: dict[str, Any]) -> dict[str, Any] | None:
@@ -614,14 +617,21 @@ class Module:
                 else "模型未返回有效内容，核心发现暂缺。"
             )
             return result
+        terminology = {}
         if as_bool(definition.params.get("verify_terms")):
-            text = self._verified(text, context, definition)
+            text = self._verified(text, context, definition, audit=terminology)
+            if terminology:
+                result["terminology_review"] = terminology["audit"]
         guard = next(iter(guard_facts)) if coverage_sources == 1 and len(guard_facts) == 1 else None
         result["_finding_status"] = "complete"
         result["text"] = _display_narrative(text, digits, guard)
+        if terminology:
+            from terminator.report_terminology import record
+
+            record(definition.id, definition.text_param("chapter_id"), result["text"], terminology)
         return result
 
-    def _verified(self, text: str, context: dict[str, Any], definition: MetricDefinition) -> str:
+    def _verified(self, text: str, context: dict[str, Any], definition: MetricDefinition, *, audit=None) -> str:
         if not text:
             return text
 
@@ -633,23 +643,59 @@ class Module:
             return body + "（本节术语校验未完成）"
 
         index = str(context.get("es_index") or "").strip()
-        if not index:
-            return unverified("未提供索引")
+        scoped = bool(context.get("profile_path") or context.get("data_profile"))
         try:
             from terminator.analysis.metrics.standalone import terminology_check as checker
         except ImportError:
             return unverified("术语校验组件不可用")
+        if not scoped and not index:
+            return unverified("未提供索引")
+        known = []
         try:
             from terminator.data.es_client import create_es_client
 
-            shared = context.get("es")
-            with (nullcontext(shared) if shared is not None else create_es_client()) as es:
-                outcome = checker.check_terminology(
-                    text, es, index, known=checker._known(context),
-                    field=definition.text_param("content_field", default="content"),
-                    tag_fields=definition.text_list_param("tag_fields") or checker.DEFAULT_TAG_FIELDS,
-                )
+            known = checker._known(context)
+
+            if scoped:
+                from terminator.analysis.terminology_scope import allowed_fields, bind_scope, current_counter
+                from terminator.report_terminology import active, public_counts
+
+                terms = checker.extract_candidates(text, known)
+                data = context.get("data_profile") or {}
+                scope = bind_scope(context, definition)
+                field, tags = allowed_fields(definition, data, checker.DEFAULT_TAG_FIELDS)
+                cap, raw = checker.policy(definition.params, data)
+                opts = dict(known=known, field=field, tag_fields=tags, max_terms=cap, max_raw=raw, retain_states=True)
+                if terms:
+                    shared = context.get("es")
+                    # Local/unauthorized/unknown sources cannot emit a false negative.
+                    if shared is None:
+                        raise ValueError("没有可核实的术语查询权限")
+                    with current_counter(shared, scope, prove=active()) as (counter, version):
+                        outcome = checker.check_terminology(text, counter, scope.index, **opts)
+                else:
+                    version = None
+                    outcome = checker.check_terminology(text, None, scope.index, **opts)
+                if audit is not None:
+                    audit.update(audit=public_counts(outcome), states=outcome["_term_states"], source=version,
+                                 scope=scope.stamp, start=context.get("start_date"), end=context.get("end_date"))
+            else:
+                # Retain the direct legacy module-call interface; report paths always supply scope.
+                shared = context.get("es")
+                with (nullcontext(shared) if shared is not None else create_es_client()) as es:
+                    outcome = checker.check_terminology(
+                        text, es, index, known=known,
+                        field=definition.text_param("content_field", default="content"),
+                        tag_fields=definition.text_list_param("tag_fields") or checker.DEFAULT_TAG_FIELDS,
+                    )
         except Exception as exc:
+            if scoped and audit is not None:
+                from terminator.report_terminology import display_notice, public_counts
+
+                # A failure before any observation is not a candidate cap, true zero or hit.
+                states = dict.fromkeys(checker.extract_candidates(text, known), "error")
+                audit["audit"] = public_counts(checker.counts(states), available=False)
+                return unverified("校验调用失败（%s）" % type(exc).__name__, text + display_notice(audit["audit"]))
             return unverified("校验调用失败（%s）" % type(exc).__name__)
         if not isinstance(outcome, dict) or outcome.get("ok") is False or outcome.get("error"):
             return unverified("校验未返回有效结果")
@@ -658,8 +704,13 @@ class Module:
             return unverified("校验未返回正文")
         errors = outcome.get("query_errors", 0)
         skipped = outcome.get("skipped_terms", 0)
-        if errors or skipped:
-            return unverified(f"查询异常 {errors} 项，原文查询限额跳过 {skipped} 项", checked)
+        truncated = outcome.get("truncated_terms", 0)
+        if scoped:
+            from terminator.report_terminology import display_notice
+
+            checked += display_notice(outcome)
+        if errors or skipped or truncated:
+            return unverified(f"候选截断 {truncated} 项，查询异常 {errors} 项，原文预算跳过 {skipped} 项", checked)
         return checked
 
     def _llm(self, template: str, payload: dict[str, Any], max_chars: int) -> str | None:

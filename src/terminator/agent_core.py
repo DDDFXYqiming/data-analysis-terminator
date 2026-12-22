@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from time import monotonic
 from functools import cached_property
@@ -38,6 +39,7 @@ class TerminatorAgent:
         self.last_rule_scope: RuleExecutionScope | None = None
         self.last_rule_usage: list[dict] = []
         self.last_finding_review = None
+        self.last_terminology_review = {}
         self._mixed_receipt = None
         self._formal_checkpoint = None
 
@@ -331,6 +333,10 @@ class TerminatorAgent:
         engine = engine_of(profile["data"])
         log_section(logger, f"Step 1: 数据分析 ({engine} → ReportData)")
         workbook_detail = {}
+        from terminator.report_terminology import capture as capture_terminology
+
+        self.last_terminology_review = {}
+        terminology = {}
         required = metric_requirements_from_profile(profile)
         saved_metrics = resume.reader("metrics") if resume else None
         if saved_metrics is not None:
@@ -352,9 +358,11 @@ class TerminatorAgent:
             self.last_rule_scope = self.confirmed_rule_scope
             emit(on_progress, "metrics", len(values), len(values), "复用已落盘的完整统计，未重新取数")
         else:
-            report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress,
-                                       checkpoint_for_render=checkpoint_for_render, workbook_detail=workbook_detail,
-                                       defer_formal_checkpoint=defer_formal_checkpoint, force_recompute=force_recompute)
+            seal_terms = defer_formal_checkpoint and engine == "elasticsearch"
+            with (capture_terminology() if seal_terms else nullcontext({})) as terminology:
+                report_data = self.analyze(start_date, end_date, profile_path, on_progress=on_progress,
+                                           checkpoint_for_render=checkpoint_for_render, workbook_detail=workbook_detail,
+                                           defer_formal_checkpoint=defer_formal_checkpoint, force_recompute=force_recompute)
             if resume and not workbook_detail:
                 from terminator.analysis.metrics.execution import reusable_result
 
@@ -497,6 +505,8 @@ class TerminatorAgent:
                         statuses.count("mismatch"), statuses.count("manual"))
         self.last_finding_review = summarize(observed_findings, finding_checks, artifact_checks,
                                              ledger_scopes if artifacts.get("ledger") == ledger_results.get("ledger") else None)
+        visible = {mid for _, mid in observed_findings}
+        self.last_terminology_review = {mid: row for mid, row in terminology.items() if mid in visible}
         rendered_formats = {key for key, outputs in (("markdown", md_results), ("html", html_results),
                                                      ("docx", docx_results), ("ledger", ledger_results)) if outputs}
         self.last_rule_usage = [entry for entry in self.last_rule_usage if entry["output"] in rendered_formats or (rendered_formats and entry["output"]=="narrative")]
