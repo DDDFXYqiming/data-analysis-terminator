@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useReducer, useRef } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { message } from "antd";
 import { fetchJob, fetchRecentJobs, readWhenBackendReady, resumeReportJob, stopReportJob, type JobSummary, type ReportJob } from "./api";
+import type { ProfileMeta } from "./types";
 import { classifyRunError } from "./runError";
 
 interface RunState {
@@ -88,6 +89,38 @@ function reduce(state: RunState, action: Action): RunState {
         open: state.open || interrupted };
     }
   }
+}
+
+// A homepage has no selected profile after reload. Consult only this browser's
+// saved job IDs for still-listed profiles, then let the existing owner check
+// return the interruption. A local pointer alone is never evidence of one.
+export function useHomeInterruptions(profiles: ProfileMeta[], visible: boolean, currentJob?: ReportJob | null) {
+  const [jobs, setJobs] = useState<ReportJob[]>([]);
+  useEffect(() => {
+    if (!visible) return;
+    const controller = new AbortController();
+    const signal = controller.signal;
+    const saved = profiles.flatMap(({ name }) => {
+      const id = readSubmitted(name);
+      return id ? [{ name, id }] : [];
+    });
+    setJobs([]);
+    const check = async () => {
+      for (let i = 0; i < saved.length && !signal.aborted; i += 4) {
+        const batch = await Promise.all(saved.slice(i, i + 4).map(async ({ name, id }) => {
+          try {
+            const job = await readWhenBackendReady(() => fetchJob(id, signal), signal);
+            return job.profile === name && job.status === "interrupted" ? job : null;
+          } catch { return null; }
+        }));
+        if (!signal.aborted) setJobs(previous => [...previous, ...batch.flatMap(job => job ? [job] : [])]);
+      }
+    };
+    void check();
+    return () => controller.abort();
+  }, [profiles, visible, currentJob?.id, currentJob?.status]);
+  const other = jobs.filter(job => job.profile !== currentJob?.profile);
+  return currentJob?.status === "interrupted" ? [currentJob, ...other] : other;
 }
 
 export function useReportRun(profile: string) {

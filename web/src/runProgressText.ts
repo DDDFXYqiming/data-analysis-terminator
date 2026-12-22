@@ -5,6 +5,20 @@ type ProgressJob = Pick<ReportJob,
   "status" | "stage" | "stageLabel" | "message" | "done" | "createdAt" | "startedAt" | "updatedAt" | "outputs" | "findingReview"
 >;
 
+const checkpointNames: Record<string, string> = {
+  metrics: "数据分析", narrative: "叙事", markdown: "Markdown", html: "HTML", docx: "Word/图表", xlsx: "Excel",
+};
+
+export function checkpointName(stage: string) {
+  return checkpointNames[stage] ?? stage;
+}
+
+export function interruptionText(job: Pick<ReportJob, "completedStages">) {
+  const stages = job.completedStages ?? [];
+  const stage = stages[stages.length - 1];
+  return stage ? `上次生成到「${checkpointName(stage)}」后中断` : "上次生成在保存首个阶段前中断";
+}
+
 export function runProgressText(job: ProgressJob, now: number) {
   if (job.status === "done") {
     const heading = job.findingReview?.missing.length ? "报告文件已生成，核心发现待补齐"
